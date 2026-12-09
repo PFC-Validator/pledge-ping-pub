@@ -7,14 +7,11 @@ import newFooter from '@/layouts/components/NavFooter.vue';
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue';
 import NavbarSearch from '@/layouts/components/NavbarSearch.vue';
 import ChainProfile from '@/layouts/components/ChainProfile.vue';
-import Sponsors from '@/layouts/components/Sponsors.vue';
 
 import { useDashboard } from '@/stores/useDashboard';
 import { NetworkType } from '@/types/chaindata';
 import { useBaseStore, useBlockchain } from '@/stores';
 
-import NavBarI18n from './NavBarI18n.vue';
-import NavBarWallet from './NavBarWallet.vue';
 import type {
   NavGroup,
   NavLink,
@@ -22,7 +19,6 @@ import type {
   VerticalNavItems,
 } from '../types';
 import dayjs from 'dayjs';
-import AdBanner from '@/components/ad/AdBanner.vue';
 
 const dashboard = useDashboard();
 dashboard.initial();
@@ -51,7 +47,6 @@ const changeOpen = (index: Number) => {
     sidebarOpen.value = !sidebarOpen.value;
   }
 };
-const showDiscord = window.location.host.search('ping.pub') > -1;
 
 function isNavGroup(nav: VerticalNavItems | any): nav is NavGroup {
   return (<NavGroup>nav).children !== undefined;
@@ -78,9 +73,6 @@ const behind = computed(() => {
 
 dayjs();
 
-const show_ad = computed(() => {
-  return location.hostname.indexOf('ping.pub') > -1;
-});
 </script>
 
 <template>
@@ -92,8 +84,8 @@ const show_ad = computed(() => {
     >
       <div class="flex justify-between mt-1 pl-4 py-4 mb-1">
         <RouterLink to="/" class="flex items-center">
-          <img class="w-10 h-10" src="../../assets/logo.svg" />
-          <h1 class="flex-1 ml-3 text-2xl font-semibold dark:text-white">Ping.pub</h1>
+          <img class="w-10 h-10" src="/pledgeway.svg" alt="Pledgeway" />
+          <h1 class="flex-1 ml-3 text-xl font-semibold tracking-tight dark:text-white">Pledgeway</h1>
         </RouterLink>
         <div
           class="pr-4 cursor-pointer xl:!hidden"
@@ -230,46 +222,33 @@ const show_ad = computed(() => {
         </div>
       </div>
       <div class="px-2">
-        <div class="px-4 text-sm pt-2 text-base-content/60 pb-2 uppercase">Tools</div>
-        <RouterLink
-          to="/wallet/suggest"
+        <div class="px-4 text-sm pt-2 text-base-content/60 pb-2 uppercase">Pledgeway</div>
+        <a
+          href="https://join.pledge.pfc.zone"
+          target="_blank"
+          rel="noopener noreferrer"
           class="py-2 px-4 flex items-center cursor-pointer rounded-lg hover:bg-active"
         >
-          <Icon icon="mdi:frequently-asked-questions" class="text-xl mr-2" />
-          <div class="text-base capitalize flex-1 text-base-content/70">Wallet Helper</div>
-        </RouterLink>
-        <div
-          v-if="showDiscord"
-          class="px-4 text-sm pt-2 text-base-content/60 pb-2 uppercase"
-        >
-          {{ $t('module.sponsors') }}
-        </div>
-        <Sponsors v-if="showDiscord" />
-        <div class="px-4 text-sm pt-2 text-base-content/60 pb-2 uppercase">{{ $t('module.links') }}</div>
+          <Icon icon="mdi:compass-outline" class="text-xl mr-2" />
+          <div class="text-base flex-1 text-base-content/70">Join a network</div>
+        </a>
         <a
-          href="https://twitter.com/ping_pub"
+          href="https://join.pledge.pfc.zone/liquid-staking/"
           target="_blank"
+          rel="noopener noreferrer"
           class="py-2 px-4 flex items-center cursor-pointer rounded-lg hover:bg-active"
         >
-          <Icon icon="mdi:twitter" class="text-xl mr-2" />
-          <div class="text-base capitalize flex-1 text-base-content/70">Twitter</div>
+          <Icon icon="mdi:chart-timeline-variant-shimmer" class="text-xl mr-2" />
+          <div class="text-base flex-1 text-base-content/70">Liquid staking</div>
         </a>
         <a
-          v-if="showDiscord"
-          href="https://discord.com/invite/CmjYVSr6GW"
+          href="https://github.com/PFC-Validator/pledge-ping-pub"
           target="_blank"
+          rel="noopener noreferrer"
           class="py-2 px-4 flex items-center rounded-lg cursor-pointer hover:bg-active"
         >
-          <Icon icon="mdi:discord" class="text-xl mr-2" />
-          <div class="text-base capitalize flex-1 text-base-content/70">Discord</div>
-        </a>
-        <a
-          href="https://github.com/ping-pub/explorer/discussions"
-          target="_blank"
-          class="py-2 px-4 flex items-center rounded-lg cursor-pointer hover:bg-active"
-        >
-          <Icon icon="mdi:frequently-asked-questions" class="text-xl mr-2" />
-          <div class="text-base capitalize flex-1 text-base-content/70">FAQ</div>
+          <Icon icon="mdi:github" class="text-xl mr-2" />
+          <div class="text-base flex-1 text-base-content/70">Source code</div>
         </a>
       </div>
     </div>
@@ -290,10 +269,8 @@ const show_ad = computed(() => {
         <div class="flex-1 w-0"></div>
 
         <!-- <NavSearchBar />-->
-        <NavBarI18n class="hidden md:!inline-block" />
         <NavbarThemeSwitcher class="!inline-block" />
         <NavbarSearch class="!inline-block" />
-        <NavBarWallet />
       </div>
 
       <!-- 👉 Pages -->
@@ -320,7 +297,6 @@ const show_ad = computed(() => {
             >
           </div>
         </div>
-        <AdBanner v-if="show_ad" />
         <RouterView v-slot="{ Component }">
           <Transition mode="out-in">
             <Component :is="Component" />
