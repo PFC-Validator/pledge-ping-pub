@@ -1,0 +1,66 @@
+/* Pledge Explorer, operator console.
+   Brand values are shared with join.pledge.pfc.zone: ocean, sea, ember, ink, paper, muted. */
+
+@font-face{font-family:"DM Sans";font-style:normal;font-weight:400 700;font-display:swap;src:url("../fonts/dm-sans-latin.woff2") format("woff2")}
+@font-face{font-family:"Source Serif 4";font-style:normal;font-weight:600 700;font-display:swap;src:url("../fonts/source-serif-4-latin.woff2") format("woff2")}
+
+:root{
+  color-scheme:dark;
+  /* Brand */
+  --ocean:#10283b;--sea:#a3f0cb;--sea-hover:#c4ffe1;--ember:#f2a65a;--ink:#122f40;--paper:#faf9f5;--muted:#48645b;
+  /* Grounds */
+  --water:#0b1d2c;--panel:#10283b;--well:#0d2436;--raise:#16374e;
+  /* Lines */
+  --line:#274a63;--line-strong:#3d5f78;--hairline:rgba(163,240,203,.09);
+  /* Type */
+  --text:#eefaf2;--text-2:#b7cdd2;--text-3:#a3c3cb;
+  /* States */
+  --live:#4fe3ac;--live-text:#8ff0cd;--warn:#f2a65a;--warn-text:#f2a65a;--danger:#ff8378;--danger-text:#ff9a93;--info:#8ecdee;--idle:#74909f;
+  --t-yes:#4fd1a1;--t-no:#ff8378;--t-veto:#c9403a;--t-abstain:#7d97a6;
+  /* Accent */
+  --accent-fill:#a3f0cb;--accent-hover:#c4ffe1;--on-accent:#102c29;--accent-edge:#a3f0cb;--accent-line:#a3f0cb;--link:#a3f0cb;--sel:rgba(163,240,203,.12);
+  /* Control */
+  --ctl:#1d3b4c;--ctl-border:#4f6f82;--ctl-text:#dcf4e7;--ctl-hover:#2c5063;
+  --focus:#f2a65a;--select:rgba(242,166,90,.32);--caret:#a3f0cb;--scrim:rgba(6,17,26,.74);--shadow:0 16px 40px rgba(3,10,16,.55);
+  --row-hover:rgba(163,240,203,.045);--warn-bg:rgba(242,166,90,.1);--info-bg:rgba(142,205,238,.1);
+  /* Orbit */
+  --orb-1:#526e76;--orb-2:#77ad9e;--orb-3:#3e6b70;--orb-4:#45666f;--orb-ring:#7eb49f;--orb-dot:#3f5a68;--orb-line:rgba(163,240,203,.34);--orb-node:#a3f0cb;
+  /* Shell: top bar and lane rail. Each lane retints these so the version is visible from the chrome alone. */
+  --shell:#10283b;--shell-line:#3d5f78;--shell-div:#4a6577;--shell-raise:#1b3a50;--shell-raise-2:#16374e;--shell-btn:#1a3a4d;--shell-btn-hover:#2a5168;--shell-btn-line:#4f6f82;
+  --shell-text:#eefaf2;--shell-text-2:#cfe0e3;--shell-text-3:#b7cdd2;--shell-text-4:#9fb9c2;
+  --lane-v1:#a3f0cb;--lane-v2:#cdbbff;--lane-v3:#f2a65a;
+  --lane:var(--lane-v1);--tabs-water:#0b1d2c;
+  /* Type and shape */
+  --sans:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --mono:ui-monospace,"SF Mono","SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --fs-11:.6875rem;--fs-12:.75rem;--fs-13:.8125rem;--fs-14:.875rem;--fs-16:1rem;--fs-20:1.25rem;--fs-28:1.75rem;
+  --r:6px;--r-sm:4px;
+  --topbar-h:52px;--rail-h:46px;--maxw:1440px;--gutter:20px;
+}
+html[data-theme="paper"]{
+  color-scheme:light;
+  --tabs-water:var(--water);
+  --water:#eef1ea;--panel:#ffffff;--well:#f3f6f0;--raise:#e9efe7;
+  --line:#d6dbd6;--line-strong:#b3c3b7;--hairline:rgba(18,47,64,.09);
+  --text:#122f40;--text-2:#344d58;--text-3:#5b7770;
+  --live:#14805f;--live-text:#0f6b4c;--warn:#a97521;--warn-text:#7a5514;--danger:#b23f31;--danger-text:#a3352a;--info:#1f6f94;--idle:#93a3a0;
+  --t-yes:#14805f;--t-no:#c2554a;--t-veto:#8f2d26;--t-abstain:#8fa3a0;
+  --accent-fill:#a3f0cb;--accent-hover:#c4ffe1;--on-accent:#102c29;--accent-edge:#58c9a0;--accent-line:#0b7a5b;--link:#07664f;--sel:rgba(11,122,91,.09);
+  --ctl:#e9eee8;--ctl-border:#c3d0c4;--ctl-text:#122f40;--ctl-hover:#dbe4d8;
+  --focus:#d18f22;--select:#ffd3a7;--caret:#0b7a5b;--scrim:rgba(18,47,64,.48);--shadow:0 16px 40px rgba(18,47,64,.18);
+  --row-hover:rgba(18,47,64,.045);--warn-bg:rgba(169,117,33,.1);--info-bg:rgba(31,111,148,.09);
+  --orb-1:#b6c5c3;--orb-2:#79a89a;--orb-3:#cdd8d3;--orb-4:#c3d0cc;--orb-ring:#a9c4b8;--orb-dot:#dde5df;--orb-line:rgba(7,102,79,.3);--orb-node:#0b7a5b;
+}
+/* Surfaces that stay ocean in both themes keep ocean-state colors. */
+.topbar,.rail,.preview{--live:#4fe3ac;--live-text:#a3f0cb;--warn:#f2a65a;--warn-text:#f2a65a;--danger:#ff8378;--danger-text:#ff9a93;--idle:#74909f}
+/* Lanes. v1 Baseline is the brand palette above. v2 Core upgrade takes indigo, v3 Hybrid consensus umber, the family
+   of ember, which already marks the pending lane. The tint covers the whole page: shell, tab strip, ground, panels,
+   lines and the orbit. Buttons and state colors stay the same on every lane, so mint always means live and act. */
+html[data-lane="v2"]{--shell:#23183f;--shell-line:#55447e;--shell-div:#5c527a;--shell-raise:#332556;--shell-raise-2:#271556;--shell-btn:#2b1a56;--shell-btn-hover:#403168;--shell-btn-line:#5e5185;--shell-text:#f1eefc;--shell-text-2:#d9d2ee;--shell-text-3:#bdb3d9;--shell-text-4:#a398c2;--lane:var(--lane-v2)}
+html[data-lane="v3"]{--shell:#402917;--shell-line:#7e5d44;--shell-div:#7c6350;--shell-raise:#543a26;--shell-raise-2:#563115;--shell-btn:#56331a;--shell-btn-hover:#684831;--shell-btn-line:#856651;--shell-text:#fbf4ea;--shell-text-2:#ecd9c5;--shell-text-3:#dcc9b4;--shell-text-4:#c2ab93;--lane:var(--lane-v3)}
+html:not([data-theme="paper"])[data-lane="v2"]{--tabs-water:#100a22;--water:#161221;--panel:#1e1440;--well:#171030;--raise:#281c52;--line:#3b2f6b;--line-strong:#4e4180;--hairline:rgba(205,187,255,.1);--ctl:#2a1d55;--ctl-border:#5b4e8c;--ctl-hover:#392a6e;--row-hover:rgba(205,187,255,.05);--scrim:rgba(8,5,18,.76);--shadow:0 16px 40px rgba(5,3,12,.6);--orb-1:#4a4470;--orb-2:#7a6cb0;--orb-3:#37305c;--orb-4:#3f3a62;--orb-dot:#3d3760;--orb-line:rgba(205,187,255,.34)}
+html:not([data-theme="paper"])[data-lane="v3"]{--tabs-water:#1a110b;--water:#1c130d;--panel:#312016;--well:#241711;--raise:#4a3020;--line:#6b4c38;--line-strong:#7f5f49;--hairline:rgba(242,166,90,.1);--ctl:#4a2f1e;--ctl-border:#8a6a52;--ctl-hover:#5c3c28;--row-hover:rgba(242,166,90,.05);--info:#f0b984;--info-bg:rgba(242,166,90,.1);--scrim:rgba(20,10,4,.76);--shadow:0 16px 40px rgba(10,5,2,.6);--orb-1:#6a523f;--orb-2:#a07a55;--orb-3:#4f3b2b;--orb-4:#5a4532;--orb-dot:#54402f;--orb-line:rgba(242,166,90,.3)}
+html[data-theme="paper"][data-lane="v2"]{--tabs-water:var(--water);--water:#eeebf6;--panel:#fcfbfe;--well:#f3f0f9;--raise:#e6e1f0;--line:#d3cce4;--line-strong:#b3a8cc;--hairline:rgba(40,24,80,.09);--ctl:#ebe6f3;--ctl-border:#c9c0dc;--ctl-hover:#dfd8ec;--row-hover:rgba(40,24,80,.045)}
+html[data-theme="paper"][data-lane="v3"]{--tabs-water:var(--water);--water:#f3eee8;--panel:#fffdfa;--well:#f6f1eb;--raise:#ebe4db;--line:#ddd1c5;--line-strong:#c2b09f;--hairline:rgba(64,41,23,.09);--ctl:#efe8e0;--ctl-border:#d2c3b4;--ctl-hover:#e5dbcf;--row-hover:rgba(64,41,23,.045);--info:#8a5518;--info-bg:rgba(169,117,33,.1)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

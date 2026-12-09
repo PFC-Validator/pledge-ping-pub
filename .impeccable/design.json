@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T19:15:25Z",
+  "title": "Design System: Pledge Explorer",
+  "extensions": {
+    "colorMeta": {
+      "sea-mint": { "role": "primary", "displayName": "Sea-Mint", "canonical": "#a3f0cb", "tonalRamp": ["#000F08", "#002D1F", "#004F39", "#157255", "#409476", "#72B69A", "#A4D6C1", "#DAF6E9"] },
+      "sea-mint-hover": { "role": "primary", "displayName": "Sea-Mint Hover", "canonical": "#c4ffe1", "tonalRamp": ["#020F08", "#0A2C1F", "#1C4C3A", "#346E57", "#569078", "#81B29C", "#AFD3C2", "#DFF4EA"] },
+      "on-accent": { "role": "primary", "displayName": "Deep Sea Ink on Mint", "canonical": "#102c29", "tonalRamp": ["#040D0D", "#152928", "#2B4846", "#456966", "#668B88", "#8DADAA", "#B7CFCD", "#E4F2F1"] },
+      "live-green": { "role": "primary", "displayName": "Live Green", "canonical": "#4fe3ac", "tonalRamp": ["#000F0A", "#002D23", "#004E3F", "#00725D", "#00987C", "#00C09E", "#6FE2C3", "#C1FEEB"] },
+      "ember": { "role": "secondary", "displayName": "Ember", "canonical": "#f2a65a", "tonalRamp": ["#140800", "#361F00", "#5D3900", "#875500", "#B37200", "#D3974C", "#EEC08B", "#FFEBD4"] },
+      "danger-coral": { "role": "secondary", "displayName": "Danger Coral", "canonical": "#ff8378", "tonalRamp": ["#1C0203", "#460E0F", "#732122", "#A03A3A", "#C65D5A", "#E48782", "#FCB4AE", "#FFE8E6"] },
+      "info-sky": { "role": "secondary", "displayName": "Info Sky", "canonical": "#8ecdee", "tonalRamp": ["#000D15", "#002939", "#0B495F", "#236A86", "#488CA9", "#76AEC8", "#A7D0E4", "#DBF3FF"] },
+      "idle-slate": { "role": "secondary", "displayName": "Idle Slate", "canonical": "#74909f", "tonalRamp": ["#060C10", "#18272F", "#304650", "#4A6673", "#6B8795", "#91A9B6", "#BACDD6", "#E5F0F6"] },
+      "lilac": { "role": "tertiary", "displayName": "Lilac", "canonical": "#cdbbff", "tonalRamp": ["#0D0817", "#291E3D", "#483865", "#68558D", "#8976B1", "#AB9BCF", "#CEC2EA", "#F1EBFF"] },
+      "ocean": { "role": "neutral", "displayName": "Ocean", "canonical": "#10283b", "tonalRamp": ["#050C12", "#172732", "#2D4556", "#47657A", "#68879D", "#8EA9BC", "#B8CCDB", "#E4F0F9"] },
+      "water": { "role": "neutral", "displayName": "Water", "canonical": "#0b1d2c", "tonalRamp": ["#060C11", "#1A2730", "#324552", "#4D6475", "#6E8698", "#93A8B8", "#BCCCD8", "#E6F0F7"] },
+      "well": { "role": "neutral", "displayName": "Well", "canonical": "#0d2436", "tonalRamp": ["#050C12", "#172732", "#2E4555", "#486579", "#68879C", "#8FA9BC", "#B8CCDB", "#E5F0F9"] },
+      "raise": { "role": "neutral", "displayName": "Raise", "canonical": "#16374e", "tonalRamp": ["#030D13", "#112835", "#254659", "#3D677F", "#5E89A2", "#86ABC1", "#B2CEDF", "#E1F1FB"] },
+      "ink": { "role": "neutral", "displayName": "Ink", "canonical": "#122f40", "tonalRamp": ["#040D12", "#142832", "#294655", "#426779", "#63889C", "#8AABBC", "#B5CEDB", "#E3F1F9"] },
+      "paper": { "role": "neutral", "displayName": "Paper", "canonical": "#faf9f5", "tonalRamp": ["#0B0B0A", "#252523", "#43423F", "#62615E", "#83827F", "#A6A5A2", "#CAC9C7", "#EFEEED"] },
+      "line-blue": { "role": "neutral", "displayName": "Line Blue", "canonical": "#274a63", "tonalRamp": ["#030D13", "#112835", "#25465A", "#3D6780", "#5E88A2", "#86ABC2", "#B2CEDF", "#E1F1FC"] },
+      "line-strong": { "role": "neutral", "displayName": "Strong Line", "canonical": "#3d5f78", "tonalRamp": ["#040C13", "#132835", "#284659", "#41667E", "#6188A1", "#89AAC0", "#B4CDDE", "#E2F1FB"] },
+      "text-bright": { "role": "neutral", "displayName": "Text Bright", "canonical": "#eefaf2", "tonalRamp": ["#090C0A", "#212723", "#3C443F", "#5A645E", "#7B857F", "#9EA8A2", "#C4CBC6", "#EBF0ED"] },
+      "text-mid": { "role": "neutral", "displayName": "Text Mid", "canonical": "#b7cdd2", "tonalRamp": ["#070C0D", "#1C272A", "#354549", "#52656A", "#72878B", "#97A9AD", "#BECCCF", "#E8F0F2"] },
+      "text-dim": { "role": "neutral", "displayName": "Text Dim", "canonical": "#a3c3cb", "tonalRamp": ["#050D0F", "#18282C", "#2E464C", "#49676E", "#698890", "#90ABB1", "#B9CDD2", "#E5F1F4"] },
+      "control": { "role": "neutral", "displayName": "Control", "canonical": "#1d3b4c", "tonalRamp": ["#040D11", "#142832", "#294654", "#426779", "#63889B", "#8AABBB", "#B5CEDA", "#E3F1F9"] },
+      "control-hover": { "role": "neutral", "displayName": "Control Hover", "canonical": "#2c5063", "tonalRamp": ["#030D12", "#112833", "#254756", "#3D687B", "#5E899D", "#87ABBD", "#B2CEDC", "#E1F2F9"] },
+      "control-text": { "role": "neutral", "displayName": "Control Text", "canonical": "#dcf4e7", "tonalRamp": ["#070D0A", "#1D2822", "#36463E", "#52675C", "#73887D", "#97AAA0", "#BFCDC6", "#E8F1EC"] },
+      "shell-text-4": { "role": "neutral", "displayName": "Shell Text 4", "canonical": "#9fb9c2", "tonalRamp": ["#060C0E", "#1A272C", "#32464C", "#4E666E", "#6E878F", "#94A9B1", "#BCCCD2", "#E7F0F4"] },
+      "shell-btn-line": { "role": "neutral", "displayName": "Shell Button Line", "canonical": "#4f6f82", "tonalRamp": ["#040C11", "#152831", "#2B4654", "#456678", "#65889B", "#8CAABB", "#B6CDDA", "#E3F1F8"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "The lineage-home title only; Source Serif 4 is reserved for the wordmark and never sets headings or body copy." },
+      "wordmark": { "displayName": "Wordmark", "purpose": "The brand text beside the brandmark in the top bar (17px, 700, -0.02em); footer brand and sub-640px top bar step it to 15px." },
+      "headline": { "displayName": "Headline", "purpose": "Each page's h1, usually paired with a status LED and the lane name." },
+      "title": { "displayName": "Title", "purpose": "Panel headers with their 16px stroke icon; dialog and drawer headers use 1rem." },
+      "body": { "displayName": "Body", "purpose": "Default interface prose; notes and hints at 0.75rem, reading measure near 28rem." },
+      "label": { "displayName": "Label", "purpose": "Mono uppercase tracked labels for readouts, table heads, field labels and dialog kinds." },
+      "data": { "displayName": "Data", "purpose": "Every figure, hash and address, in mono with tabular numerals; lead figures at 1.25rem." }
+    },
+    "shadows": [
+      { "name": "overlay-lift", "value": "0 16px 40px rgba(3,10,16,.55)", "purpose": "The only shadow: popover, dialog, drawer and toast, always with a 1px #3d5f78 border. Light theme uses rgba(18,47,64,.18). Panels, cards, rows and buttons are flat." },
+      { "name": "scrim", "value": "rgba(6,17,26,.74)", "purpose": "Full-viewport dim behind dialog and drawer (light theme rgba(18,47,64,.48))." }
+    ],
+    "motion": [
+      { "name": "control-fade", "value": "background-color .15s ease-out", "purpose": "Buttons, tabs and list rows on hover." },
+      { "name": "theme-fade", "value": "background-color .2s ease-out, color .2s ease-out", "purpose": "Body crossfade between ocean and paper themes." },
+      { "name": "overlay-pop", "value": "opacity 0 to 1, translateY(-4px) to none, .16s ease-out", "purpose": "Popover and dialog entrance." },
+      { "name": "scrim-fade", "value": "opacity 0 to 1, .16s ease-out", "purpose": "Scrim behind overlays." },
+      { "name": "drawer-slide", "value": "translateX(32px) and opacity 0 to rest, .22s cubic-bezier(.2,.8,.2,1)", "purpose": "Signing drawer entering from the right." },
+      { "name": "toast-rise", "value": "translate(-50%, 8px) and opacity 0 to rest, .2s ease-out", "purpose": "Toast at bottom-centre in ok, warn or info kinds (icon and colour from the state palette, warn announced as an alert); removed after 2.6s." },
+      { "name": "head-flash", "value": "color #c4ffe1 to #eefaf2, .8s ease-out", "purpose": "Lane rail head height on each new block." },
+      { "name": "led-ring", "value": "scale(.7) opacity(.8) to scale(2.3) opacity(0), .9s ease-out", "purpose": "Expanding ring on the live LED when a block lands; the LED itself stays flat." },
+      { "name": "orbit-draw", "value": "stroke-dashoffset 220 to 0, .5s ease-out", "purpose": "The proposer's line converging on the block in the signature orbit." },
+      { "name": "reduced-motion", "value": "prefers-reduced-motion: all animation and transition durations forced to .01ms, iterations to 1", "purpose": "Global guard honouring the OS reduced-motion setting." }
+    ],
+    "breakpoints": [
+      { "name": "wide", "value": "1240px", "purpose": "Top nav links hide; the 300px search button narrows to icon plus kbd hint." },
+      { "name": "landscape", "value": "980px", "purpose": "All grids collapse to one column; the orbit centres." },
+      { "name": "compact", "value": "640px", "purpose": "Chrome compacts: 50px top bar, 44px rail, 12px gutter; readout becomes two columns; secondary button labels yield to icons." },
+      { "name": "narrow", "value": "480px", "purpose": "Prototype control shrinks; remaining button labels hide." },
+      { "name": "micro", "value": "360px", "purpose": "Brand name yields; top bar gap tightens." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one mint-filled action per screen; identical on every lane and in both themes.",
+      "html": "<button class=\"ds-btn-primary\">Open Pledge v1<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 8h11M10 4.5L13.5 8 10 11.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:1px solid #a3f0cb;border-radius:4px;background:#a3f0cb;color:#102c29;font:600 13px/1 \"DM Sans\",system-ui,sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s ease-out}.ds-btn-primary svg{width:14px;height:14px;flex:none}.ds-btn-primary:hover{background:#c4ffe1}.ds-btn-primary:focus-visible{outline:2px solid #f2a65a;outline-offset:2px}.ds-btn-primary:active{background:#a3f0cb}.ds-btn-primary:disabled{opacity:.45;cursor:not-allowed}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Ordinary action on the control ground; the ground follows the lane tint, the mint never does.",
+      "html": "<button class=\"ds-btn\">Add to Keplr</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:1px solid #4f6f82;border-radius:4px;background:#1d3b4c;color:#dcf4e7;font:600 13px/1 \"DM Sans\",system-ui,sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s ease-out,border-color .15s ease-out}.ds-btn:hover{background:#2c5063;color:#dcf4e7;text-decoration:none}.ds-btn:focus-visible{outline:2px solid #f2a65a;outline-offset:2px}.ds-btn:active{background:#2c5063}.ds-btn:disabled{opacity:.45;cursor:not-allowed}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Cancel, back and secondary paths: transparent with a strong-line border.",
+      "html": "<button class=\"ds-btn-quiet\">Cancel</button>",
+      "css": ".ds-btn-quiet{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:1px solid #3d5f78;border-radius:4px;background:transparent;color:#eefaf2;font:600 13px/1 \"DM Sans\",system-ui,sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s ease-out}.ds-btn-quiet:hover{background:#16374e;color:#eefaf2;text-decoration:none}.ds-btn-quiet:focus-visible{outline:2px solid #f2a65a;outline-offset:2px}.ds-btn-quiet:active{background:#16374e}.ds-btn-quiet:disabled{opacity:.45;cursor:not-allowed}"
+    },
+    {
+      "name": "Status",
+      "kind": "custom",
+      "description": "Flat 8px LED plus a 600-weight word; the console's whole health vocabulary. Live may pulse a ring when a block lands.",
+      "html": "<span class=\"ds-status\"><span class=\"ds-status__led ds-status__led--pulse\" aria-hidden=\"true\"></span>Live</span> <span class=\"ds-status ds-status--warn\"><span class=\"ds-status__led\" aria-hidden=\"true\"></span>Warning</span> <span class=\"ds-status ds-status--danger\"><span class=\"ds-status__led\" aria-hidden=\"true\"></span>Missed</span> <span class=\"ds-status ds-status--idle\"><span class=\"ds-status__led\" aria-hidden=\"true\"></span>Launch pending</span>",
+      "css": ".ds-status{display:inline-flex;align-items:center;gap:8px;font:600 13px/1.5 \"DM Sans\",system-ui,sans-serif;color:#8ff0cd;white-space:nowrap}.ds-status__led{position:relative;display:inline-block;width:8px;height:8px;border-radius:50%;background:#4fe3ac;flex:none}.ds-status__led--pulse::after{content:\"\";position:absolute;inset:-3px;border-radius:50%;border:2px solid #4fe3ac;opacity:0;pointer-events:none;animation:ds-ring .9s ease-out}@keyframes ds-ring{0%{transform:scale(.7);opacity:.8}100%{transform:scale(2.3);opacity:0}}.ds-status--warn{color:#f2a65a}.ds-status--warn .ds-status__led{background:#f2a65a}.ds-status--danger{color:#ff9a93}.ds-status--danger .ds-status__led{background:#ff8378}.ds-status--idle{color:#b7cdd2;font-weight:500}.ds-status--idle .ds-status__led{background:#74909f}"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Outline-only mono tag; state variants recolour border and text, never a fill.",
+      "html": "<span class=\"ds-chip\">Delegate</span> <span class=\"ds-chip ds-chip--live\">Live</span> <span class=\"ds-chip ds-chip--warn\">Preview</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid #3d5f78;border-radius:3px;font:500 11px/1 ui-monospace,\"SF Mono\",\"SFMono-Regular\",Menlo,Consolas,monospace;letter-spacing:.04em;color:#b7cdd2;white-space:nowrap}.ds-chip--live{border-color:#4fe3ac;color:#8ff0cd}.ds-chip--warn{border-color:#f2a65a;color:#f2a65a}.ds-chip--danger{border-color:#ff8378;color:#ff9a93}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "The unit of the page: boxed, hairline-edged, header over a 14px body over an optional footer.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel__h\"><h2><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 1.8l5.5 3v6.4l-5.5 3-5.5-3V4.8z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/><path d=\"M2.5 4.8L8 7.8l5.5-3M8 7.8v6.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg>Latest block</h2><span class=\"ds-panel__meta\">#24,075,204</span></header><div class=\"ds-panel__b\">Panel bodies sit 14px inside the box; tables and lists may run flush to the edge.</div></section>",
+      "css": ".ds-panel{display:flex;flex-direction:column;min-width:0;background:#10283b;border:1px solid #274a63;border-radius:6px;color:#eefaf2;font:400 13px/1.5 \"DM Sans\",system-ui,sans-serif;margin:0}.ds-panel__h{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:42px;padding:8px 14px;border-bottom:1px solid rgba(163,240,203,.09)}.ds-panel__h h2{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;line-height:1.3}.ds-panel__h svg{width:16px;height:16px;color:#a3c3cb;flex:none}.ds-panel__meta{font:500 12px ui-monospace,\"SF Mono\",\"SFMono-Regular\",Menlo,Consolas,monospace;color:#a3c3cb;white-space:nowrap}.ds-panel__b{padding:14px}"
+    },
+    {
+      "name": "Readout row",
+      "kind": "custom",
+      "description": "The health strip: bordered stat cells split by 1px rules, mono uppercase label over a tabular figure.",
+      "html": "<dl class=\"ds-readout\"><div><dt>Height</dt><dd class=\"ds-readout__lead\">24,075,204</dd></div><div><dt>Block time</dt><dd>5.3 <small>s</small></dd></div><div><dt>Signatures</dt><dd>7 <small>of 7</small></dd></div></dl>",
+      "css": ".ds-readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:1px;margin:0;background:#274a63;border:1px solid #274a63;border-radius:6px;overflow:hidden;font-family:\"DM Sans\",system-ui,sans-serif}.ds-readout>div{background:#10283b;padding:9px 14px 10px;min-width:0}.ds-readout dt{font:500 11px/1.5 ui-monospace,\"SF Mono\",\"SFMono-Regular\",Menlo,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:#a3c3cb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-readout dd{margin:1px 0 0;font:500 14px/1.4 ui-monospace,\"SF Mono\",\"SFMono-Regular\",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;color:#eefaf2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-readout dd.ds-readout__lead{font-size:20px;letter-spacing:-.01em}.ds-readout small{font-size:12px;font-weight:400;color:#b7cdd2}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "38px recessed field in the well ground; figures are mono with an inset ember focus ring.",
+      "html": "<input class=\"ds-input\" type=\"text\" inputmode=\"decimal\" placeholder=\"0.00\" aria-label=\"Amount, LUNA\">",
+      "css": ".ds-input{box-sizing:border-box;width:100%;height:38px;padding:0 12px;border:1px solid #3d5f78;border-radius:4px;background:#0d2436;color:#eefaf2;font:500 16px ui-monospace,\"SF Mono\",\"SFMono-Regular\",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}.ds-input::placeholder{color:#a3c3cb;font-weight:400}.ds-input:hover{border-color:#4f6f82}.ds-input:focus{outline:2px solid #f2a65a;outline-offset:-1px;border-color:#f2a65a}"
+    },
+    {
+      "name": "Module tabs",
+      "kind": "nav",
+      "description": "40px strip on the water ground; the active tab underlines in sea-mint, disabled tabs dim on the pending lane.",
+      "html": "<nav class=\"ds-tabs\" aria-label=\"Modules\"><a class=\"ds-tab\" href=\"#\" aria-current=\"page\">Overview</a><a class=\"ds-tab\" href=\"#\">Staking</a><a class=\"ds-tab\" href=\"#\">Governance</a><span class=\"ds-tab\" aria-disabled=\"true\">xLUNA</span></nav>",
+      "css": ".ds-tabs{display:flex;gap:2px;height:40px;background:#0b1d2c;border-bottom:1px solid #274a63;font-family:\"DM Sans\",system-ui,sans-serif}.ds-tab{display:inline-flex;align-items:center;gap:6px;height:100%;padding:0 10px;border-bottom:2px solid transparent;color:#b7cdd2;font-size:12.5px;font-weight:500;white-space:nowrap;text-decoration:none}.ds-tab:hover{color:#eefaf2;background:rgba(163,240,203,.045);text-decoration:none}.ds-tab:focus-visible{outline:2px solid #f2a65a;outline-offset:-2px}.ds-tab[aria-current=\"page\"]{color:#eefaf2;border-bottom-color:#a3f0cb}.ds-tab[aria-disabled=\"true\"]{color:#a3c3cb;opacity:.6;cursor:default}"
+    },
+    {
+      "name": "Segmented control",
+      "kind": "custom",
+      "description": "Borderless text options where the chosen one takes the mint fill; used for sets, statuses, vote options and fees.",
+      "html": "<div class=\"ds-seg\" role=\"group\" aria-label=\"Fee\"><button type=\"button\">Low</button><button type=\"button\" aria-pressed=\"true\">Average</button><button type=\"button\">High</button></div>",
+      "css": ".ds-seg{display:inline-flex;gap:2px;font-family:\"DM Sans\",system-ui,sans-serif}.ds-seg button{height:28px;padding:0 10px;border:0;border-radius:4px;background:none;color:#b7cdd2;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background-color .15s ease-out}.ds-seg button:hover{background:#16374e;color:#eefaf2}.ds-seg button:focus-visible{outline:2px solid #f2a65a;outline-offset:2px}.ds-seg button:active{background:#16374e}.ds-seg button[aria-pressed=\"true\"]{background:#a3f0cb;color:#102c29}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Operator console",
+    "overview": "Pledge Explorer is an ocean-dark, dense working surface for people who run lanes. Boxed panels sit on a deeper water ground, status is a flat 8px LED, live head heights tick in the lane rail like a ticker strip, and every figure speaks in a monospace data voice. The console borrows its calm from Pledgeway's shipped brand as pinned on join.pledge.pfc.zone — sea, ember, ink, paper, small radii and flat hairline surfaces — and it borrows its discipline from the explorer category: standard blocks, transactions, staking, governance and parameter controls, finished carefully. Source Serif 4 appears exactly once, on the lineage-home title, because serif is reserved for the wordmark.\n\nThe lane is the permanent frame. Three live heads sit in a rail above every screen; opening a lane retints the whole room — top bar, tab strip, ground, panels, lines and the signature orbit — so the version on screen is visible before a word is read. Colour never works alone: the laneplate names the lane in the top bar, the page title carries it, and the browser tab icon and colour follow. While the room changes colour, the controls hold still: sea-mint fills primary action and live state on every lane.\n\nThe console refuses the category default of a chain list in a sidebar under a market-price panel. No market or price data leads a screen — a confirmed rejection of this build. A screen answers \"is this lane healthy\" first (head height, block time, signatures, endpoint), then \"what is it doing\" (latest block, recent blocks, the active proposal, validators), then the reader's own stake once Keplr is connected.",
+    "keyCharacteristics": [
+      "Ocean-dark and dense by default; boxed panels on a deeper water ground; boxed hairline surfaces everywhere.",
+      "Flat depth: 1px lines and tonal layering only; no shadows until an overlay floats above the page.",
+      "One accent pair: sea-mint acts and signals live, ember warns and marks pending.",
+      "Lane tints (v1 mint on ocean, v2 lilac on indigo, v3 amber on umber) recolour the room, never the primary buttons or state colours.",
+      "Monospace data voice with uppercase tracked labels; DM Sans for every interface word; Source Serif 4 for the wordmark alone.",
+      "Signature move: the seven-node signature orbit, drawn live in the latest-block panel; colour never the only lane cue."
+    ],
+    "rules": [
+      { "name": "The Mint Means Act Rule", "body": "Sea-mint is the only fill a primary action, a selection or a live state may take, and it is identical on every lane and in both themes. Lane marks own identity only — they may colour a room, never a button's fill or a status light.", "section": "colors" },
+      { "name": "The Ember Warns Rule", "body": "Ember and its amber family carry everything that waits or warns — pending lanes, warning banners, the focus ring, the proposer, the fork — and never carry primary action. State words take the darker text companions (#f2a65a warn, #ff9a93 danger) for contrast on dark grounds.", "section": "colors" },
+      { "name": "The Lane Is the Frame Rule", "body": "The top bar and lane rail are sticky and always present, and the lane's tint covers the whole page — shell, tab strip, ground, panels, lines and the orbit. Identity is never colour alone: the laneplate names the lane in the top bar, the document title carries it, and the favicon and browser chrome colour follow.", "section": "layout" },
+      { "name": "The Flat Console Rule", "body": "Nothing on the page plane casts a shadow; separation is a 1px line or a tonal step. Reserve `box-shadow` for surfaces that float above the page — popover, dialog, drawer, toast — and never as decoration on panels or cards.", "section": "elevation" }
+    ],
+    "dos": [
+      "**Do** keep primary fills and state colours identical on every lane: sea-mint #a3f0cb acts, live green #4fe3ac signals health, ember #f2a65a warns — retint only the shell, tab strip, ground, panels, wells, lines, control-button ground and the orbit.",
+      "**Do** set every figure and hash in the monospace data voice with `font-variant-numeric: tabular-nums`, under uppercase 0.6875rem/0.12em mono labels.",
+      "**Do** name the lane in words wherever its colour appears — the laneplate, the page title, the favicon — so colour is never the only cue.",
+      "**Do** keep status a flat 8px LED and depth a 1px hairline or a tonal step; put `box-shadow` only on popover, dialog, drawer and toast.",
+      "**Do** state plainly what is real: sample and preview figures carry a chip or banner, and signing reviews name the lane and RPC before anything is signed."
+    ],
+    "donts": [
+      "**Don't** lead a screen with market or price data — the confirmed rejection of this build; a screen leads with lane health.",
+      "**Don't** put shadows on panels, cards, rows or buttons, and don't add accent bars down card edges or eyebrow labels above headings — separation is hairlines and tonal steps only.",
+      "**Don't** set headings, panel titles or body copy in Source Serif 4; the serif belongs to the wordmark title alone.",
+      "**Don't** fill status chips with colour or glow a LED; chips are 1px outlines, LEDs are flat dots.",
+      "**Don't** mark a lane by its tint alone — the same tint family must always travel with the lane's name and, in overlays and reviews, the RPC it will broadcast to."
+    ]
+  }
+}
