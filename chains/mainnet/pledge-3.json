@@ -1,0 +1,27 @@
+{
+  "chain_name": "pledge-3",
+  "chain_id": "pledgeway-rehearsal-1",
+  "registry_name": "Pledgeway 3 · Hybrid lane (staged)",
+  "network_type": "mainnet",
+  "api": [
+    { "provider": "PFC primary (pending)", "address": "https://api.pledge-v3.pfc.zone" },
+    { "provider": "PFC secondary (pending)", "address": "https://api-2.pledge-v3.pfc.zone" }
+  ],
+  "rpc": [
+    { "provider": "PFC primary (pending)", "address": "https://rpc.pledge-v3.pfc.zone" },
+    { "provider": "PFC secondary (pending)", "address": "https://rpc-2.pledge-v3.pfc.zone" }
+  ],
+  "grpc": [],
+  "sdk_version": "0.50.15-terra.0",
+  "coin_type": "330",
+  "min_tx_fee": "28000",
+  "addr_prefix": "terra",
+  "consensus_prefix": "terravalcons",
+  "theme_color": "#a3f0cb",
+  "logo": "/pledgeway.svg",
+  "assets": [
+    { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/pledgeway.svg" }
+  ],
+  "features": ["dashboard", "governance", "staking", "blocks", "tx", "uptime", "ibc", "supply", "parameters", "consensus", "cosmwasm", "account"],
+  "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"]
+}

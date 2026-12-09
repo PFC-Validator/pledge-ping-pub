@@ -23,13 +23,13 @@
     "links": "Links"
   },
   "pages": {
-    "title": "Ping Dashboard",
+    "title": "Pledgeway Explorer",
     "title_all": "404",
     "tag": "Beta",
     "tag_all": "Page Not Found",
-    "slogan": "Ping Dashboard is not just an explorer but also a wallet and more ... 🛠",
-    "description": "Cosmos Ecosystem Blockchains 🚀",
-    "search_placeholder": "Search Chain",
+    "slogan": "Live, read-only views across three independent Pledgeway forks.",
+    "description": "Choose a Pledgeway lane",
+    "search_placeholder": "Search network",
     "description_all": "We couldn't find the page you are looking for.",
     "out_of_sync": "The latest block was produced at ",
     "btn_index": "Back to Home"
