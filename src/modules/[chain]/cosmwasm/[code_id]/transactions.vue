@@ -1,337 +1,302 @@
 <script lang="ts" setup>
-import PaginationBar from '@/components/PaginationBar.vue';
-import {
-  useBaseStore,
-  useBlockchain,
-  useFormatter,
-  useTxDialog,
-} from '@/stores';
-import {
-  PageRequest,
-  type PaginatedBalances,
-  type PaginatedTxs,
-} from '@/types';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-import { onMounted, ref } from 'vue';
-import { useWasmStore } from '../WasmStore';
-import DynamicComponent from '@/components/dynamic/DynamicComponent.vue';
 import { useRoute } from 'vue-router';
+import { useBlockchain, useFormatter } from '@/stores';
+import { useCopy } from '@/composables/useCopy';
+import { rowOfResponse, type TxRow } from '@/libs/tx';
+import { ago, int, short } from '@/libs/format';
+import { PageRequest, type Coin, type Pagination } from '@/types';
+import { useWasmStore } from '../WasmStore';
 import type { ContractInfo, PaginabledContractStates } from '../types';
-
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
+import PaginationBar from '@/components/PaginationBar.vue';
+import TxTable from '@/components/TxTable.vue';
 import JsonTree from '@/components/JsonTree.vue';
 
-const chainStore = useBlockchain();
-const baseStore = useBaseStore();
-const format = useFormatter();
-const wasmStore = useWasmStore();
+const props = defineProps(['chain']);
 
 const route = useRoute();
-const page = ref(new PageRequest());
-const pageRequest = ref(new PageRequest());
+const chainStore = useBlockchain();
+const format = useFormatter();
+const wasmStore = useWasmStore();
+const copy = useCopy();
 
-const txs = ref<PaginatedTxs>({ txs: [], tx_responses: [], pagination: { total: '0' } });
+const contract = computed(() => String(route.query.contract || ''));
+const info = ref<ContractInfo | null>(null);
+const balances = ref<{ balances: Coin[]; pagination?: Pagination } | null>(null);
+const txRows = ref<TxRow[]>([]);
+const txPage = ref<Pagination | undefined>();
+const models = ref<{ key: string; value: string }[]>([]);
+const statePage = ref<Pagination | undefined>();
+const reading = ref(true);
 
-const dialog = useTxDialog();
-const info = ref({} as ContractInfo);
-const state = ref({} as PaginabledContractStates);
-const selected = ref('');
-const balances = ref({} as PaginatedBalances);
+// The query sent to the contract, and what came back.
+const queries = ref<string[]>([]);
+const query = ref('');
+const result = ref<unknown>(null);
+const querying = ref(false);
 
-const contractAddress = String(route.query.contract);
+const txRequest = new PageRequest();
+const stateRequest = new PageRequest();
 
-const history = JSON.parse(localStorage.getItem('contract_history') || '{}');
+// The lane and the contract a read was asked for. Another lane, or another contract, opened while it was out
+// leaves what answered unread.
+const opened = () => `${props.chain}/${contract.value}`;
 
-if (history[chainStore.chainName]) {
-  if (!history[chainStore.chainName].includes(contractAddress)) {
-    history[chainStore.chainName].push(contractAddress);
-    if (history[chainStore.chainName].length > 10) {
-      history[chainStore.chainName].shift();
-    }
+async function loadInfo() {
+  const key = opened();
+  reading.value = true;
+  info.value = null;
+  balances.value = null;
+  try {
+    const [detail, funds] = await Promise.allSettled([
+      wasmStore.wasmClient.getWasmContracts(contract.value),
+      chainStore.rpc.getBankBalances(contract.value),
+    ]);
+    if (key !== opened()) return;
+    info.value = detail.status === 'fulfilled' ? detail.value.contract_info : null;
+    balances.value = funds.status === 'fulfilled' ? (funds.value as { balances: Coin[]; pagination?: Pagination }) : null;
+  } finally {
+    if (key === opened()) reading.value = false;
   }
-} else {
-  history[chainStore.chainName] = [contractAddress];
-}
-localStorage.setItem('contract_history', JSON.stringify(history));
-
-onMounted(() => {
-  const address = contractAddress;
-  wasmStore.wasmClient.getWasmContracts(address).then((x) => {
-    info.value = x.contract_info;
-  });
-  chainStore.rpc
-    .getTxs("?order_by=2&events=execute._contract_address='{address}'", { address }, page.value)
+  wasmStore.wasmClient
+    .getWasmContractQueries(contract.value)
     .then((res) => {
-      txs.value = res;
-    });
-
-  wasmStore.wasmClient.getWasmContractQueries(contractAddress).then((res) => {
-    console.log('queries: ', res);
-    queries.value = res;
-    if (res && res.length > 0) {
-      selectQuery(res[0]);
-    }
-  });
-
-  showFunds();
-  showState();
-});
-
-function pageload(pageNum: number) {
-  page.value.setPage(pageNum);
-  const address = String(route.query.contract);
-  chainStore.rpc
-    .getTxs("?order_by=2&events=execute._contract_address='{address}'", { address }, page.value)
-    .then((res) => {
-      txs.value = res;
+      if (key !== opened()) return;
+      queries.value = res || [];
+      if (queries.value.length) selectQuery(queries.value[0]);
+    })
+    .catch(() => {
+      // Without a list the query is typed by hand.
     });
 }
 
-function showFunds() {
-  const address = String(route.query.contract);
-  chainStore.rpc.getBankBalances(address).then((res) => {
-    balances.value = res;
-  });
-}
-function showState() {
-  const address = String(route.query.contract);
-  selected.value = address;
-  pageloadState(1);
+function loadTxs(p: number) {
+  const key = opened();
+  txRequest.setPage(p);
+  const address = contract.value;
+  chainStore.rpc
+    .getTxs("?order_by=2&events=execute._contract_address='{address}'", { address }, txRequest)
+    .then((res) => {
+      if (key !== opened()) return;
+      txRows.value = (res.tx_responses || []).map(rowOfResponse);
+      txPage.value = res.pagination;
+    })
+    .catch(() => {
+      if (key !== opened()) return;
+      txRows.value = [];
+      txPage.value = undefined;
+    });
 }
 
-function pageloadState(p: number) {
-  pageRequest.value.setPage(p);
-  wasmStore.wasmClient.getWasmContractStates(selected.value, pageRequest.value).then((x) => {
-    state.value = x;
-  });
-}
-
-function showQuery() {
-  query.value = '';
-  result.value = '';
+function loadState(p: number) {
+  const key = opened();
+  stateRequest.setPage(p);
+  wasmStore.wasmClient
+    .getWasmContractStates(contract.value, stateRequest)
+    .then((x: PaginabledContractStates) => {
+      if (key !== opened()) return;
+      models.value = x.models || [];
+      statePage.value = x.pagination;
+    })
+    .catch(() => {
+      if (key !== opened()) return;
+      models.value = [];
+      statePage.value = undefined;
+    });
 }
 
 function selectQuery(method: string) {
   query.value = `{"${method}":{}}`;
+  result.value = null;
 }
 
-function queryContract() {
+// A query the lane's node could not run comes back as an error rather than an answer.
+const resultError = computed(() => {
+  const reply = result.value as { code?: number; message?: string } | null;
+  return reply && typeof reply === 'object' && reply.code !== undefined && reply.message ? String(reply.message) : '';
+});
+
+async function queryContract() {
+  if (!query.value.trim()) return;
+  const key = opened();
+  querying.value = true;
+  result.value = null;
   try {
-    if (selectedRadio.value === 'raw') {
-      wasmStore.wasmClient
-        .getWasmContractRawQuery(contractAddress, query.value)
-        .then((x) => {
-          result.value = x;
-        })
-        .catch((err) => {
-          result.value = err;
-        });
-    } else {
-      wasmStore.wasmClient
-        .getWasmContractSmartQuery(contractAddress, query.value)
-        .then((x) => {
-          result.value = x;
-        })
-        .catch((err) => {
-          result.value = err;
-        });
-    }
-  } catch (err) {
-    result.value = JSON.stringify(err); // not works for now
+    const reply = await wasmStore.wasmClient.getWasmContractSmartQuery(contract.value, query.value);
+    if (key === opened()) result.value = reply;
+  } catch (error) {
+    if (key === opened()) result.value = { error: String(error) };
+  } finally {
+    if (key === opened()) querying.value = false;
   }
-  // TODO, show error in the result.
 }
 
-const selectedRadio = ref('smart');
-const query = ref('');
-const result = ref({});
-const queries = ref<string[]>([]);
-const tab = ref('detail');
+// A key and a value as the contract state stores them: base64, shown as text where it is text.
+const textOf = (value: string) => {
+  try {
+    const decoded = new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+    // Bytes that are not text are left as they are stored.
+    return /^[\x20-\x7E\s]*$/.test(decoded) ? decoded : value;
+  } catch (error) {
+    return value;
+  }
+};
+
+// The browser keeps the contracts opened on a lane, for the code page to offer again.
+function remember() {
+  try {
+    const history = JSON.parse(localStorage.getItem('contract_history') || '{}');
+    const list: string[] = Array.isArray(history[props.chain]) ? history[props.chain] : [];
+    if (!list.includes(contract.value)) list.push(contract.value);
+    history[props.chain] = list.slice(-10);
+    localStorage.setItem('contract_history', JSON.stringify(history));
+  } catch (error) {
+    // The list is a convenience; losing it costs nothing.
+  }
+}
+
+watch(
+  () => [props.chain, contract.value],
+  () => {
+    txRows.value = [];
+    txPage.value = undefined;
+    models.value = [];
+    statePage.value = undefined;
+    result.value = null;
+    queries.value = [];
+    query.value = '';
+    if (!contract.value) return;
+    remember();
+    void loadInfo();
+    loadTxs(1);
+    loadState(1);
+  },
+  { immediate: true },
+);
 </script>
+
+
 <template>
   <div>
-    <div class="tabs tabs-boxed bg-transparent mb-4">
-      <a class="tab text-base-content/60 uppercase" :class="{ 'tab-active': tab === 'detail' }" @click="tab = 'detail'">{{
-        $t('cosmwasm.contract_detail')
-      }}</a>
-      <a
-        class="tab text-base-content/60 uppercase"
-        :class="{ 'tab-active': tab === 'transaction' }"
-        @click="tab = 'transaction'"
-        >Transactions</a
-      >
-      <a class="tab text-base-content/60 uppercase" :class="{ 'tab-active': tab === 'query' }" @click="tab = 'query'">Query</a>
-    </div>
+    <PageHead page="CosmWasm" :sub="contract ? `The contract at ${contract} on this lane.` : 'No contract was named.'">
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
+        <RouterLink v-if="contract" class="btn" :to="`/${chain}/account/${contract}`">Account</RouterLink>
+      </template>
+    </PageHead>
 
-    <div v-show="tab === 'detail'">
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <h2 class="card-title truncate w-full">
-          {{ $t('cosmwasm.contract_detail') }}
-        </h2>
-        <DynamicComponent :value="info" />
-      </div>
+    <Empty v-if="!contract" icon="mdi:file-document-outline" title="No contract named">
+      Open a contract from the code it was instantiated from.
+      <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/cosmwasm`">All code</RouterLink></template>
+    </Empty>
 
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <div class="flex items-center justify-between px-3 pt-2">
-          <div class="text-lg">{{ $t('cosmwasm.contract_balances') }}</div>
-        </div>
-        <ul class="menu mt-5">
-          <li v-for="b in balances.balances">
-            <a class="flex justify-between"
-              ><span>{{ format.formatToken(b) }}</span> {{ b.amount }}
-            </a>
-          </li>
-          <li v-if="balances.pagination?.total === '0'" class="my-10 text-center">
-            {{ $t('cosmwasm.no_escrowed_assets') }}
-          </li>
-        </ul>
-      </div>
-
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <div class="flex items-center justify-between px-3 pt-2 mb-4">
-          <div class="text-lg">{{ $t('cosmwasm.contract_states') }}</div>
-        </div>
-        <div class="overflow-auto">
-          <JsonTree :data="
-              state.models?.map((v) => ({
-                key: format.hexToString(v.key),
-                value: JSON.parse(format.base64ToString(v.value)),
-              })) || ''
-            " :deep="2" />
-          <PaginationBar :limit="pageRequest.limit" :total="state.pagination?.total" :callback="pageloadState" />
-        </div>
-      </div>
-
-      <div class="text-center mb-4">
-        <RouterLink :to="`../${info.code_id}/contracts`"
-          ><span class="btn btn-xs text-xs mr-2"> Back </span>
-        </RouterLink>
-
-        <label
-          for="wasm_migrate_contract"
-          class="btn btn-primary btn-xs text-xs mr-2"
-          @click="dialog.open('wasm_migrate_contract', { contract: contractAddress })"
-        >
-          {{ $t('cosmwasm.btn_migrate') }}
-        </label>
-
-        <label
-          for="wasm_update_admin"
-          class="btn btn-primary btn-xs text-xs mr-2"
-          @click="dialog.open('wasm_update_admin', { contract: contractAddress })"
-        >
-          {{ $t('cosmwasm.btn_update_admin') }}
-        </label>
-
-        <label
-          for="wasm_clear_admin"
-          class="btn btn-primary btn-xs text-xs mr-2"
-          @click="dialog.open('wasm_clear_admin', { contract: contractAddress })"
-        >
-          {{ $t('cosmwasm.btn_clear_admin') }}
-        </label>
-
-        <label
-          for="wasm_execute_contract"
-          class="btn btn-primary btn-xs text-xs mr-2"
-          @click="dialog.open('wasm_execute_contract', { contract: contractAddress })"
-        >
-          {{ $t('cosmwasm.btn_execute') }}
-        </label>
-      </div>
-    </div>
-
-    <div v-show="tab === 'transaction'" class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title truncate w-full mt-4 mb-2">Transactions</h2>
-      <table class="table">
-        <thead class="bg-base-200">
-          <tr>
-            <td>{{ $t('ibc.height') }}</td>
-            <td>{{ $t('ibc.txhash') }}</td>
-            <td>{{ $t('ibc.messages') }}</td>
-            <td>{{ $t('ibc.time') }}</td>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="resp in txs?.tx_responses">
-            <td>{{ resp.height }}</td>
-            <td>
-              <div class="text-xs truncate text-primary">
-                <RouterLink :to="`/${chainStore.chainName}/tx/${resp.txhash}`">{{ resp.txhash }} </RouterLink>
-              </div>
-            </td>
-            <td>
-              <div class="flex">
-                {{ format.messages(resp.tx.body.messages) }}
-                <Icon v-if="resp.code === 0" icon="mdi-check" class="text-success text-lg" />
-                <Icon v-else icon="mdi-multiply" class="text-error text-lg" />
-              </div>
-            </td>
-            <td>{{ format.toLocaleDate(resp.timestamp) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <PaginationBar :limit="page.limit" :total="txs.pagination?.total" :callback="pageload" />
-    </div>
-
-    <div v-show="tab === 'query'">
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <div class="flex items-center justify-between px-3 pt-2 mb-4">
-          <div class="text-lg font-semibold">{{ $t('cosmwasm.suggested_messages') }}</div>
-        </div>
-        <div class="px-3">
-          <div>
-            <div>
-              <span v-for="q in queries" class="btn btn-xs mx-1" @click="selectQuery(q)">{{ q }}</span>
-            </div>
-            <textarea
-              v-model="query"
-              placeholder="Query String, {}"
-              label="Query String"
-              class="my-2 textarea textarea-bordered w-full"
-            />
-
-            <div class="mt-4 mb-4 text-center">
-              <button class="btn btn-primary btn-sm px-4 text-white" @click="queryContract()">
-                {{ $t('cosmwasm.btn_query') }}
-              </button>
-            </div>
+    <template v-else>
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Contract</h2>
+            <span class="meta">
+              <span class="hash">
+                <span class="mono">{{ contract }}</span>
+                <button type="button" class="copy" title="Copy contract address" aria-label="Copy contract address" @click="copy(contract)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+              </span>
+            </span>
           </div>
-        </div>
+          <Empty v-if="!reading && !info" icon="mdi:file-document-outline" title="Information not returned" />
+          <dl v-else-if="info" class="kv panel-b">
+            <dt>Code</dt>
+            <dd><RouterLink class="id" :to="`/${chain}/cosmwasm/${info.code_id}/contracts`">{{ int(info.code_id) }}</RouterLink></dd>
+            <dt>Creator</dt>
+            <dd><RouterLink class="id" :to="`/${chain}/account/${info.creator}`">{{ short(info.creator) }}</RouterLink></dd>
+            <dt>Admin</dt>
+            <dd><span v-if="info.admin" class="mono">{{ info.admin }}</span><span v-else class="dim">None</span></dd>
+            <dt>Label</dt>
+            <dd>{{ info.label || '—' }}</dd>
+            <dt>Instantiated at</dt>
+            <dd>block <RouterLink class="id" :to="`/${chain}/block/${info.created?.block_height}`">{{ int(info.created?.block_height) }}</RouterLink></dd>
+            <dt>IBC port</dt>
+            <dd><span v-if="info.ibc_port_id" class="mono wrap">{{ info.ibc_port_id }}</span><span v-else class="dim">None</span></dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Balances</h2><span class="meta">held by the contract</span></div>
+          <Empty v-if="!reading && !balances?.balances?.length" icon="mdi:bank-outline" title="Nothing escrowed" />
+          <ul v-else-if="balances?.balances?.length" class="list">
+            <li v-for="balance in balances.balances" :key="balance.denom" class="li">
+              <span class="li-main">
+                <span class="li-title">{{ format.formatToken(balance) }}</span>
+                <span v-if="balance.denom.startsWith('ibc/')" class="li-sub mono">{{ balance.denom }}</span>
+              </span>
+              <span class="li-side num dim">{{ balance.amount }}</span>
+            </li>
+          </ul>
+        </section>
       </div>
-    </div>
 
-    <div v-show="tab === 'execute'">
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <div class="flex items-center justify-between px-3 pt-2 mb-4">
-          <div class="text-lg font-semibold">{{ $t('cosmwasm.suggested_messages') }}</div>
-        </div>
-        <div class="px-3">
-          <div>
-            <div>
-              <span v-for="q in queries" class="btn btn-xs mx-1" @click="selectQuery(q)">{{ q }}</span>
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Transactions</h2><span class="meta">{{ txRows.length ? int(txPage?.total || txRows.length) : 0 }} executions</span></div>
+          <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" title="No execution returned">
+            This lane’s API has returned no transaction that executed this contract.
+          </Empty>
+          <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
+          <PaginationBar v-if="txPage?.total && Number(txPage.total) > txRequest.limit" :total="txPage.total" :limit="txRequest.limit" :callback="loadTxs" />
+        </section>
+      </div>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>Query</h2></div>
+          <form class="panel-b field" @submit.prevent="queryContract">
+            <div v-if="queries.length" class="legend">
+              <button v-for="method in queries" :key="method" type="button" class="chip" @click="selectQuery(method)">{{ method }}</button>
             </div>
-            <textarea
-              v-model="query"
-              placeholder="Query String, {}"
-              label="Query String"
-              class="my-2 textarea textarea-bordered w-full"
-            />
-
-            <div class="mt-4 mb-4 text-center">
-              <button class="btn btn-primary btn-sm px-4 text-white" @click="queryContract()">
-                {{ $t('cosmwasm.btn_execute') }}
+            <textarea v-model="query" class="textarea mono" rows="4" placeholder='{ "contract_info": {} }' aria-label="Query" />
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" :disabled="querying || !query.trim()">
+                {{ querying ? 'Asking the contract…' : 'Query' }}
               </button>
+              <span class="hint">A query reads the contract’s state. It changes nothing and asks for no signature.</span>
             </div>
+          </form>
+          <div v-if="result !== null" class="panel-b panel-b--top">
+            <div v-if="resultError" class="banner" role="status">
+              <span class="led led--warn"></span>
+              <div class="banner-body">
+                <strong>The lane’s node could not answer the query.</strong>
+                <p>It changes nothing on the lane. The node’s own words are below.</p>
+              </div>
+            </div>
+            <JsonTree :data="result" :deep="2" />
           </div>
-        </div>
-      </div>
-    </div>
+        </section>
 
-    <div v-if="tab === 'execute' || tab === 'query'" class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <div class="flex items-center justify-between px-3 pt-2 mb-4">
-        <div class="text-lg font-semibold">{{ $t('cosmwasm.result') }}</div>
+        <section class="panel">
+          <div class="panel-h"><h2>State</h2><span class="meta">{{ models.length ? int(statePage?.total || models.length) : 0 }} entries</span></div>
+          <Empty v-if="!models.length" icon="mdi:database-outline" title="No state returned" />
+          <div v-else class="tscroll">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">Key</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="model in models" :key="model.key">
+                  <td class="mono">{{ textOf(model.key) }}</td>
+                  <td class="mono wrap">{{ textOf(model.value) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar v-if="statePage?.total && Number(statePage.total) > stateRequest.limit" :total="statePage.total" :limit="stateRequest.limit" :callback="loadState" />
+        </section>
       </div>
-      <JsonTree :data="result" :deep="2" />
-    </div>
+    </template>
   </div>
 </template>

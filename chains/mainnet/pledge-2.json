@@ -19,9 +19,10 @@
   "consensus_prefix": "terravalcons",
   "theme_color": "#f2a65a",
   "logo": "/pledgeway.svg",
+  "treasury": {"label": "PD treasury", "address": "terra1k8ug6dkzntczfzn76wsh24tdjmx944yj6mk063wum7n20cwd7lxq4lppjg"},
   "assets": [
     { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/pledgeway.svg" }
   ],
-  "features": ["dashboard", "governance", "staking", "blocks", "tx", "uptime", "ibc", "supply", "parameters", "consensus", "cosmwasm", "account"],
+  "features": ["dashboard", "governance", "staking", "blocks", "tx", "uptime", "ibc", "supply", "parameters", "consensus", "cosmwasm", "account", "treasury"],
   "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"]
 }

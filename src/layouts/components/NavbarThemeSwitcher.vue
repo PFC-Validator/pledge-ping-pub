@@ -37,9 +37,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="tooltip tooltip-bottom delay-1000">
-    <button class="btn btn-ghost btn-circle btn-sm mx-1" @click="changeMode()">
-      <Icon :icon="themeMap?.[theme]" class="text-2xl text-base-content/70" />
-    </button>
-  </div>
+  <button
+    type="button"
+    class="oceanbtn oceanbtn--icon oceanbtn--ghost"
+    :title="theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'"
+    :aria-label="theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'"
+    @click="changeMode()"
+  >
+    <Icon :icon="themeMap?.[theme]" class="text-base" />
+  </button>
 </template>

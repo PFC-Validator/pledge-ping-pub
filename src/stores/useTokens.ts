@@ -1,0 +1,593 @@
+import { defineStore } from 'pinia';
+import { fromBase64, toBase64, toHex } from '@cosmjs/encoding';
+import { useBlockchain } from '@/stores';
+import { fieldText, fields, stringField } from '@/libs/proto';
+import {
+  ARRIVED,
+  ISSUED,
+  LOGOS,
+  nameFromPath,
+  pairKind,
+  pairOf,
+  protocolOf,
+  shortName,
+  type Pool,
+  type PoolAsset,
+  type Token,
+} from '@/libs/tokens';
+
+// What a pair contract keeps about its pool. The exchanges of the Terra ecosystem write the same fields.
+interface PairInfo {
+  asset_infos?: { native_token?: { denom: string }; token?: { contract_addr: string } }[];
+  asset_decimals?: number[];
+  pair_type?: string;
+  liquidity_token?: { native_token?: { denom: string }; token?: { contract_addr: string } };
+}
+// What the lane's bank knows of a denomination.
+interface Metadata {
+  description: string;
+  base: string;
+  display: string;
+  symbol: string;
+  exponent: number;
+}
+
+type Coin = { denom: string; amount: string };
+// What a token contract says of its token, as it keeps that.
+export interface TokenInfo {
+  name?: string;
+  symbol?: string;
+  decimals?: number;
+  total_supply?: string;
+  mint?: { minter?: string };
+}
+const ADDRESS = /^[a-z0-9]{1,12}1[a-z0-9]{20,}$/;
+const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const bytes = (value: string) => new TextEncoder().encode(value);
+const parse = (value: unknown) => JSON.parse(text(fromBase64(String(value))));
+
+// A lane is asked a few requests at a time, never a page's worth at once. The limit is on single requests: a
+// pool is read through several, each of which waits its turn.
+const AT_ONCE = 6;
+let busy = 0;
+const waiting: (() => void)[] = [];
+async function oneAtATime<T>(read: () => Promise<T>): Promise<T> {
+  if (busy >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+  else busy++;
+  try {
+    return await read();
+  } finally {
+    // A turn is handed to whoever waits for one, and the count stays as it is: nothing else can slip in between.
+    const next = waiting.shift();
+    if (next) next();
+    else busy--;
+  }
+}
+
+// How long one request may take. One that hangs is dropped, so that it never holds up the others.
+const PATIENCE = 20000;
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(), PATIENCE);
+  try {
+    return await fetch(url, { ...init, signal: control.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The reads under way, by what they read, so that a second ask joins the first.
+const underWay = new Map<string, Promise<unknown>>();
+// The lane-wide lists of pools being read, by lane.
+const laneReads = new Map<string, Promise<string[]>>();
+// How long a lane's pool descriptions are kept from one visit to the next. A lane does not gain pools by the minute.
+const POOLS_KEEP = 10 * 60 * 1000;
+
+export const useTokens = defineStore('tokens', {
+  state: () => ({
+    tokens: {} as Record<string, Token>,
+    pools: {} as Record<string, Pool | null>,
+    supply: {} as Record<string, bigint | null>,
+    metadata: {} as Record<string, Metadata | null>,
+    issued: {} as Record<string, TokenInfo | null>,
+    // Each pool's description, by its token: the two sides of the pool and how each is counted.
+    pairs: {} as Record<string, PairInfo | null>,
+    // The tokens each pool trades, by its token, for the pools whose sides have been described and that have not
+    // been read in full.
+    sides: {} as Record<string, Token[]>,
+    // The pool tokens the lane has, by lane, and how many of them have been described, or found not to be a pool.
+    lanePools: {} as Record<string, string[]>,
+    laneRead: {} as Record<string, number>,
+  }),
+  getters: {
+    blockchain() {
+      return useBlockchain();
+    },
+    // The lane's API in use, and the node of the same provider, which says what the API does not.
+    api(): string {
+      return this.blockchain.endpoint?.address || '';
+    },
+    rpc(): string {
+      const nodes: { address: string; provider?: string }[] = this.blockchain.current?.endpoints?.rpc || [];
+      return (nodes.find((x) => x.provider === this.blockchain.endpoint?.provider) || nodes[0])?.address || '';
+    },
+  },
+  actions: {
+    // What is read of a lane is kept for that lane.
+    key(ref: string) {
+      return `${this.blockchain.chainName}|${ref}`;
+    },
+    // One read for one thing, whatever asks for it meanwhile. A read that fails is not kept, so it can be tried
+    // again. What is read is told apart by its kind as well as its subject: a pool, its supply and its name are
+    // three readings of one pool token, and none of them is the others.
+    async once<T>(kind: 'pool' | 'pair' | 'sides' | 'supply' | 'token' | 'cw20' | 'metadata', subject: string, read: () => Promise<T>, keep: (value: T) => void): Promise<T> {
+      const key = `${kind}|${this.key(subject)}`;
+      const running = underWay.get(key) as Promise<T> | undefined;
+      if (running) return running;
+      const started = read()
+        .then((value) => {
+          keep(value);
+          return value;
+        })
+        .finally(() => underWay.delete(key));
+      underWay.set(key, started as Promise<unknown>);
+      return started;
+    },
+    // A lane that refuses a request, or drops it, is asked again after a moment. What it refuses twice is an
+    // error, so that nothing unread is kept as read.
+    async rest(path: string): Promise<any> {
+      return oneAtATime(async () => {
+        for (let attempt = 0; ; attempt++) {
+          let response: Response;
+          try {
+            response = await send(`${this.api}${path}`);
+          } catch (error) {
+            if (attempt) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            continue;
+          }
+          if (response.ok) return response.json();
+          if (attempt || (response.status < 500 && response.status !== 429)) throw new Error(`HTTP ${response.status}`);
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+      });
+    },
+    // A value a contract keeps under one key of its storage. The lane runs no contract code for a reader, so the
+    // storage is read as it lies.
+    async stored(contract: string, key: Uint8Array): Promise<unknown> {
+      const { data } = await this.rest(`/cosmwasm/wasm/v1/contract/${contract}/raw/${encodeURIComponent(toBase64(key))}`);
+      return data ? parse(data) : null;
+    },
+    // A value a contract keeps under a name, in either of the two layouts its storage has used.
+    async item(contract: string, name: string): Promise<unknown> {
+      const word = bytes(name);
+      for (const key of [word, Uint8Array.from([...word, 0])]) {
+        const value = await this.stored(contract, key);
+        if (value !== null) return value;
+      }
+      return null;
+    },
+    // Asks the lane's node, over its RPC, for what its API does not serve: where a token came from, or how much
+    // of one there is. The answer is protobuf, of which a little is read here.
+    async ask(path: string, data: Uint8Array): Promise<Uint8Array> {
+      if (!this.rpc) throw new Error('The lane has no node address for the browser');
+      return oneAtATime(async () => {
+        const response = await send(`${this.rpc}/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'abci_query',
+            params: { path, data: toHex(data), height: '0', prove: false },
+          }),
+        });
+        const answer = (await response.json())?.result?.response;
+        if (!answer?.value) throw new Error(answer?.log || `The node refused the query (code ${answer?.code})`);
+        return fromBase64(answer.value);
+      });
+    },
+    async metadata(denom: string): Promise<Metadata | null> {
+      const key = this.key(denom);
+      if (key in this.metadata) return this.metadata[key];
+      return this.once(
+        'metadata',
+        denom,
+        async () => {
+          const message = fields(await this.ask('/cosmos.bank.v1beta1.Query/DenomMetadata', stringField(1, denom))).find(
+            ([n]) => n === 1,
+          )?.[1];
+          if (!(message instanceof Uint8Array)) return null;
+          const list = fields(message);
+          // The largest unit a token is counted in is the one with places after the point.
+          const places = list
+            .filter(([n]) => n === 2)
+            .map(([, unit]) => Number(fields(unit as Uint8Array).find(([n]) => n === 2)?.[1] ?? 0n));
+          return {
+            description: fieldText(list, 1),
+            base: fieldText(list, 3),
+            display: fieldText(list, 4),
+            symbol: fieldText(list, 6),
+            exponent: places.length ? Math.max(...places) : 0,
+          };
+        },
+        (value) => {
+          this.metadata[key] = value;
+        },
+      );
+    },
+    // How much of a denomination there is on the lane.
+    async supplyOf(denom: string): Promise<bigint | null> {
+      const key = this.key(denom);
+      if (key in this.supply) return this.supply[key];
+      return this.once(
+        'supply',
+        denom,
+        async () => {
+          const byNode = async () => {
+            const coin = fields(await this.ask('/cosmos.bank.v1beta1.Query/SupplyOf', stringField(1, denom))).find(
+              ([n]) => n === 1,
+            )?.[1];
+            const amount = coin instanceof Uint8Array ? fieldText(fields(coin), 2) : '';
+            return amount ? BigInt(amount) : null;
+          };
+          // The API knows this where it has not been turned off; otherwise the node does.
+          const byApi = async () => {
+            const answer = await this.rest(`/cosmos/bank/v1beta1/supply/${encodeURIComponent(denom)}`);
+            return BigInt(answer?.amount?.amount || 0) || null;
+          };
+          const read = this.rpc ? [byNode, byApi] : [byApi];
+          for (const tryOne of read) {
+            const supply = await tryOne().catch(() => null);
+            if (supply) return supply;
+          }
+          return null;
+        },
+        (value) => {
+          this.supply[key] = value;
+        },
+      );
+    },
+    // Keeps how a pool says a token is counted, when the token was first met without it.
+    counted(key: string, token: Token, decimals?: number): Token {
+      if (token.exact || decimals === undefined) return token;
+      this.tokens[key] = { ...token, decimals, exact: true };
+      return this.tokens[key];
+    },
+    // What a denomination is: its name and how it is counted.
+    async describe(denom: string, decimals?: number): Promise<Token> {
+      const key = this.key(denom);
+      const known = this.tokens[key];
+      if (known && (decimals === undefined || known.exact)) return known;
+      const token = (await this.once('token', denom, () => this.readToken(denom, decimals), (value: Token) => {
+        this.tokens[key] = value;
+      })) as Token;
+      return this.counted(key, token, decimals);
+    },
+    async readToken(denom: string, decimals?: number): Promise<Token> {
+      const own = this.blockchain.current?.assets?.find((x) => x.base === denom);
+      if (own) {
+        // The chain counts its own token in the largest of the units it names.
+        const largest = (own.denom_units || []).slice().sort((a, b) => (b.exponent || 0) - (a.exponent || 0))[0];
+        return {
+          ref: denom,
+          kind: 'native',
+          symbol: own.symbol || largest?.denom || denom,
+          decimals: Number(largest?.exponent || 0),
+          exact: true,
+          logo: LOGOS[own.symbol],
+        };
+      }
+      // A pool token is named by what the pool holds, which the pool says.
+      if (pairOf(denom)) return { ref: denom, kind: 'pool', symbol: 'LP', decimals: decimals ?? 6, exact: decimals !== undefined };
+      if (denom.startsWith('ibc/')) {
+        const meta = await this.metadata(denom).catch(() => null);
+        // The lane records where a token came from, as the path it took: "transfer/channel-0/uatom".
+        const path = (meta?.display || meta?.description.replace(/^IBC token from\s*/i, '') || '').trim();
+        // An address in the path may be written in either case.
+        const last = path.split('/').pop() || '';
+        const arrived = ARRIVED[last] || ARRIVED[last.toLowerCase()] || ARRIVED[path];
+        return {
+          ref: denom,
+          kind: 'ibc',
+          symbol: arrived?.symbol || nameFromPath(path, shortName(denom)),
+          decimals: decimals ?? arrived?.decimals ?? meta?.exponent ?? 0,
+          exact: decimals !== undefined || !!arrived || (meta?.exponent || 0) > 0,
+          logo: arrived?.logo,
+          path,
+          channel: /channel-(\d+)/.exec(path)?.[1],
+          listed: !!arrived,
+        };
+      }
+      if (denom.startsWith('factory/')) {
+        const issued = ISSUED[denom.split('/').pop() || ''];
+        const meta = issued ? null : await this.metadata(denom).catch(() => null);
+        return {
+          ref: denom,
+          kind: 'issued',
+          symbol: issued?.symbol || denom.split('/').pop() || denom,
+          name: issued?.name,
+          decimals: decimals ?? issued?.decimals ?? meta?.exponent ?? 0,
+          exact: decimals !== undefined || !!issued || (meta?.exponent || 0) > 0,
+        };
+      }
+      return { ref: denom, kind: 'native', symbol: denom.toUpperCase(), decimals: decimals ?? 0, exact: decimals !== undefined };
+    },
+    // A token contract's own account of its token, or null for an address that is not one.
+    async tokenInfo(address: string): Promise<TokenInfo | null> {
+      const key = this.key(address);
+      if (key in this.issued) return this.issued[key];
+      return this.once(
+        'cw20',
+        address,
+        () => this.item(address, 'token_info') as Promise<TokenInfo | null>,
+        (info) => {
+          this.issued[key] = info;
+        },
+      );
+    },
+    // What a token contract issues: its name and how it counts.
+    async cw20(address: string, decimals?: number): Promise<Token> {
+      const key = this.key(address);
+      const known = this.tokens[key];
+      if (known && (decimals === undefined || known.exact)) return known;
+      const token = (await this.once(
+        'token',
+        address,
+        async () => {
+          const info = await this.tokenInfo(address);
+          return {
+            ref: address,
+            kind: 'contract',
+            symbol: info?.symbol || shortName(address),
+            name: info?.name,
+            decimals: decimals ?? info?.decimals ?? 0,
+            exact: !!info || decimals !== undefined,
+          } as Token;
+        },
+        (value: Token) => {
+          this.tokens[key] = value;
+        },
+      )) as Token;
+      return this.counted(key, token, decimals);
+    },
+    // The description of a pool, by its token. It is one small read, and says which two tokens the pool trades,
+    // which is enough to tell whether reading the pool in full would price anything.
+    async describePair(lp: string): Promise<PairInfo | null> {
+      const key = this.key(lp);
+      if (key in this.pairs) return this.pairs[key];
+      const pair = pairOf(lp);
+      if (!pair) return null;
+      return this.once(
+        'pair',
+        lp,
+        () => this.pairInfo(pair),
+        (info) => {
+          this.pairs[key] = info;
+        },
+      );
+    },
+    // Every pool the lane has. The bank's list of what there is of every token says which are pool tokens, and
+    // how much of each there is. Each is then described, once a lane is opened with something on hand to price;
+    // a pool is read in full only where its description says it trades a token that still needs a value for one
+    // that has one. A description that fails is left out until asked for again.
+    async poolsOnLane(): Promise<string[]> {
+      const lane = this.blockchain.chainName;
+      if (this.lanePools[lane]) return this.lanePools[lane];
+      const running = laneReads.get(lane);
+      if (running) return running;
+      const read = (async () => {
+        if (!this.api || !lane) return [] as string[];
+        const kept = this.keptPools(lane);
+        if (kept) return kept;
+        const supply = new Map<string, string>();
+        let key = '';
+        for (let page = 0; page < 20; page++) {
+          const answer: { supply?: Coin[]; pagination?: { next_key?: string } } = await this.rest(
+            `/cosmos/bank/v1beta1/supply?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`,
+          );
+          for (const coin of answer.supply || []) supply.set(coin.denom, coin.amount);
+          key = answer.pagination?.next_key || '';
+          if (!key) break;
+        }
+        const pools = [...supply].filter(([denom]) => pairOf(denom)).map(([denom, amount]) => {
+          // The list is the supply: it is kept, so that each pool is not asked for it again.
+          this.supply[this.key(denom)] = BigInt(amount) || null;
+          return denom;
+        });
+        this.laneRead[lane] = 0;
+        this.lanePools[lane] = pools;
+        // Described or refused, each is counted in, so that the lane's pools are known to be all described.
+        const reads = pools.map((lp) => this.describePair(lp).then(
+          () => undefined,
+          () => undefined,
+        ));
+        for (const read of reads) read.then(() => { this.laneRead[lane] += 1; });
+        void Promise.all(reads).then(() => this.keepPools(lane, pools));
+        return pools;
+      })().finally(() => laneReads.delete(lane));
+      laneReads.set(lane, read);
+      return read;
+    },
+    // The lane's pool descriptions as an earlier visit kept them, when that was recent enough.
+    keptPools(lane: string): string[] | null {
+      try {
+        const kept = JSON.parse(localStorage.getItem(`pools-${lane}`) || 'null') as {
+          at: number;
+          pools: Record<string, PairInfo | null>;
+          sides?: Record<string, Token[]>;
+        } | null;
+        if (!kept || Date.now() - kept.at > POOLS_KEEP) return null;
+        const pools = Object.keys(kept.pools);
+        for (const lp of pools) {
+          this.pairs[this.key(lp)] = kept.pools[lp];
+          // What the sides are was read on an earlier visit, and is kept as long.
+          for (const side of kept.sides?.[lp] || []) {
+            this.tokens[this.key(side.ref)] ??= side;
+          }
+          if (kept.sides?.[lp]) this.sides[this.key(lp)] = kept.sides[lp];
+        }
+        this.lanePools[lane] = pools;
+        this.laneRead[lane] = pools.length;
+        return pools;
+      } catch {
+        return null;
+      }
+    },
+    keepPools(lane: string, pools: string[]) {
+      try {
+        const described: Record<string, PairInfo | null> = {};
+        const sides: Record<string, Token[]> = {};
+        for (const lp of pools) {
+          described[lp] = this.pairs[this.key(lp)] ?? null;
+          if (this.sides[this.key(lp)]) sides[lp] = this.sides[this.key(lp)];
+        }
+        localStorage.setItem(`pools-${lane}`, JSON.stringify({ at: Date.now(), pools: described, sides }));
+      } catch {
+        // The browser refused to keep them: the next visit asks for them again.
+      }
+    },
+    // The tokens a pool trades, by its token, without what it holds of them. A pool's description names a token
+    // in a contract by a digest, which says nothing of the token, and names no other of a token's name; this
+    // does, at a read or two a side.
+    async poolSides(lp: string): Promise<Token[]> {
+      const key = this.key(lp);
+      if (this.sides[key]) return this.sides[key];
+      const lane = this.blockchain.chainName;
+      return this.once(
+        'sides',
+        lp,
+        async () => {
+          const pair = pairOf(lp);
+          const info = await this.describePair(lp);
+          if (!pair || !info?.asset_infos) return [] as Token[];
+          const sides = await Promise.all(
+            info.asset_infos.map((asset, index) =>
+              this.sideToken(asset, index, pair, info.asset_decimals?.[index]).catch(() => undefined),
+            ),
+          );
+          // A side the lane did not describe is left out: it is not said to price anything.
+          return sides.filter((token): token is Token => !!token && token.symbol !== 'Not read');
+        },
+        (sides) => {
+          this.sides[key] = sides;
+          if (this.lanePools[lane]) this.keepPools(lane, this.lanePools[lane]);
+        },
+      ) as Promise<Token[]>;
+    },
+    // What one side of a pool is.
+    async sideToken(
+      asset: NonNullable<PairInfo['asset_infos']>[number],
+      index: number,
+      pair: string,
+      decimals?: number,
+    ): Promise<Token | undefined> {
+      if (asset?.native_token?.denom) return this.describe(asset.native_token.denom, decimals);
+      const contract = await this.tokenContract(asset, index, pair);
+      return contract ? this.cw20(contract, decimals) : undefined;
+    },
+    // The pool behind a pool token: what it holds, how much of it there is, and the exchange it belongs to. It is
+    // null for a token that looks like a pool token and has no pool behind it.
+    async pool(lp: string): Promise<Pool | null> {
+      const key = this.key(lp);
+      if (key in this.pools) return this.pools[key];
+      return this.once('pool', lp, () => this.readPool(lp), (pool) => {
+        this.pools[key] = pool;
+      }) as Promise<Pool | null>;
+    },
+    async readPool(lp: string): Promise<Pool | null> {
+      const pair = pairOf(lp);
+      if (!pair) return null;
+      const [info, pairInfo, held, counted] = await Promise.all([
+        // What the contract calls itself, as it keeps that: the exchange's name is in it.
+        (this.item(pair, 'contract_info') as Promise<{ contract?: string } | null>),
+        this.describePair(lp),
+        // What the pool holds. A reading that fails is an error, so that it is never taken for an empty pool.
+        this.rest(`/cosmos/bank/v1beta1/balances/${pair}?pagination.limit=200`).then((x) => (x.balances || []) as Coin[]),
+        this.describe(lp),
+      ]);
+      if (!pairInfo?.asset_infos) return null;
+      const assets = await Promise.all(
+        pairInfo.asset_infos.map((asset, index) => this.poolAsset(asset, index, pair, pairInfo, held)),
+      );
+      const supply = await this.supplyOf(lp).catch(() => null);
+      return {
+        address: pair,
+        lp,
+        protocol: protocolOf(info?.contract || ''),
+        kind: pairKind(pairInfo.pair_type),
+        assets,
+        lpDecimals: counted.decimals || 6,
+        supply: supply || undefined,
+      };
+    },
+    // The message a pool was started with, where its description is kept when it is not under a name of its own.
+    async startedWith(pair: string): Promise<PairInfo | null> {
+      const history = await this.rest(`/cosmwasm/wasm/v1/contract/${pair}/history?pagination.limit=5`)
+        .then((x) => x.entries || [])
+        .catch(() => [] as { operation?: unknown; msg?: unknown }[]);
+      for (const entry of history) {
+        // A lane tells a contract's first message in one of two shapes: as the message of the entry itself, or
+        // under the operation that carried it.
+        const init = typeof entry.operation === 'object' && entry.operation !== null ? (entry.operation as { init?: { msg?: unknown } }).init?.msg : entry.msg;
+        const msg = typeof init === 'string' ? parse(init) : init;
+        if (msg && typeof msg === 'object' && 'asset_infos' in msg) return msg as PairInfo;
+      }
+      return null;
+    },
+    async pairInfo(pair: string): Promise<PairInfo | null> {
+      const word = bytes('pair_info');
+      for (const key of [word, Uint8Array.from([...word, 0])]) {
+        const found = (await this.stored(pair, key)) as PairInfo | null;
+        if (found?.asset_infos) return found;
+      }
+      return this.startedWith(pair);
+    },
+    // One side of a pool: what the token is, and how much of it the pool holds.
+    async poolAsset(asset: NonNullable<PairInfo['asset_infos']>[number], index: number, pair: string, pairInfo: PairInfo, held: Coin[]): Promise<PoolAsset> {
+      const decimals = pairInfo.asset_decimals?.[index];
+      if (asset?.native_token?.denom) {
+        const denom = asset.native_token.denom;
+        const token = await this.describe(denom, decimals);
+        return { token, decimals: decimals ?? token.decimals, reserve: BigInt(held.find((coin) => coin.denom === denom)?.amount || '0') };
+      }
+      const contract = await this.tokenContract(asset, index, pair);
+      // What a contract holds of a token that lives in another contract is in the token's own storage, under the
+      // holder's name. Two layouts have been used for that storage, and a token answers under one of them.
+      const namespace = bytes('balance');
+      const holder = bytes(pair);
+      const layouts = [Uint8Array.from([0, namespace.length, ...namespace, ...holder]), Uint8Array.from([...namespace, 0, ...holder])];
+      const balance = async () => {
+        for (const key of layouts) {
+          const value = await this.stored(contract, key);
+          if (value !== null) return BigInt(String(value));
+        }
+        return undefined;
+      };
+      const [token, reserve] = await Promise.all([
+        contract ? this.cw20(contract, decimals) : Promise.resolve<Token | undefined>(undefined),
+        contract ? balance() : Promise.resolve(undefined),
+      ]);
+      return {
+        token: token || { ref: '', kind: 'contract', symbol: 'Not read', decimals: decimals ?? 0, exact: decimals !== undefined },
+        decimals: decimals ?? token?.decimals ?? 0,
+        reserve,
+      };
+    },
+    // The address of a token contract as a pool names it. Some contracts keep it as a digest rather than as
+    // text, in which case the message the pool was started with has it.
+    async tokenContract(asset: NonNullable<PairInfo['asset_infos']>[number], index: number, pair: string): Promise<string> {
+      const named = asset?.token?.contract_addr || '';
+      if (ADDRESS.test(named)) return named;
+      const start = await this.startedWith(pair);
+      const address = start?.asset_infos?.[index]?.token?.contract_addr || '';
+      return ADDRESS.test(address) ? address : '';
+    },
+    // The pool a pair contract runs, for a page opened on the contract itself.
+    async poolAt(contract: string): Promise<Pool | null> {
+      const info = await this.pairInfo(contract);
+      if (!info?.asset_infos) return null;
+      return this.pool(info.liquidity_token?.native_token?.denom || info.liquidity_token?.token?.contract_addr || `factory/${contract}/uLP`);
+    },
+  },
+});

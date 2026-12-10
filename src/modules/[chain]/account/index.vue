@@ -1,78 +1,140 @@
 <script lang="ts" setup>
-import { computed, ref } from '@vue/reactivity';
-import { useBaseStore, useBlockchain, useFormatter } from '@/stores';
-import { PageRequest, type AuthAccount, type Pagination } from '@/types';
-import { onMounted } from 'vue';
+import { ref, watch } from 'vue';
+import { useBlockchain } from '@/stores';
+import { int } from '@/libs/format';
+import { PageRequest } from '@/types';
+import type { AuthAccount, Pagination } from '@/types';
+import PageHead from '@/components/PageHead.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
+import Empty from '@/components/Empty.vue';
+
 const props = defineProps(['chain']);
 
-const chainStore = useBlockchain();
+const blockchain = useBlockchain();
 
-const accounts = ref([] as AuthAccount[]);
+const accounts = ref<AuthAccount[]>([]);
 const pageRequest = ref(new PageRequest());
 const pageResponse = ref({} as Pagination);
+const reading = ref(true);
 
-onMounted(() => {
-  pageload(1);
-});
+watch(
+  () => props.chain,
+  () => {
+    // Nothing of the lane opened before is left under this one while its accounts are being read.
+    accounts.value = [];
+    pageResponse.value = {} as Pagination;
+    pageload(1);
+  },
+  { immediate: true },
+);
 
 function pageload(p: number) {
+  const chain = props.chain;
+  reading.value = true;
   pageRequest.value.setPage(p);
-  chainStore.rpc.getAuthAccounts(pageRequest.value).then((x) => {
-    accounts.value = x.accounts;
-    pageResponse.value = x.pagination;
-  });
+  blockchain.rpc?.getAuthAccounts(pageRequest.value).then(
+    (x) => {
+      if (props.chain !== chain) return;
+      accounts.value = x.accounts || [];
+      pageResponse.value = x.pagination || {};
+      reading.value = false;
+    },
+    () => {
+      if (props.chain === chain) {
+        // A page that was not returned leaves neither rows nor a count.
+        accounts.value = [];
+        pageResponse.value = {} as Pagination;
+        reading.value = false;
+      }
+    },
+  );
 }
 
-function showType(v: string) {
-  return v.replace('/cosmos.auth.v1beta1.', '');
-}
-function findField(v: any, field: string) {
-  if (!v || Array.isArray(v) || typeof v === 'string') return null;
-  const fields = Object.keys(v);
-  if (fields.includes(field)) {
-    return v[field];
+// The auth module keeps several kinds of account, each around the same few fields but at different depths.
+function findField(source: unknown, field: string): unknown {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const record = source as Record<string, unknown>;
+  if (field in record) return record[field];
+  for (const value of Object.values(record)) {
+    const found = findField(value, field);
+    if (found !== null) return found;
   }
-  for (let i = 0; i < fields.length; i++) {
-    const re: any = findField(v[fields[i]], field);
-    if (re) return re;
-  }
+  return null;
 }
-function showAddress(v: any) {
-  return findField(v, 'address');
-}
-function showAccountNumber(v: any) {
-  return findField(v, 'account_number');
-}
-function showSequence(v: any) {
-  return findField(v, 'sequence');
-}
-function showPubkey(v: any) {
-  return findField(v, 'pub_key');
-}
+const typeOf = (account: AuthAccount) => String(account['@type'] || '').split('.').pop() || '—';
+const pubkeyOf = (account: AuthAccount) => {
+  const key = findField(account, 'pub_key') as { key?: string } | null;
+  return key?.key || '';
+};
 </script>
+
 <template>
-  <div class="overflow-x-auto">
-    <table class="table table-compact">
-      <thead>
-        <tr>
-          <td>{{ $t('account.type') }}</td>
-          <td>{{ $t('account.address') }}</td>
-          <td>{{ $t('account.acc_num') }}</td>
-          <td>{{ $t('account.sequence') }}</td>
-          <td>{{ $t('account.pub_key') }}</td>
-        </tr>
-      </thead>
-      <tr v-for="acc in accounts">
-        <td>{{ showType(acc['@type']) }}</td>
-        <td>
-          <RouterLink :to="`/${chain}/account/${showAddress(acc)}`">{{ showAddress(acc) }}</RouterLink>
-        </td>
-        <td>{{ showAccountNumber(acc) }}</td>
-        <td>{{ showSequence(acc) }}</td>
-        <td>{{ showPubkey(acc) }}</td>
-      </tr>
-    </table>
-    <PaginationBar :limit="pageRequest.limit" :total="pageResponse.total" :callback="pageload" />
+  <div>
+    <PageHead
+      page="Accounts"
+      sub="Every account the lane’s auth module holds, in the order it keeps them. An account’s own page opens from its address."
+    />
+
+    <dl class="readout">
+      <div>
+        <dt>Accounts</dt>
+        <dd class="lead">{{ int(pageResponse.total) }}</dd>
+      </div>
+      <div>
+        <dt>Page</dt>
+        <dd>
+          {{ int((pageRequest.offset || 0) / pageRequest.limit + 1) }}
+          <small>of {{ int(Math.ceil(Number(pageResponse.total || 0) / pageRequest.limit)) }}</small>
+        </dd>
+      </div>
+      <div>
+        <dt>Per page</dt>
+        <dd>{{ int(pageRequest.limit) }}</dd>
+      </div>
+    </dl>
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h"><h2>Accounts</h2><span class="meta">{{ accounts.length }} on this page</span></div>
+        <Empty v-if="!reading && !accounts.length" icon="mdi:account-outline" title="No accounts returned">
+          This lane's API has not returned a page of accounts.
+        </Empty>
+        <div v-else-if="accounts.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Type</th>
+                <th scope="col">Address</th>
+                <th scope="col" class="r">Account</th>
+                <th scope="col" class="r">Sequence</th>
+                <th scope="col">Public key</th>
+                <th scope="col" class="r"><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="account in accounts" :key="String(findField(account, 'address'))">
+                <td>{{ typeOf(account) }}</td>
+                <td>
+                  <RouterLink class="id" :to="`/${chain}/account/${findField(account, 'address')}`">{{ findField(account, 'address') }}</RouterLink>
+                </td>
+                <td class="r num">#{{ int(findField(account, 'account_number') as string) }}</td>
+                <td class="r num">{{ int(findField(account, 'sequence') as string) }}</td>
+                <td>
+                  <span v-if="pubkeyOf(account)" class="hash"><span>{{ pubkeyOf(account) }}</span></span>
+                  <span v-else class="dim">—</span>
+                </td>
+                <td class="r">
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/account/${findField(account, 'address')}`">Open</RouterLink>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="pageResponse.total && Number(pageResponse.total) > pageRequest.limit" class="panel-f">
+          <span>Page {{ int((pageRequest.offset || 0) / pageRequest.limit + 1) }}</span>
+          <PaginationBar :total="pageResponse.total" :limit="pageRequest.limit" :callback="pageload" />
+        </div>
+      </section>
+    </div>
   </div>
 </template>

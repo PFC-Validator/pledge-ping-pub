@@ -1,698 +1,605 @@
 <script lang="ts" setup>
-import { useBlockchain, useFormatter, useStakingStore, useTxDialog } from '@/stores';
-import DynamicComponent from '@/components/dynamic/DynamicComponent.vue';
-import DonutChart from '@/components/charts/DonutChart.vue';
-import { computed, ref } from '@vue/reactivity';
-import { onMounted } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-
-import type { AuthAccount, Delegation, TxResponse, DelegatorRewards, UnbondingResponses } from '@/types';
-import type { Coin } from '@cosmjs/amino';
-import Countdown from '@/components/Countdown.vue';
-import { fromBase64 } from '@cosmjs/encoding';
 import { useQRCode } from '@vueuse/integrations/useQRCode';
+import { useBlockchain, useStakingStore, useTokens, useWalletStore } from '@/stores';
+import { operatorAddressToAccount } from '@/libs/address';
+import { byOperator } from '@/libs/validators';
+import { rowOfResponse } from '@/libs/tx';
+import { ago, amount, clock, int } from '@/libs/format';
+import { figure as quantity, worth, type Pool } from '@/libs/tokens';
+import { useCopy } from '@/composables/useCopy';
+import { useHoldings } from '@/composables/useHoldings';
 import { isOfacSanctionedEvm } from '@/libs/ofac';
+import PageHead from '@/components/PageHead.vue';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import Empty from '@/components/Empty.vue';
+import HoldingsTable from '@/components/HoldingsTable.vue';
+import TokenFace from '@/components/TokenFace.vue';
+import TxTable from '@/components/TxTable.vue';
+import { DEFAULT_VERSION, WasmRestClient } from '@/modules/[chain]/cosmwasm/WasmClient';
+import type { TokenInfo } from '@/stores/useTokens';
+import { PageRequest } from '@/types';
+import type { AuthAccount, Delegation, DelegatorRewards, TxResponse, UnbondingResponses } from '@/types';
 
 const props = defineProps(['address', 'chain']);
-const addressQrCode = useQRCode(computed(() => String(props.address || '')));
 
 const blockchain = useBlockchain();
-const stakingStore = useStakingStore();
-const dialog = useTxDialog();
-const format = useFormatter();
-const account = ref({} as AuthAccount);
-const txs = ref({} as TxResponse[]);
-const delegations = ref([] as Delegation[]);
-const rewards = ref({} as DelegatorRewards);
-const balances = ref([] as Coin[]);
-const recentReceived = ref([] as TxResponse[]);
-const unbonding = ref([] as UnbondingResponses[]);
-const unbondingTotal = ref(0);
-const addressQrModal = ref(false);
-const addressCopied = ref(false);
-const publicKeyCopied = ref(false);
-const copiedTxHash = ref('');
-const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const staking = useStakingStore();
+const wallet = useWalletStore();
+const copy = useCopy();
+const catalog = useTokens();
+
+const address = computed(() => String(props.address || ''));
+const qrCode = useQRCode(address);
+
+// What the address holds: its balances, and the lines they become in the table. The lane's word on whether the
+// address is an account at all comes with them.
+const portfolio = useHoldings(() => address.value);
+const {
+  state,
+  quiet,
+  record,
+  groups,
+  bond,
+  bondToken,
+  inPools,
+  positions,
+  holdings: tokenRows,
+  rewards: earned,
+  unvalued,
+  outweighed,
+} = portfolio;
+
+const delegations = ref<Delegation[]>([]);
+const rewards = ref<DelegatorRewards | null>(null);
+const unbonding = ref<UnbondingResponses[]>([]);
+const sent = ref<TxResponse[]>([]);
+const received = ref<TxResponse[]>([]);
+const tab = ref<'sent' | 'received'>('sent');
+const qrOpen = ref(false);
 const ofacSanctioned = ref(false);
-const chart = {};
-onMounted(() => {
-  loadAccount(props.address);
-});
-const totalAmountByCategory = computed(() => {
-  let sumDel = 0;
-  delegations.value?.forEach((x) => {
-    sumDel += format.tokenAmountNumber(x.balance);
-  });
-  let sumRew = 0;
-  rewards.value?.total?.forEach((x) => {
-    sumRew += format.tokenAmountNumber(x);
-  });
-  let sumBal = 0;
-  balances.value?.forEach((x) => {
-    sumBal += format.tokenAmountNumber(x);
-  });
-  let sumUn = 0;
-  unbonding.value?.forEach((x) => {
-    x.entries?.forEach((y) => {
-      sumUn += format.tokenAmountNumber({ amount: y.balance, denom: stakingStore.params.bond_denom });
-    });
-  });
-  return [sumBal, sumDel, sumRew, sumUn];
-});
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
-const labels = ['Balance', 'Delegation', 'Reward', 'Unbonding'];
+// A reading the lane refused is left out; the others still fill the page.
+function attempt<T>(request: Promise<T>, fallback: T): Promise<T> {
+  return request.catch(() => fallback);
+}
 
-const totalAmount = computed(() => {
-  return totalAmountByCategory.value.reduce((p, c) => c + p, 0);
-});
-
-const totalValue = computed(() => {
-  let value = 0;
-  delegations.value?.forEach((x) => {
-    value += format.tokenValueNumber(x.balance);
-  });
-  rewards.value?.total?.forEach((x) => {
-    value += format.tokenValueNumber(x);
-  });
-  balances.value?.forEach((x) => {
-    value += format.tokenValueNumber(x);
-  });
-  unbonding.value?.forEach((x) => {
-    x.entries?.forEach((y) => {
-      value += format.tokenValueNumber({ amount: y.balance, denom: stakingStore.params.bond_denom });
-    });
-  });
-  return format.formatNumber(value, '0,0.00');
-});
-
-function loadAccount(address: string) {
-  blockchain.rpc.getAuthAccount(address).then((x) => {
-    account.value = x.account;
-  });
-  blockchain.rpc.getTxsBySender(address).then((x) => {
-    txs.value = x.tx_responses;
-  });
-  blockchain.rpc.getDistributionDelegatorRewards(address).then((x) => {
-    rewards.value = x;
-  });
-  blockchain.rpc.getStakingDelegations(address).then((x) => {
-    delegations.value = x.delegation_responses;
-  });
-  blockchain.rpc.getBankBalances(address).then((x) => {
-    balances.value = x.balances;
-  });
-  blockchain.rpc.getStakingDelegatorUnbonding(address).then((x) => {
-    unbonding.value = x.unbonding_responses;
-    x.unbonding_responses?.forEach((y) => {
-      y.entries.forEach((z) => {
-        unbondingTotal.value += Number(z.balance);
-      });
-    });
-  });
-
+// Everything is cleared when another address, or another lane, is opened.
+function reset() {
+  delegations.value = [];
+  rewards.value = null;
+  unbonding.value = [];
+  sent.value = [];
+  received.value = [];
+  earned.value = [];
   ofacSanctioned.value = false;
-  if (EVM_ADDRESS_RE.test(address)) {
-    // Best effort: never blocks or breaks the page; only a positive match is shown.
-    isOfacSanctionedEvm(address).then((listed) => {
-      if (props.address === address) ofacSanctioned.value = listed;
+
+  // Best effort: never blocks or breaks the page; only a positive match is shown.
+  const target = address.value;
+  if (EVM_ADDRESS.test(target)) {
+    isOfacSanctionedEvm(target).then((listed) => {
+      if (target === address.value) ofacSanctioned.value = listed;
     });
   }
-
-  const receivedQuery = `?&pagination.reverse=true&events=coin_received.receiver='${address}'&pagination.limit=5`;
-  blockchain.rpc.getTxs(receivedQuery, {}).then((x) => {
-    recentReceived.value = x.tx_responses;
-  });
 }
+watch(() => [props.address, props.chain], reset, { immediate: true });
 
-function updateEvent() {
-  loadAccount(props.address);
-}
+// The stake and the transaction lists are read once the lane has said the address is an account.
+watch(
+  state,
+  async (now) => {
+    if (now !== 'ready') return;
+    const target = address.value;
+    const chain = props.chain;
+    const rpc = blockchain.rpc;
+    const latest = new PageRequest();
+    latest.limit = 5;
+    latest.count_total = false;
+    const [delegated, rewarded, releasing, outgoing, incoming] = await Promise.all([
+      attempt(rpc.getStakingDelegations(target).then((x) => x.delegation_responses || []), [] as Delegation[]),
+      attempt(rpc.getDistributionDelegatorRewards(target), null as DelegatorRewards | null),
+      attempt(rpc.getStakingDelegatorUnbonding(target).then((x) => x.unbonding_responses || []), [] as UnbondingResponses[]),
+      attempt(rpc.getTxsBySender(target).then((x) => x.tx_responses || []), [] as TxResponse[]),
+      attempt(rpc.getTxs(`?events=coin_received.receiver='${target}'`, {}, latest).then((x) => x.tx_responses || []), [] as TxResponse[]),
+    ]);
+    if (target !== address.value || chain !== props.chain || state.value !== 'ready') return;
+    delegations.value = delegated;
+    rewards.value = rewarded;
+    unbonding.value = releasing;
+    sent.value = outgoing;
+    received.value = incoming;
+    // A reward is a token coming to the address: it is said beside the balance of the same token.
+    earned.value = rewarded?.total || [];
+  },
+  { immediate: true },
+);
 
-async function copyAddress() {
-  await navigator.clipboard.writeText(props.address);
-  addressCopied.value = true;
-  window.setTimeout(() => (addressCopied.value = false), 1200);
-}
+/* ---------- what the address is ---------- */
 
-async function copyPublicKey(value: string) {
-  await navigator.clipboard.writeText(value);
-  publicKeyCopied.value = true;
-  window.setTimeout(() => (publicKeyCopied.value = false), 1200);
-}
+// The address may be a contract. The lane says so by what it keeps for it; a pool contract is read as its pool,
+// and a token contract as its token.
+const contract = ref<{ label?: string; code_id?: string; creator?: string; admin?: string } | null>(null);
+// The contract is known before what it is: its pool, or its token, takes a moment longer.
+const reading = ref(false);
+const pool = ref<Pool | null>(null);
+const issued = ref<TokenInfo | null>(null);
+const reserveOf = (asset: Pool['assets'][number]) => quantity(asset.reserve === undefined ? NaN : Number(asset.reserve) / 10 ** asset.decimals);
+watch(
+  state,
+  async (now) => {
+    contract.value = null;
+    pool.value = null;
+    issued.value = null;
+    reading.value = false;
+    if (now !== 'ready') return;
+    const target = address.value;
+    const chain = props.chain;
+    const api = blockchain.endpoint?.address;
+    if (!api) return;
+    const stale = () => target !== address.value || chain !== props.chain || state.value !== 'ready';
+    const found = await new WasmRestClient(api, DEFAULT_VERSION)
+      .getWasmContracts(target)
+      .then((x) => x.contract_info, () => null);
+    if (stale()) return;
+    contract.value = found;
+    if (!found) return;
+    reading.value = true;
+    const [at, info] = await Promise.all([catalog.poolAt(target).catch(() => null), catalog.tokenInfo(target).catch(() => null)]);
+    if (stale()) return;
+    reading.value = false;
+    pool.value = at;
+    issued.value = info;
+  },
+  { immediate: true },
+);
 
-async function copyTxHash(hash: string) {
-  await navigator.clipboard.writeText(hash);
-  copiedTxHash.value = hash;
-  window.setTimeout(() => {
-    if (copiedTxHash.value === hash) copiedTxHash.value = '';
-  }, 1200);
-}
+const type = computed(() => (record.value?.['@type'] || '').split('.').pop() || '');
+const typeName = computed(() => type.value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
+// A module account keeps its own fields around a base account; either way the record's address fields are read alike.
+const base = computed(() => {
+  const source = record.value as (AuthAccount & { base_account?: AuthAccount }) | null;
+  return source?.base_account || source;
+});
+const pubkey = computed(() => base.value?.pub_key?.key || '');
+const pubkeyType = computed(() => (base.value?.pub_key?.['@type'] || '').split('.').slice(-2, -1)[0] || '');
+const sequence = computed(() => Number(base.value?.sequence || 0));
 
-function mapAmount(events: { type: string; attributes: { key: string; value: string }[] }[]) {
-  if (!events) return [];
-  return events
-    .find((x) => x.type === 'coin_received')
-    ?.attributes.filter((x) => x.key === 'YW1vdW50' || x.key === `amount`)
-    .map((x) => (x.key === 'amount' ? x.value : String.fromCharCode(...fromBase64(x.value))));
-}
+// The address may be opened as an operator address. The lane has no account under that name, but the validator
+// it belongs to has a page, and its account is one prefix away.
+const validator = computed(() => byOperator(staking.validators, address.value));
+const validatorAccount = computed(() => (validator.value ? operatorAddressToAccount(address.value) : ''));
+const yours = computed(() => !!wallet.currentAddress && wallet.currentAddress === address.value);
+// The lane's treasury is an address like any other, with a page of its own.
+const treasury = computed(() => blockchain.current?.treasury);
+const isTreasury = computed(() => !!treasury.value && treasury.value.address === address.value);
+
+const sub = computed(() => {
+  const parts: string[] = [];
+  if (yours.value) parts.push('This is the address of your connected wallet.');
+  if (isTreasury.value) parts.push(`${treasury.value?.label} of this lane.`);
+  if (pool.value) parts.push(`A ${pool.value.protocol} pool, ${pool.value.assets.map((asset) => asset.token.symbol).join(' and ')}, on this lane.`);
+  else if (issued.value?.symbol) parts.push(`The contract of the ${issued.value.name || issued.value.symbol} token on this lane.`);
+  else if (contract.value) parts.push(contract.value.label ? `The contract “${contract.value.label}” on this lane.` : 'A contract on this lane.');
+  if (type.value && !contract.value) parts.push(`${typeName.value.charAt(0).toUpperCase()}${typeName.value.slice(1)} on this lane.`);
+  return parts.join(' ');
+});
+
+/* ---------- what it holds ---------- */
+
+const unit = computed(() => bondToken.value?.symbol || bond.value.toUpperCase());
+const scale = computed(() => 10 ** (bondToken.value?.decimals || 0));
+// The whole of a holding is shown to two places; a small one keeps its places, where they are all there is.
+const figure = (base: number) => amount(base / scale.value, base / scale.value >= 1000 ? '0,0.[00]' : '0,0.[000000]');
+const inBond = (coins?: { denom: string; amount: string }[]) => Number(coins?.find((x) => x.denom === bond.value)?.amount || 0);
+
+// The four holdings in the staking token, in base units.
+const available = computed(() => inBond(portfolio.balances.value));
+const staked = computed(() => delegations.value.reduce((sum, x) => sum + inBond([x.balance]), 0));
+const earnedBond = computed(() => inBond(rewards.value?.total));
+const releasing = computed(() =>
+  unbonding.value.reduce((sum, x) => sum + x.entries.reduce((total, entry) => total + Number(entry.balance || 0), 0), 0),
+);
+// Rewards that came in other tokens than the staking one.
+const otherEarned = computed(() => (rewards.value?.total || []).filter((x) => x.denom !== bond.value && Number(x.amount) > 0).length);
+const tokensCount = computed(() => positions.value.length + tokenRows.value.length);
+
+// The four holdings as shares of what the address has in the staking token.
+const parts = computed(() => {
+  const total = available.value + staked.value + earnedBond.value + releasing.value;
+  const share = (value: number) => (total > 0 ? (value / total) * 100 : 0);
+  return {
+    free: share(available.value),
+    staked: share(staked.value),
+    earned: share(earnedBond.value),
+    releasing: share(releasing.value),
+  };
+});
+const splitLabel = computed(
+  () => `Available ${figure(available.value)}, staked ${figure(staked.value)}, rewards ${figure(earnedBond.value)}, unbonding ${figure(releasing.value)} ${unit.value}`,
+);
+
+/* ---------- staked and on its way back ---------- */
+
+const delegationRows = computed(() =>
+  delegations.value.map((x) => ({
+    address: x.delegation.validator_address,
+    validator: byOperator(staking.validators, x.delegation.validator_address),
+    // Whether the address is staking with the validator it runs itself.
+    self: operatorAddressToAccount(x.delegation.validator_address) === address.value,
+    staked: inBond([x.balance]),
+    // The reward in the staking token, and how many other tokens the rest of it came in.
+    reward: inBond(rewards.value?.rewards?.find((r) => r.validator_address === x.delegation.validator_address)?.reward),
+    more: (rewards.value?.rewards?.find((r) => r.validator_address === x.delegation.validator_address)?.reward || []).filter(
+      (coin) => coin.denom !== bond.value && Number(coin.amount) > 0,
+    ).length,
+  })),
+);
+
+const unbondingRows = computed(() =>
+  unbonding.value.flatMap((x) =>
+    x.entries.map((entry, index) => ({
+      address: x.validator_address,
+      validator: byOperator(staking.validators, x.validator_address),
+      entry,
+      index,
+      balance: Number(entry.balance || 0),
+    })),
+  ),
+);
+const releasingEntries = computed(() => unbondingRows.value.length);
+
+/* ---------- transactions ---------- */
+
+const txRows = computed(() => (tab.value === 'sent' ? sent.value : received.value).map(rowOfResponse));
+// The account has signed transactions, by its own sequence, yet the lane's index holds none of them.
+const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !received.value.length);
 </script>
+
 <template>
-  <div v-if="account">
-    <!-- address -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <div class="flex items-center">
-        <!-- img -->
-        <button
-          type="button"
-          class="inline-flex relative w-11 h-11 rounded-md"
-          aria-label="Show address QR code"
-          @click="addressQrModal = true"
-        >
-          <div class="w-11 h-11 absolute rounded-md opacity-10 bg-primary"></div>
-          <div class="w-full inline-flex items-center align-middle flex-none justify-center">
-            <Icon icon="mdi-qrcode" class="text-primary" style="width: 27px; height: 27px" />
+  <div>
+    <PageHead :sub="sub || undefined">
+      <template #default>Account <span class="mono">{{ address }}</span></template>
+      <template #actions>
+        <RouterLink v-if="isTreasury" class="btn" :to="`/${chain}/treasury`">
+          <Icon icon="mdi:bank-outline" class="text-base" />Treasury page
+        </RouterLink>
+        <button type="button" class="btn" @click="copy(address)"><Icon icon="mdi:content-copy" class="text-base" />Copy address</button>
+        <button type="button" class="btn" @click="qrOpen = true"><Icon icon="mdi:qrcode" class="text-base" />QR code</button>
+      </template>
+    </PageHead>
+
+    <div v-if="ofacSanctioned" class="banner" role="status">
+      <span class="led led--danger"></span>
+      <div class="banner-body">
+        <strong>Listed on the OFAC SDN list.</strong>
+        <p>Source: github.com/0xB10C/ofac-sanctioned-digital-currency-addresses.</p>
+      </div>
+    </div>
+
+    <!-- A lane that has stayed silent says nothing about the address, so that is said first. -->
+    <div v-if="quiet && state !== 'ready'" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:account-off-outline" title="This lane is not answering">
+          Its API has stayed silent, so nothing can be said of this address until it answers, from this endpoint
+          or the lane's next one.
+          <template #action>
+            <button type="button" class="btn" @click="portfolio.reload()"><Icon icon="mdi:refresh" class="text-base" />Read again</button>
+          </template>
+        </Empty>
+      </section>
+    </div>
+
+    <div v-else-if="state === 'loading' || state === 'idle'" class="cols">
+      <section class="panel"><Empty icon="mdi:account-outline" title="Reading the account…" /></section>
+    </div>
+
+    <div v-else-if="state === 'unknown'" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:account-cancel-outline" title="Not an account on this lane">
+          <template v-if="validator">
+            This is the operator address of <b>{{ validator.description?.moniker }}</b
+            >. Its account is <span class="mono">{{ validatorAccount }}</span
+            >.
+          </template>
+          <template v-else>
+            This lane's API returned nothing for the address. It may be mistyped, or belong to another chain.
+          </template>
+          <template #action>
+            <RouterLink v-if="validator" class="btn btn-primary" :to="`/${chain}/staking/${validator.operator_address}`">Open validator</RouterLink>
+            <RouterLink v-if="validatorAccount" class="btn" :to="`/${chain}/account/${validatorAccount}`">Open its account</RouterLink>
+          </template>
+        </Empty>
+      </section>
+    </div>
+
+    <template v-else>
+      <dl class="readout">
+        <div>
+          <dt>Available</dt>
+          <dd class="lead">{{ figure(available) }}<small v-if="unit">{{ unit }}</small></dd>
+        </div>
+        <div>
+          <dt>Staked</dt>
+          <dd class="lead">{{ figure(staked) }}<small v-if="unit">{{ unit }}</small></dd>
+        </div>
+        <div>
+          <dt>Rewards</dt>
+          <dd class="lead">{{ figure(earnedBond) }}<small v-if="unit">{{ unit }}</small><small v-if="otherEarned">+{{ otherEarned }}</small></dd>
+        </div>
+        <div>
+          <dt>Unbonding</dt>
+          <dd class="lead">{{ figure(releasing) }}<small v-if="unit">{{ unit }}</small></dd>
+        </div>
+        <div v-if="inPools.count">
+          <dt>In pools</dt>
+          <dd>
+            {{ int(inPools.count) }}<small>pool{{ inPools.count === 1 ? '' : 's' }}</small>
+            <small v-if="inPools.value">· ≈ {{ worth(inPools.value) }} {{ unit }}</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Tokens</dt>
+          <dd>{{ int(tokensCount) }}<small>on this lane</small></dd>
+        </div>
+        <div>
+          <dt>Delegated to</dt>
+          <dd>{{ int(delegations.length) }}<small>validator{{ delegations.length === 1 ? '' : 's' }}</small></dd>
+        </div>
+      </dl>
+
+      <div v-if="unindexed" class="banner banner--info">
+        <Icon icon="mdi:information-outline" class="text-base" />
+        <div class="banner-body">
+          <strong>The transaction history of this address is not on this lane.</strong>
+          <p>
+            Its sequence is {{ int(sequence) }}, so it has signed transactions, but the lane's transaction index returns none. The lists
+            below stay empty whatever this address has done.
+          </p>
+        </div>
+      </div>
+
+      <div class="cols cols-split">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Holdings</h2>
+            <span class="meta">{{ int(tokensCount) }} on this lane · in {{ unit }}</span>
           </div>
-        </button>
-        <!-- content -->
-        <div class="flex flex-1 flex-col truncate pl-4">
-          <h2 class="text-sm card-title">{{ $t('account.address') }}:</h2>
-          <div class="flex items-center gap-1 overflow-hidden">
-            <span class="text-xs truncate">{{ address }}</span>
-            <button
-              type="button"
-              class="btn btn-ghost btn-xs shrink-0"
-              :aria-label="addressCopied ? 'Address copied' : 'Copy address'"
-              @click="copyAddress"
-            >
-              <Icon :icon="addressCopied ? 'mdi-check' : 'mdi-content-copy'" class="text-sm" />
-            </button>
+          <div class="panel-b panel-b--tight">
+            <span class="split" role="img" :aria-label="splitLabel">
+              <i v-if="parts.free" class="free" :style="{ width: `${parts.free}%` }"></i>
+              <i v-if="parts.staked" class="staked" :style="{ width: `${parts.staked}%` }"></i>
+              <i v-if="parts.earned" class="earned" :style="{ width: `${parts.earned}%` }"></i>
+              <i v-if="parts.releasing" class="releasing" :style="{ width: `${parts.releasing}%` }"></i>
+            </span>
+            <div class="legend">
+              <span><i class="sw sw--free"></i>Available {{ figure(available) }}</span>
+              <span><i class="sw sw--staked"></i>Staked {{ figure(staked) }}</span>
+              <span><i class="sw sw--earned"></i>Rewards {{ figure(earnedBond) }}</span>
+              <span><i class="sw sw--releasing"></i>Unbonding {{ figure(releasing) }}</span>
+            </div>
           </div>
-          <div v-if="ofacSanctioned" class="mt-1">
-            <span
-              class="badge badge-error badge-sm gap-1"
-              title="Listed on the OFAC SDN list (source: github.com/0xB10C/ofac-sanctioned-digital-currency-addresses)"
-            >
-              <Icon icon="mdi-alert" class="h-3 w-3" />
-              OFAC sanctioned
+          <Empty v-if="!groups.length" icon="mdi:wallet-outline" title="Nothing held at this address">
+            This lane's API returns no balance and no reward for the address. It may never have been funded.
+          </Empty>
+          <HoldingsTable v-else class="holdings--panel" :groups="groups" :unit="unit" />
+          <div class="panel-f">
+            <span>
+              A pool token is shown as its share of what its pool holds. Values are in {{ unit }} at the rate of the lane's
+              pools<template v-if="unvalued">; {{ unvalued }} {{ unvalued === 1 ? 'line is' : 'lines are' }} not valued</template
+              ><template v-if="outweighed">; <Icon icon="mdi:alert-outline" class="hold-warn" /> {{ outweighed }}
+                {{ outweighed === 1 ? 'line is' : 'lines are' }} worth more than the pools behind {{ outweighed === 1 ? 'it' : 'them' }} hold</template
+              >. A token no pool trades takes the rate of another of its name where the pools trade that one, and says so.
             </span>
           </div>
-        </div>
-      </div>
-    </div>
+        </section>
 
-    <input v-model="addressQrModal" type="checkbox" class="modal-toggle" />
-    <div class="modal" role="dialog" aria-labelledby="address-qr-title">
-      <div class="modal-box max-w-sm text-center">
-        <div class="flex items-center justify-between">
-          <h2 id="address-qr-title" class="text-xl font-semibold">Account Address</h2>
-          <button
-            type="button"
-            class="btn btn-circle btn-ghost btn-sm"
-            aria-label="Close"
-            @click="addressQrModal = false"
-          >
-            ✕
-          </button>
-        </div>
-        <img :src="addressQrCode" alt="Account address QR code" class="mx-auto my-6 h-64 w-64 rounded" />
-        <button type="button" class="flex w-full items-center justify-center gap-2 break-all text-sm" @click="copyAddress">
-          <span>{{ address }}</span>
-          <Icon :icon="addressCopied ? 'mdi-check' : 'mdi-content-copy'" class="shrink-0" />
-        </button>
-      </div>
-      <button type="button" class="modal-backdrop" aria-label="Close" @click="addressQrModal = false"></button>
-    </div>
-
-    <!-- Assets -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <div class="flex justify-between">
-        <h2 class="card-title mb-4">{{ $t('account.assets') }}</h2>
-        <!-- button -->
-        <div class="flex justify-end mb-4 pr-5">
-          <label for="send" class="btn btn-primary btn-sm mr-2" @click="dialog.open('send', {}, updateEvent)">{{
-            $t('account.btn_send')
-          }}</label>
-          <label
-            for="transfer"
-            class="btn btn-primary btn-sm"
-            @click="
-              dialog.open(
-                'transfer',
-                {
-                  chain_name: blockchain.current?.prettyName,
-                },
-                updateEvent
-              )
-            "
-            >{{ $t('account.btn_transfer') }}</label
-          >
-        </div>
-      </div>
-      <div class="grid md:!grid-cols-3">
-        <div class="md:!col-span-1">
-          <DonutChart :series="totalAmountByCategory" :labels="labels" />
-        </div>
-        <div class="mt-4 md:!col-span-2 md:!mt-0 md:!ml-4">
-          <!-- list-->
-          <div class="">
-            <!--balances  -->
-            <div class="flex items-center px-4 mb-2" v-for="(balanceItem, index) in balances" :key="index">
-              <div class="w-9 h-9 rounded overflow-hidden flex items-center justify-center relative mr-4">
-                <Icon icon="mdi-account-cash" class="text-info" size="20" />
-                <div class="absolute top-0 bottom-0 left-0 right-0 bg-info opacity-20"></div>
-              </div>
-              <div class="flex-1">
-                <div class="text-sm font-semibold">
-                  {{ format.formatToken(balanceItem) }}
-                </div>
-                <div class="text-xs">
-                  {{ format.calculatePercent(format.tokenAmountNumber(balanceItem), totalAmount) }}
-                </div>
-              </div>
-              <div class="text-xs truncate relative py-1 px-3 rounded-full w-fit text-primary mr-2">
-                <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-primary dark:invert text-sm"></span>
-                ${{ format.tokenValue(balanceItem) }}
-              </div>
+        <div class="vstack">
+          <!-- A contract's own account of itself: what it is, and, for a pool or a token, what it holds. -->
+          <section v-if="contract" class="panel">
+            <div class="panel-h">
+              <h2>Contract</h2>
+              <span class="meta">{{ pool ? `${pool.protocol} pool` : issued?.symbol ? 'Token contract' : reading ? 'Reading…' : 'On this lane' }}</span>
             </div>
-            <!--delegations  -->
-            <div class="flex items-center px-4 mb-2" v-for="(delegationItem, index) in delegations" :key="index">
-              <div class="w-9 h-9 rounded overflow-hidden flex items-center justify-center relative mr-4">
-                <Icon icon="mdi-user-clock" class="text-warning" size="20" />
-                <div class="absolute top-0 bottom-0 left-0 right-0 bg-warning opacity-20"></div>
-              </div>
-              <div class="flex-1">
-                <div class="text-sm font-semibold">
-                  {{ format.formatToken(delegationItem?.balance) }}
-                </div>
-                <div class="text-xs">
-                  {{ format.calculatePercent(format.tokenAmountNumber(delegationItem?.balance), totalAmount) }}
-                </div>
-              </div>
-              <div class="text-xs truncate relative py-1 px-3 rounded-full w-fit text-primary mr-2">
-                <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-primary dark:invert text-sm"></span>
-                ${{ format.tokenValue(delegationItem?.balance) }}
-              </div>
-            </div>
-            <!-- rewards.total -->
-            <div class="flex items-center px-4 mb-2" v-for="(rewardItem, index) in rewards.total" :key="index">
-              <div class="w-9 h-9 rounded overflow-hidden flex items-center justify-center relative mr-4">
-                <Icon icon="mdi-account-arrow-up" class="text-success" size="20" />
-                <div class="absolute top-0 bottom-0 left-0 right-0 bg-success opacity-20"></div>
-              </div>
-              <div class="flex-1">
-                <div class="text-sm font-semibold">
-                  {{ format.formatToken(rewardItem) }}
-                </div>
-                <div class="text-xs">
-                  {{ format.calculatePercent(format.tokenAmountNumber(rewardItem), totalAmount) }}
-                </div>
-              </div>
-              <div class="text-xs truncate relative py-1 px-3 rounded-full w-fit text-primary mr-2">
-                <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-primary dark:invert text-sm"></span>${{
-                  format.tokenValue(rewardItem)
-                }}
-              </div>
-            </div>
-            <!-- mdi-account-arrow-right -->
-            <div class="flex items-center px-4">
-              <div class="w-9 h-9 rounded overflow-hidden flex items-center justify-center relative mr-4">
-                <Icon icon="mdi-account-arrow-right" class="text-error" size="20" />
-                <div class="absolute top-0 bottom-0 left-0 right-0 bg-error opacity-20"></div>
-              </div>
-              <div class="flex-1">
-                <div class="text-sm font-semibold">
-                  {{
-                    format.formatToken({
-                      amount: String(unbondingTotal),
-                      denom: stakingStore.params.bond_denom,
-                    })
-                  }}
-                </div>
-                <div class="text-xs">
-                  {{
-                    format.calculatePercent(
-                      format.tokenAmountNumber({
-                        amount: String(unbondingTotal),
-                        denom: stakingStore.params.bond_denom,
-                      }),
-                      totalAmount
-                    )
-                  }}
-                </div>
-              </div>
-              <div class="text-xs truncate relative py-1 px-3 rounded-full w-fit text-primary mr-2">
-                <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-primary dark:invert"></span>
-                ${{
-                  format.tokenValue({
-                    amount: String(unbondingTotal),
-                    denom: stakingStore.params.bond_denom,
-                  })
-                }}
-              </div>
-            </div>
-          </div>
-          <div
-            class="mt-4 text-lg font-semibold mr-5 pl-5 border-t pt-4 text-right"
-          >
-            {{ $t('account.total_value') }}: ${{ totalValue }}
-          </div>
+            <dl class="kv panel-b">
+              <template v-if="pool">
+                <dt>Pair</dt>
+                <dd>
+                  <span class="asset">
+                    <span class="faces">
+                      <TokenFace
+                        v-for="(asset, at) in pool.assets"
+                        :key="asset.token.ref"
+                        :token="asset.token"
+                        :class="{ 'face--back': at === 0 && pool.assets.length > 1 }"
+                      />
+                    </span>
+                    <span class="asset-text">
+                      <span class="asset-name">{{ pool.assets.map((asset) => asset.token.symbol).join(' · ') }}</span>
+                      <span class="hint">{{ pool.kind }}</span>
+                    </span>
+                  </span>
+                </dd>
+                <dt>Reserves</dt>
+                <dd class="reserves">
+                  <span v-for="asset in pool.assets" :key="asset.token.ref" class="reserve">
+                    <TokenFace :token="asset.token" small />
+                    <span class="num">{{ reserveOf(asset) }}</span>
+                    <b>{{ asset.token.symbol }}</b>
+                  </span>
+                </dd>
+                <dt>Pool token</dt>
+                <dd>
+                  <span v-if="pool.supply" class="num">{{ quantity(Number(pool.supply) / 10 ** pool.lpDecimals) }} LP</span>
+                  <span v-else class="dim">Not read</span>
+                </dd>
+              </template>
+              <template v-if="issued?.symbol">
+                <dt>Name</dt>
+                <dd>{{ issued.name || '—' }}</dd>
+                <dt>Symbol</dt>
+                <dd>{{ issued.symbol }}<span class="dim"> · {{ issued.decimals ?? 0 }} decimals</span></dd>
+                <dt>Supply</dt>
+                <dd><span class="num">{{ quantity(Number(issued.total_supply || 0) / 10 ** (issued.decimals ?? 0)) }}</span> {{ issued.symbol }}</dd>
+                <dt>Minter</dt>
+                <dd>
+                  <RouterLink v-if="issued.mint?.minter" class="hash" :to="`/${chain}/account/${issued.mint.minter}`"><span>{{ issued.mint.minter }}</span></RouterLink>
+                  <span v-else class="dim">None. The supply is fixed.</span>
+                </dd>
+              </template>
+              <dt>Label</dt>
+              <dd>{{ contract.label || '—' }}</dd>
+              <dt>Code</dt>
+              <dd><RouterLink :to="`/${chain}/cosmwasm/${contract.code_id}`">#{{ int(contract.code_id) }}</RouterLink></dd>
+              <dt>Creator</dt>
+              <dd><RouterLink class="hash" :to="`/${chain}/account/${contract.creator}`"><span>{{ contract.creator }}</span></RouterLink></dd>
+              <template v-if="contract.admin">
+                <dt>Admin</dt>
+                <dd><RouterLink class="hash" :to="`/${chain}/account/${contract.admin}`"><span>{{ contract.admin }}</span></RouterLink></dd>
+              </template>
+            </dl>
+          </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Account</h2><span class="meta">{{ typeName }}</span></div>
+          <dl class="kv panel-b">
+            <dt>Account</dt>
+            <dd>
+              <span class="hash">
+                <span>{{ address }}</span>
+                <button type="button" class="copy" title="Copy address" aria-label="Copy address" @click="copy(address)">
+                  <Icon icon="mdi:content-copy" class="text-sm" />
+                </button>
+              </span>
+            </dd>
+            <dt>Number</dt>
+            <dd>#{{ int(base?.account_number) }}</dd>
+            <dt>Sequence</dt>
+            <dd>{{ int(base?.sequence) }}</dd>
+            <dt>Public key</dt>
+            <dd v-if="pubkey" class="wrap">
+              <span class="hint">{{ pubkeyType }}</span>
+              <span class="hash">
+                <span>{{ pubkey }}</span>
+                <button type="button" class="copy" title="Copy public key" aria-label="Copy public key" @click="copy(pubkey)">
+                  <Icon icon="mdi:content-copy" class="text-sm" />
+                </button>
+              </span>
+            </dd>
+            <dd v-else><span class="dim">None yet. The account has not signed a transaction.</span></dd>
+          </dl>
+        </section>
         </div>
       </div>
-    </div>
 
-    <!-- Delegations -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <div class="flex justify-between">
-        <h2 class="card-title mb-4">{{ $t('account.delegations') }}</h2>
-        <div class="flex justify-end mb-4">
-          <label for="delegate" class="btn btn-primary btn-sm mr-2" @click="dialog.open('delegate', {}, updateEvent)">{{
-            $t('account.btn_delegate')
-          }}</label>
-          <label for="withdraw" class="btn btn-primary btn-sm" @click="dialog.open('withdraw', {}, updateEvent)">{{
-            $t('account.btn_withdraw')
-          }}</label>
-        </div>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="table w-full text-sm table-zebra">
-          <thead>
-            <tr>
-              <th class="py-3">{{ $t('account.validator') }}</th>
-              <th class="py-3">{{ $t('account.delegation') }}</th>
-              <th class="py-3">{{ $t('account.rewards') }}</th>
-              <th class="py-3">{{ $t('account.action') }}</th>
-            </tr>
-          </thead>
-          <tbody class="text-sm">
-            <tr v-if="delegations.length === 0">
-              <td colspan="10">
-                <div class="text-center">{{ $t('account.no_delegations') }}</div>
-              </td>
-            </tr>
-            <tr v-for="(v, index) in delegations" :key="index">
-              <td class="text-caption text-primary py-3">
-                <RouterLink :to="`/${chain}/staking/${v.delegation.validator_address}`">{{
-                  format.validatorFromBech32(v.delegation.validator_address) || v.delegation.validator_address
-                }}</RouterLink>
-              </td>
-              <td class="py-3">
-                {{ format.formatToken(v.balance, true, '0,0.[000000]') }}
-              </td>
-              <td class="py-3">
-                {{
-                  format.formatTokens(
-                    rewards?.rewards?.find((x) => x.validator_address === v.delegation.validator_address)?.reward
-                  )
-                }}
-              </td>
-              <td class="py-3">
-                <div v-if="v.balance" class="flex justify-end">
-                  <label
-                    for="delegate"
-                    class="btn btn-primary btn-xs mr-2"
-                    @click="
-                      dialog.open(
-                        'delegate',
-                        {
-                          validator_address: v.delegation.validator_address,
-                        },
-                        updateEvent
-                      )
-                    "
-                    >{{ $t('account.btn_delegate') }}</label
-                  >
-                  <label
-                    for="redelegate"
-                    class="btn btn-primary btn-xs mr-2"
-                    @click="
-                      dialog.open(
-                        'redelegate',
-                        {
-                          validator_address: v.delegation.validator_address,
-                        },
-                        updateEvent
-                      )
-                    "
-                    >{{ $t('account.btn_redelegate') }}</label
-                  >
-                  <label
-                    for="unbond"
-                    class="btn btn-primary btn-xs"
-                    @click="
-                      dialog.open(
-                        'unbond',
-                        {
-                          validator_address: v.delegation.validator_address,
-                        },
-                        updateEvent
-                      )
-                    "
-                    >{{ $t('account.btn_unbond') }}</label
-                  >
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Unbonding Delegations -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow" v-if="unbonding && unbonding.length > 0">
-      <h2 class="card-title mb-4">{{ $t('account.unbonding_delegations') }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table text-sm w-full">
-          <thead>
-            <tr>
-              <th class="py-3">{{ $t('account.creation_height') }}</th>
-              <th class="py-3">{{ $t('account.initial_balance') }}</th>
-              <th class="py-3">{{ $t('account.balance') }}</th>
-              <th class="py-3">{{ $t('account.completion_time') }}</th>
-            </tr>
-          </thead>
-          <tbody class="text-sm" v-for="(v, index) in unbonding" :key="index">
-            <tr>
-              <td class="text-caption text-primary py-3 bg-slate-200" colspan="10">
-                <RouterLink :to="`/${chain}/staking/${v.validator_address}`">{{ v.validator_address }}</RouterLink>
-              </td>
-            </tr>
-            <tr v-for="entry in v.entries">
-              <td class="py-3">{{ entry.creation_height }}</td>
-              <td class="py-3">
-                {{
-                  format.formatToken(
-                    {
-                      amount: entry.initial_balance,
-                      denom: stakingStore.params.bond_denom,
-                    },
-                    true,
-                    '0,0.[00]'
-                  )
-                }}
-              </td>
-              <td class="py-3">
-                {{
-                  format.formatToken(
-                    {
-                      amount: entry.balance,
-                      denom: stakingStore.params.bond_denom,
-                    },
-                    true,
-                    '0,0.[00]'
-                  )
-                }}
-              </td>
-              <td class="py-3">
-                <Countdown :time="new Date(entry.completion_time).getTime() - new Date().getTime()" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Transactions -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title mb-4">{{ $t('account.transactions') }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table w-full text-sm">
-          <thead>
-            <tr>
-              <th class="py-3">{{ $t('account.height') }}</th>
-              <th class="py-3">{{ $t('account.hash') }}</th>
-              <th class="py-3">{{ $t('account.messages') }}</th>
-              <th class="py-3">{{ $t('account.time') }}</th>
-            </tr>
-          </thead>
-          <tbody class="text-sm">
-            <tr v-if="txs.length === 0">
-              <td colspan="10">
-                <div class="text-center">{{ $t('account.no_transactions') }}</div>
-              </td>
-            </tr>
-            <tr v-for="(v, index) in txs" :key="index">
-              <td class="text-sm py-3">
-                <RouterLink
-                  :to="`/${chain}/block/${v.height}`"
-                  class="text-primary"
-                  >{{ v.height }}</RouterLink
-                >
-              </td>
-              <td class="truncate py-3" style="max-width: 200px">
-                <div class="flex items-center gap-1 overflow-hidden">
-                  <RouterLink
-                    :to="`/${chain}/tx/${v.txhash}`"
-                    class="truncate text-primary"
-                    :title="v.txhash"
-                  >
-                    {{ v.txhash }}
-                  </RouterLink>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-xs shrink-0"
-                    :aria-label="copiedTxHash === v.txhash ? 'Transaction hash copied' : 'Copy transaction hash'"
-                    @click="copyTxHash(v.txhash)"
-                  >
-                    <Icon :icon="copiedTxHash === v.txhash ? 'mdi-check' : 'mdi-content-copy'" class="h-4 w-4" />
-                  </button>
-                </div>
-              </td>
-              <td class="flex items-center py-3">
-                <div class="mr-2">
-                  {{ format.messages(v.tx.body.messages) }}
-                </div>
-                <Icon v-if="v.code === 0" icon="mdi-check" class="text-success text-lg" />
-                <Icon v-else icon="mdi-multiply" class="text-error text-lg" />
-              </td>
-              <td class="py-3">
-                {{ format.toLocaleDate(v.timestamp) }}
-                <span class="text-xs">({{ format.toDay(v.timestamp, 'from') }})</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Received -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title mb-4">{{ $t('account.received') }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table w-full text-sm">
-          <thead>
-            <tr>
-              <th class="py-3">{{ $t('account.height') }}</th>
-              <th class="py-3">{{ $t('account.hash') }}</th>
-              <th class="py-3">{{ $t('account.amount') }}</th>
-              <th class="py-3">{{ $t('account.time') }}</th>
-            </tr>
-          </thead>
-          <tbody class="text-sm">
-            <tr v-if="recentReceived.length === 0">
-              <td colspan="10">
-                <div class="text-center">{{ $t('account.no_transactions') }}</div>
-              </td>
-            </tr>
-            <tr v-for="(v, index) in recentReceived" :key="index">
-              <td class="text-sm py-3">
-                <RouterLink
-                  :to="`/${chain}/block/${v.height}`"
-                  class="text-primary"
-                  >{{ v.height }}</RouterLink
-                >
-              </td>
-              <td class="truncate py-3" style="max-width: 200px">
-                <div class="flex items-center gap-1 overflow-hidden">
-                  <RouterLink
-                    :to="`/${chain}/tx/${v.txhash}`"
-                    class="truncate text-primary"
-                    :title="v.txhash"
-                  >
-                    {{ v.txhash }}
-                  </RouterLink>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-xs shrink-0"
-                    :aria-label="copiedTxHash === v.txhash ? 'Transaction hash copied' : 'Copy transaction hash'"
-                    @click="copyTxHash(v.txhash)"
-                  >
-                    <Icon :icon="copiedTxHash === v.txhash ? 'mdi-check' : 'mdi-content-copy'" class="h-4 w-4" />
-                  </button>
-                </div>
-              </td>
-              <td class="flex items-center py-3">
-                <div class="mr-2">
-                  {{ mapAmount(v.events)?.join(', ') }}
-                </div>
-                <Icon v-if="v.code === 0" icon="mdi-check" class="text-success text-lg" />
-                <Icon v-else icon="mdi-multiply" class="text-error text-lg" />
-              </td>
-              <td class="py-3">
-                {{ format.toLocaleDate(v.timestamp) }}
-                <span class="text-xs">({{ format.toDay(v.timestamp, 'from') }})</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Account -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title mb-4">{{ $t('account.acc') }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table w-full text-sm">
-          <tbody>
-            <template v-for="(value, key) in account" :key="key">
-              <template v-if="key === 'pub_key' && value && typeof value === 'object' && typeof value.key === 'string'">
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Delegations</h2><span class="meta">{{ delegations.length }} on this lane</span></div>
+          <Empty v-if="!delegations.length" icon="mdi:account-switch-outline" title="No delegations">
+            Nothing of this address is staked with a validator on this lane.
+            <template #action>
+              <RouterLink class="btn" :to="`/${chain}/staking`">See the validators</RouterLink>
+            </template>
+          </Empty>
+          <div v-else class="tscroll">
+            <table class="tbl">
+              <thead>
                 <tr>
-                  <td class="w-1/5 capitalize">Pub Key Type</td>
-                  <td>{{ value['@type'] }}</td>
+                  <th scope="col">Validator</th>
+                  <th scope="col" class="r">Delegation</th>
+                  <th scope="col" class="r">Reward</th>
+                  <th scope="col" class="r"><span class="sr-only">Open</span></th>
                 </tr>
-                <tr>
-                  <td class="w-1/5 capitalize">Pub Key</td>
+              </thead>
+              <tbody>
+                <tr v-for="item in delegationRows" :key="item.address">
                   <td>
-                    <div class="flex items-center gap-2">
-                      <span class="break-all">{{ value.key }}</span>
-                      <button
-                        type="button"
-                        class="btn btn-ghost btn-xs shrink-0"
-                        :aria-label="publicKeyCopied ? 'Public key copied' : 'Copy public key'"
-                        :title="publicKeyCopied ? 'Copied' : 'Copy public key'"
-                        @click="copyPublicKey(value.key)"
-                      >
-                        <Icon :icon="publicKeyCopied ? 'mdi-check' : 'mdi-content-copy'" class="h-4 w-4" />
-                      </button>
-                    </div>
+                    <ValidatorWho v-if="item.validator" :validator="item.validator" :sub="item.self ? 'Self-delegation' : ''" />
+                    <RouterLink v-else class="mono" :to="`/${chain}/staking/${item.address}`">{{ item.address }}</RouterLink>
+                  </td>
+                  <td class="r num">{{ figure(item.staked) }} <span class="dim">{{ unit }}</span></td>
+                  <td class="r num">{{ figure(item.reward) }} <span class="dim">{{ unit }}</span><span v-if="item.more" class="dim"> +{{ item.more }} token{{ item.more === 1 ? '' : 's' }}</span></td>
+                  <td class="r"><RouterLink class="btn btn-sm" :to="`/${chain}/staking/${item.address}`">Validator</RouterLink></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div v-if="unbonding.length" class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Unbonding</h2><span class="meta">{{ int(releasingEntries) }} on its way back</span></div>
+          <div class="tscroll">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">Validator</th>
+                  <th scope="col" class="r">Amount</th>
+                  <th scope="col">Requested at</th>
+                  <th scope="col">Completes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in unbondingRows" :key="`${item.address}-${item.entry.creation_height}-${item.index}`">
+                  <td>
+                    <ValidatorWho v-if="item.validator" :validator="item.validator" />
+                    <RouterLink v-else class="mono" :to="`/${chain}/staking/${item.address}`">{{ item.address }}</RouterLink>
+                  </td>
+                  <td class="r num">{{ figure(item.balance) }} <span class="dim">{{ unit }}</span></td>
+                  <td class="num">
+                    <RouterLink class="id" :to="`/${chain}/block/${item.entry.creation_height}`">#{{ int(item.entry.creation_height) }}</RouterLink>
+                  </td>
+                  <td>
+                    <span class="num">{{ clock(item.entry.completion_time) }}</span>
+                    <span class="dim"> · {{ ago(item.entry.completion_time) }}</span>
                   </td>
                 </tr>
-              </template>
-              <tr v-else-if="key === 'address'">
-                <td class="w-1/5 capitalize">Address</td>
-                <td>
-                  <div class="flex items-center gap-2">
-                    <span class="break-all">{{ value }}</span>
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-xs shrink-0"
-                      :aria-label="addressCopied ? 'Address copied' : 'Copy address'"
-                      :title="addressCopied ? 'Copied' : 'Copy address'"
-                      @click="copyAddress"
-                    >
-                      <Icon :icon="addressCopied ? 'mdi-check' : 'mdi-content-copy'" class="h-4 w-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-              <tr v-else>
-                <td class="w-1/5 capitalize">{{ String(key).replaceAll('_', ' ') }}</td>
-                <td><DynamicComponent :value="value" /></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
+
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Transactions</h2>
+            <div class="seg" role="group" aria-label="Transactions">
+              <button type="button" :aria-pressed="tab === 'sent'" @click="tab = 'sent'">Sent<span class="count">{{ sent.length }}</span></button>
+              <button type="button" :aria-pressed="tab === 'received'" @click="tab = 'received'">Received<span class="count">{{ received.length }}</span></button>
+            </div>
+          </div>
+          <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" :title="tab === 'sent' ? 'No transactions sent' : 'No transactions received'">
+            <template v-if="unindexed">The lane's transaction index does not carry this address's history.</template>
+            <template v-else>This lane's API returns no {{ tab === 'sent' ? 'sent' : 'incoming' }} transaction for the address.</template>
+          </Empty>
+          <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
+          <div class="panel-f">
+            <span>Sent lists the latest transactions the address signed; received, the latest that paid it.</span>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <div class="modal" :class="{ 'modal-open': qrOpen }" role="dialog" aria-modal="true" aria-labelledby="address-qr-title">
+      <div class="modal-box">
+        <div class="flex w-full flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <h2 id="address-qr-title" class="text-base font-semibold">Address QR code</h2>
+          <button type="button" class="btn btn-circle btn-sm" aria-label="Close" @click="qrOpen = false">
+            <Icon icon="mdi:close" class="text-base" />
+          </button>
+        </div>
+        <img :src="qrCode" alt="QR code of the address" class="mx-auto my-4 h-56 w-56 rounded bg-white p-2" />
+        <button type="button" class="hash w-full justify-center" @click="copy(address)">
+          <span>{{ address }}</span>
+          <Icon icon="mdi:content-copy" class="text-sm" />
+        </button>
+        </div>
+      </div>
+      <button type="button" class="modal-backdrop" aria-label="Close" @click="qrOpen = false"></button>
     </div>
   </div>
-  <div v-else class="text-no text-sm">{{ $t('account.error') }}</div>
 </template>

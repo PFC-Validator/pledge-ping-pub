@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { LINEAGE, duration } from '@/libs/lanes';
+
+// The lineage chart: a shared height axis from the Phoenix fork, one track per lane. The tracks are drawn from
+// the lanes' live heads, so the gap between them is what the chart shows.
+interface Head {
+  name: string;
+  // The lane's version, "v1", which is also the key of its colour.
+  version: string;
+  height: number;
+}
+
+interface Track extends Head {
+  x: number;
+  y: number;
+}
+
+const props = defineProps<{
+  // A lane that is not answering has no head.
+  v1: Head | null;
+  v2: Head | null;
+  v3: Head | null;
+  // The name of the third lane while it has not launched, for its pending label.
+  pendingName?: string;
+  // Mean time between blocks, for the drift label.
+  blockMs: number;
+  // The version of the lane Keplr's entry is on, when Keplr says: its head is ringed in the lane's colour.
+  wallet?: string;
+}>();
+
+const W = 780;
+const H = 218;
+const X0 = 16;
+const X1 = W - 150;
+const Y = [58, 118, 178];
+const DY = Y[1] - Y[0];
+const number = new Intl.NumberFormat('en-US');
+const fork = LINEAGE.phoenixFork + 1;
+
+const min = LINEAGE.phoenixFork - 260;
+const max = computed(
+  () => Math.max(props.v1?.height || fork, props.v2?.height || fork, props.v3?.height || 0) + 520,
+);
+
+const x = (height: number) => X0 + ((height - min) / (max.value - min)) * (X1 - X0);
+const f = (n: number) => n.toFixed(1);
+
+// A round step that gives three or four ticks.
+function niceStep(raw: number) {
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  const unit = raw / power;
+  return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5.5 ? 5 : 10) * power;
+}
+
+const ticks = computed(() => {
+  const out: { x: string; label: string; near: boolean }[] = [];
+  const step = niceStep((max.value - min) / 4);
+  for (let height = Math.ceil(min / step) * step; height <= max.value; height += step) {
+    const at = x(height);
+    out.push({ x: f(at), label: number.format(height), near: at < 44 });
+  }
+  return out;
+});
+
+// Each lane on its own track, at its live head. A lane that is not answering has no track.
+const track = (head: Head | null, row: number): Track | null =>
+  head ? { ...head, x: x(head.height), y: Y[row] } : null;
+const first = computed(() => track(props.v1, 0));
+const second = computed(() => track(props.v2, 1));
+const third = computed(() => track(props.v3, 2));
+
+const forkX = computed(() => f(x(fork)));
+const cutX = computed(() => f(x(LINEAGE.v2Cut)));
+
+// Pledge v2 runs on the v1 line until its cut, then follows its own.
+const secondPath = computed(() =>
+  second.value ? `M${forkX.value} ${Y[0]}H${cutX.value}c10 0 10 ${DY} 22 ${DY}H${f(second.value.x)}` : '',
+);
+
+// Pledge v3 starts from v2.23 state, so it leaves from v2's head: a dashed line while it has not launched.
+const thirdPath = computed(() => {
+  // Without a name there is no third lane to draw.
+  if (!second.value || (!third.value && !props.pendingName)) return null;
+  const start = f(second.value.x - 14);
+  return third.value
+    ? `M${start} ${Y[1]}c10 0 10 ${DY} 22 ${DY}H${f(third.value.x)}`
+    : `M${start} ${Y[1]}c10 0 10 ${DY} 22 ${DY}h12`;
+});
+
+// Where the pending v3 sits at the end of its dashed line.
+const thirdPendingX = computed(() => (second.value ? second.value.x + 36 : 0));
+
+const heads = computed(() => [first.value, second.value, third.value].filter((t): t is Track => !!t));
+
+const drift = computed(() => {
+  const a = first.value;
+  const b = second.value;
+  if (!a || !b) return null;
+  const gap = a.height - b.height;
+  const left = Math.min(a.x, b.x);
+  const right = Math.max(a.x, b.x);
+  const text = !gap
+    ? `${b.name} is level with ${a.name}`
+    : `${b.name} ${gap > 0 ? 'trails' : 'leads'} ${a.name} by ${number.format(Math.abs(gap))} blocks, about ${duration(Math.abs(gap) * props.blockMs)}`;
+  return { gap, text, left, right, x: (left + right) / 2, y: (Y[0] + Y[1]) / 2 };
+});
+
+// The head of the lane Keplr is on, when that lane is answering.
+const walletHead = computed(() => heads.value.find((head) => head.version === props.wallet) || null);
+
+const label = computed(() => {
+  const parts = [
+    `Lineage chart. Pledge v1 and Pledge v2 fork from Phoenix state at height ${number.format(LINEAGE.phoenixFork)}.`,
+  ];
+  if (drift.value) parts.push(`${drift.value.text}.`);
+  parts.push(
+    third.value
+      ? `${props.v3?.name} is at height ${number.format(props.v3?.height || 0)}.`
+      : `${props.pendingName || 'The third lane'} has not launched.`,
+  );
+  if (props.wallet) {
+    parts.push(
+      walletHead.value
+        ? `Keplr is on ${walletHead.value.name}.`
+        : `Keplr is on Pledge ${props.wallet}, which is ${props.wallet === 'v3' && !third.value ? 'not launched yet' : 'not answering'}.`,
+    );
+  }
+  return parts.join(' ');
+});
+</script>
+
+<template>
+  <svg class="lineage" :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="label">
+    <line v-for="tick in ticks" :key="tick.label" class="lin-grid" :x1="tick.x" y1="30" :x2="tick.x" y2="190" />
+    <text
+      v-for="tick in ticks"
+      :key="`t-${tick.label}`"
+      class="lin-tick"
+      :x="tick.near ? 0 : tick.x"
+      y="18"
+      :text-anchor="tick.near ? 'start' : 'middle'"
+    >
+      {{ tick.label }}
+    </text>
+
+    <line class="lin-fork" :x1="forkX" y1="30" :x2="forkX" y2="190" />
+    <text class="lin-forklabel" :x="forkX" y="208">Phoenix fork</text>
+    <circle :cx="forkX" :cy="Y[0]" r="4" fill="hsl(var(--ember))" />
+
+    <line v-if="first" class="lin-track" :x1="forkX" :y1="Y[0]" :x2="f(first.x)" :y2="Y[0]" />
+    <path v-if="second" class="lin-track" :d="secondPath" />
+    <circle v-if="second" :cx="cutX" :cy="Y[0]" r="4" fill="hsl(var(--panel))" stroke="hsl(var(--live))" stroke-width="2">
+      <title>{{ second.name }} leaves this line at height {{ number.format(LINEAGE.v2Cut) }}</title>
+    </circle>
+
+    <path v-if="thirdPath" :class="third ? 'lin-track' : 'lin-pending'" :d="thirdPath" />
+    <circle v-if="thirdPath && !third" class="lin-hollow" :cx="f(thirdPendingX)" :cy="Y[2]" r="5" />
+
+    <g v-for="head in heads" :key="head.name">
+      <circle class="lin-halo" :cx="f(head.x)" :cy="head.y" r="10" />
+      <circle class="lin-head" :cx="f(head.x)" :cy="head.y" r="5" />
+      <!-- The lane Keplr is on: its head ringed in the lane's own colour, and said under its height. -->
+      <circle
+        v-if="head.version === wallet"
+        class="lin-wallet"
+        :cx="f(head.x)"
+        :cy="head.y"
+        r="9"
+        :style="{ stroke: `hsl(var(--lane-ink-${head.version}))` }"
+      />
+      <text class="lin-lane" :x="f(head.x + 16)" :y="head.y - 1">{{ head.name }}</text>
+      <text class="lin-h" :x="f(head.x + 16)" :y="head.y + 14">{{ number.format(head.height) }}</text>
+      <text
+        v-if="head.version === wallet"
+        class="lin-keplr"
+        :x="f(head.x + 16)"
+        :y="head.y + 27"
+        :style="{ fill: `hsl(var(--lane-ink-${head.version}))` }"
+      >
+        Keplr is here
+      </text>
+    </g>
+    <template v-if="thirdPath && !third">
+      <text class="lin-lane" :x="f(thirdPendingX + 12)" :y="Y[2] + 4">{{ pendingName }}</text>
+      <text class="lin-h" :x="f(thirdPendingX + 12)" :y="Y[2] + 19">launch pending</text>
+    </template>
+
+    <template v-if="drift && drift.gap">
+      <path class="lin-drift" :d="`M${f(drift.right)} ${f(drift.y - 5)}v5H${f(drift.left)}v-5`" />
+      <text class="lin-driftlabel" :x="f(drift.x)" :y="f(drift.y - 8)" text-anchor="middle">{{ drift.text }}</text>
+    </template>
+  </svg>
+</template>

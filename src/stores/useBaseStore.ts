@@ -12,6 +12,10 @@ const RECENT_BLOCKS_LIMIT = Number(import.meta.env.VITE_RECENT_BLOCK_LIMIT) || 5
 type Theme = 'light' | 'dark';
 const DEFAULT_THEME: Theme = import.meta.env.VITE_DEFAULT_THEME === 'light' ? 'light' : 'dark';
 
+// The chain the run of recent blocks belongs to. The three Pledge lanes share one chain-id, so the chain-id
+// cannot tell them apart; the chain the store is on can.
+let recentsChain = '';
+
 function initialTheme(): Theme {
   const storedTheme = window.localStorage.getItem('theme');
   return storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : DEFAULT_THEME;
@@ -86,8 +90,11 @@ export const useBaseStore = defineStore('baseStore', {
     },
     async fetchLatest() {
       if (!this.hasRpc) return this.latest;
+      // The lane, or its endpoint, can be changed while the block is being read. What answers then is another's,
+      // and its arriving or failing says nothing about the lane open now.
+      const client = this.blockchain.rpc;
       try {
-        const latest = await this.blockchain.rpc?.getBaseBlockLatest();
+        const latest = await client?.getBaseBlockLatest();
         // A malformed 200 - an error body, a rate-limit page, a truncated
         // response - would otherwise be stored as `latest`. The chain_id
         // comparison below would then see undefined against the previous chain,
@@ -101,16 +108,24 @@ export const useBaseStore = defineStore('baseStore', {
         if (!header?.height || !header?.chain_id) {
           throw new Error('malformed blocks/latest payload');
         }
+        if (client !== this.blockchain.rpc) return this.latest;
         this.latest = latest;
         this.connected = true;
       } catch (error) {
         console.error('Error fetching latest block:', error);
+        if (client !== this.blockchain.rpc) return this.latest;
         this.connected = false;
       }
-      if (!this.earliest || this.earliest?.block?.header?.chain_id != this.latest?.block?.header?.chain_id) {
+      const laneChanged = recentsChain !== this.blockchain.chainName;
+      if (
+        laneChanged ||
+        !this.earliest ||
+        this.earliest?.block?.header?.chain_id != this.latest?.block?.header?.chain_id
+      ) {
         //reset earliest and recents
         this.earliest = this.latest;
         this.recents = [];
+        recentsChain = this.blockchain.chainName;
       }
       //check if the block exists in recents
       if (this.recents.findIndex((x) => x?.block_id?.hash === this.latest?.block_id?.hash) === -1) {
@@ -148,13 +163,14 @@ export const useBaseStore = defineStore('baseStore', {
       return this.blockchain.rpc.getBaseValidatorsetLatest(offset);
     },
     async fetchBlock(height?: number | string) {
+      const client = this.blockchain.rpc;
       try {
-        const block = await this.blockchain.rpc.getBaseBlockAt(String(height));
-        this.connected = true;
+        const block = await client?.getBaseBlockAt(String(height));
+        if (client === this.blockchain.rpc) this.connected = true;
         return block;
       } catch (error) {
         console.error('Error fetching latest block:', error);
-        this.connected = false;
+        if (client === this.blockchain.rpc) this.connected = false;
       }
       return {} as Block;
     },

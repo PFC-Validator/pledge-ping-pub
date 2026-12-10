@@ -22,7 +22,10 @@ export const useDistributionStore = defineStore('distributionStore', {
       this.fetchParams();
     },
     async fetchParams() {
-      const response = await this.blockchain.rpc?.getDistributionParams();
+      const client = this.blockchain.rpc;
+      const response = await client?.getDistributionParams();
+      // The lane, or its endpoint, was changed while these were being read: what answered is another's.
+      if (client !== this.blockchain.rpc) return this.params;
       if (response?.params) this.params = response.params;
       return this.params;
     },

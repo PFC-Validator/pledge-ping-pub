@@ -8,4 +8,3 @@ export * from './staking';
 export * from './transaction';
 export * from './ibc';
 export * from './slashing';
-export * from './group';

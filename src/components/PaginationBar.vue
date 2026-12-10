@@ -1,6 +1,8 @@
 <script lang="ts" setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
+// The pages of a list the API returns a page at a time. Near the ends every page is offered; in a long list only
+// the pages around the current one.
 const props = defineProps({
   total: { type: String },
   limit: { type: Number },
@@ -9,7 +11,7 @@ const props = defineProps({
 const current = ref(1);
 const showSize = 3;
 const pages = computed(() => {
-  const pages: { color: string; page: number }[] = [];
+  const pages: { on: boolean; page: number }[] = [];
   const total = Number(props.total || 0);
   if (total > 0 && props.limit && total > props.limit) {
     let page = 0;
@@ -21,14 +23,19 @@ const pages = computed(() => {
           continue;
         }
       }
-      pages.push({
-        color: page === current.value ? 'btn-primary' : '',
-        page: page,
-      });
+      pages.push({ on: page === current.value, page });
     }
   }
   return pages;
 });
+
+// A new list starts again at its first page.
+watch(
+  () => props.total,
+  () => {
+    current.value = 1;
+  },
+);
 
 function gotoPage(pageNum: number) {
   current.value = pageNum;
@@ -36,19 +43,17 @@ function gotoPage(pageNum: number) {
 }
 </script>
 <template>
-  <div class="my-5 text-center">
-    <div v-if="total && limit" class="btn-group">
-      <button
-        v-for="{ page, color } in pages"
-        :key="page"
-        class="btn bg-base-200 text-base-content/70 hover:text-primary-content border-none"
-        :class="{
-          '!btn-primary': color === 'btn-primary',
-        }"
-        @click="gotoPage(page)"
-      >
-        {{ page }}
-      </button>
-    </div>
+  <div v-if="pages.length" class="pager">
+    <button
+      v-for="{ page, on } in pages"
+      :key="page"
+      type="button"
+      class="btn btn-sm"
+      :class="{ 'btn-primary': on }"
+      :aria-current="on ? 'page' : undefined"
+      @click="gotoPage(page)"
+    >
+      {{ page }}
+    </button>
   </div>
 </template>

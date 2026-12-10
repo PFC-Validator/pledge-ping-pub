@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import type { ChainConfig, Endpoint } from '@/types/chaindata';
 import { useDashboard} from './useDashboard';
-import type { NavGroup, NavLink, NavSectionTitle, VerticalNavItems } from '@/layouts/types';
+import type { NavLink } from '@/layouts/types';
 import { useRouter } from 'vue-router';
 import { CosmosRestClient } from '@/libs/client';
 import {
@@ -10,12 +10,38 @@ import {
   useDistributionStore,
   useGovStore,
   useMintStore,
+  useParamStore,
   useStakingStore,
   useWalletStore,
 } from '.';
 import { useBlockModule } from '@/modules/[chain]/block/block';
 import { DEFAULT } from '@/libs';
-import { hexToRgb, rgbToHsl } from '@/libs/utils';
+import type { Block } from '@/types';
+
+// The tab order of the module pages. A module that is not named goes after these, in the order of its route.
+const TAB_ORDER = [
+  'dashboard',
+  'staking',
+  'treasury',
+  'governance',
+  'blocks',
+  'tx',
+  'uptime',
+  'parameters',
+  'ibc',
+  'supply',
+  'consensus',
+  'cosmwasm',
+];
+const tabPosition = (key: string) => {
+  const index = TAB_ORDER.indexOf(key);
+  return index === -1 ? TAB_ORDER.length : index;
+};
+
+// The label of the module tab, by the key its route meta names. The dashboard is the lane's overview.
+const MODULE_LABEL: Record<string, string> = {
+  dashboard: 'module.overview',
+};
 
 export const useBlockchain = defineStore('blockchain', {
   state: () => {
@@ -51,96 +77,63 @@ export const useBlockchain = defineStore('blockchain', {
       // @ts-ignore
       return this.current && this.current.providerChain;
     },
-    computedChainMenu() {
-      let currNavItem: VerticalNavItems = [];
+    // The chain's module pages, as module tabs. A route is a module when its meta names an i18n key and the
+    // chain's feature list includes it. They follow the tab order of the console; a module not named there
+    // follows in the order of its route. The treasury page needs an address to open, so the lane names one.
+    modules(): NavLink[] {
       const router = useRouter();
       const routes = router?.getRoutes() || [];
-      if (this.current && routes) {
-        if (this.current?.themeColor) {
-          const { color } = hexToRgb(this.current?.themeColor);
-          const { h, s, l } = rgbToHsl(color);
-          const themeColor = h + ' ' + s + '% ' + l + '%';
-          document.body.style.setProperty('--p', `${themeColor}`);
-          // document.body.style.setProperty('--p', `${this.current?.themeColor}`);
-        } else {
-          // Fall back to the theme's primary rather than a duplicate of it. Setting
-          // it inline here beat `daisyui.themes`, so a configured primary never
-          // applied on any chain without its own theme_color.
-          document.body.style.removeProperty('--p');
-        }
-        currNavItem = [
-          {
-            title: this.current?.prettyName || this.chainName || '',
-            icon: { image: this.current.logo, size: '22' },
-            i18n: false,
-            badgeContent: this.isConsumerChain ? 'Consumer' : undefined,
-            badgeClass: 'bg-error',
-            children: routes
-              .filter((x) => x.meta.i18n) // defined menu name
-              .filter((x) => !this.current?.features || this.current.features.includes(String(x.meta.i18n))) // filter none-custom module
-              .map((x) => ({
-                title: `module.${x.meta.i18n}`,
-                to: { path: x.path.replace(':chain', this.chainName) },
-                icon: { icon: 'mdi-chevron-right', size: '22' },
-                i18n: true,
-                order: Number(x.meta.order || 100),
-              }))
-              .sort((a, b) => a.order - b.order),
-          },
-        ];
-      }
-      // compute favorite menu
-      const favNavItems: VerticalNavItems = [];
-      Object.keys(this.dashboard.favoriteMap).forEach((name) => {
-        const ch = this.dashboard.chains[name];
-        if (ch && this.dashboard.favoriteMap?.[name]) {
-          favNavItems.push({
-            title: ch.prettyName || ch.chainName || name,
-            to: { path: `/${ch.chainName || name}` },
-            icon: { image: ch.logo, size: '22' },
-          });
-        }
-      });
-
-      // combine all together
-      return [
-        ...currNavItem,
-        { heading: 'Ecosystem' } as NavSectionTitle,
-        {
-          title: 'Favorite',
-          children: favNavItems,
-          badgeContent: favNavItems.length,
-          badgeClass: 'bg-primary',
+      return routes
+        .filter((x) => x.meta.i18n) // defined menu name
+        .filter((x) => !this.current?.features || this.current.features.includes(String(x.meta.i18n))) // filter none-custom module
+        .filter((x) => String(x.meta.i18n) !== 'treasury' || !!this.current?.treasury)
+        .map((x) => ({
+          title: MODULE_LABEL[String(x.meta.i18n)] || `module.${x.meta.i18n}`,
+          key: String(x.meta.i18n),
+          to: { path: x.path.replace(':chain', this.chainName) },
           i18n: true,
-          icon: { icon: 'mdi-star', size: '22' },
-        } as NavGroup,
-        {
-          title: 'All Blockchains',
-          to: { path: '/' },
-          badgeContent: this.dashboard.length,
-          badgeClass: 'bg-primary',
-          i18n: true,
-          icon: { icon: 'mdi-grid', size: '22' },
-        } as NavLink,
-      ];
+          order: Number(x.meta.order || 100),
+        }))
+        .sort(
+          (a, b) =>
+            tabPosition(a.key) - tabPosition(b.key) || a.order - b.order || a.title.localeCompare(b.title),
+        );
     },
   },
   actions: {
     async initial() {
-      // this.current?.themeColor {
-      //     const { global } = useTheme();
-      //     global.current
-      // }
+      // Every store is emptied before anything is awaited, so that nothing of the lane opened before stays under
+      // this one while it is being read, and a read that fails keeps the rest from being left as they were.
       useWalletStore().$reset();
-      if (!this.isConsumerChain) {
-        await useStakingStore().init();
-      }
-      useBankStore().initial();
-      useBaseStore().initial();
-      useGovStore().initial();
-      useMintStore().initial();
-      useBlockModule().initial();
-      useDistributionStore().initial();
+      const staking = this.isConsumerChain ? undefined : useStakingStore();
+      const bank = useBankStore();
+      const base = useBaseStore();
+      const gov = useGovStore();
+      const mint = useMintStore();
+      const blocks = useBlockModule();
+      const distribution = useDistributionStore();
+      const params = useParamStore();
+      const stakingRead = staking?.init();
+      bank.$reset();
+      // A patch given as an object is merged into what is there, so the blocks are replaced one by one.
+      base.$patch((state) => {
+        state.earliest = {} as Block;
+        state.latest = {} as Block;
+        state.connected = false;
+      });
+      gov.$reset();
+      mint.$reset();
+      blocks.clearRecentBlocks();
+      distribution.$reset();
+      params.$reset();
+
+      base.initial();
+      gov.initial();
+      mint.initial();
+      distribution.initial();
+      // The supply is asked for in the staking token, so it waits for the staking parameters.
+      await stakingRead?.catch(() => undefined);
+      bank.initial();
     },
 
     randomEndpoint(chainName: string): Endpoint | undefined {

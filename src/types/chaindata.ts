@@ -50,6 +50,7 @@ export interface LocalChainConfig {
   sdk_version: string;
   registry_name?: string;
   features?: string[];
+  treasury?: { label: string; address: string };
   keplr_price_step?: {
     low: number;
     average: number;
@@ -112,6 +113,8 @@ export interface ChainConfig {
   assets: Asset[];
   themeColor?: string;
   features?: string[];
+  // The treasury the lane keeps an eye on, as an address and the name it goes by.
+  treasury?: { label: string; address: string };
   endpoints: {
     rest?: Endpoint[];
     rpc?: Endpoint[];

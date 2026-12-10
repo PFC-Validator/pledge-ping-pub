@@ -1,20 +1,27 @@
+<script setup lang="ts">
+import BrandMark from '@/components/BrandMark.vue';
+</script>
+
 <template>
-  <!-- footer -->
-  <footer class="flex items-center h-12 mt-5 text-sm bg-base-200 py-2 z-10 w-full">
-    <div class="flex flex-1">
-      &copy;&nbsp;
-      {{ new Date().getFullYear() }}&nbsp; Pledgeway · Practical finance, carefully operated.
-    </div>
-    <div class="hidden md:!block">
-      <a
-        class="link link-primary no-underline mr-4"
-        href="https://github.com/PFC-Validator/pledge-ping-pub/blob/master/LICENSE"
-        target="noopener noreferrer"
-        >License</a
-      >
-      <a class="link link-primary no-underline" href="https://github.com/PFC-Validator/pledge-ping-pub" target="noopener noreferrer"
-        >GitHub</a
-      >
-    </div>
+  <footer class="sitefooter">
+    <RouterLink to="/" class="brand" aria-label="Pledge Explorer home">
+      <BrandMark />Pledgeway
+    </RouterLink>
+    <span class="footer-line"><b>P</b>ractical <b>f</b>inance, <b>c</b>arefully operated.</span>
+    <span class="spacer"></span>
+    <a
+      href="https://github.com/PFC-Validator/pledge-ping-pub/blob/master/LICENSE"
+      target="_blank"
+      rel="noopener noreferrer"
+      >License</a
+    >
+    <a
+      class="no-underline"
+      href="https://github.com/PFC-Validator/pledge-ping-pub"
+      target="_blank"
+      rel="noopener noreferrer"
+      >GitHub</a
+    >
+    <span>Read-only. Nothing here asks for a signature.</span>
   </footer>
 </template>

@@ -1,713 +1,489 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import { parseCoins } from '@cosmjs/stargate';
-import {
-  useBankStore,
-  useBlockchain,
-  useDistributionStore,
-  useFormatter,
-  useMintStore,
-  useStakingStore,
-  useTxDialog,
-} from '@/stores';
-import { onMounted, computed, ref } from 'vue';
+import { fromBase64 } from '@cosmjs/encoding';
 import { Icon } from '@iconify/vue';
-import CommissionRate from '@/components/ValidatorCommissionRate.vue';
-import { consensusPubkeyToHexAddress, operatorAddressToAccount, pubKeyToValcons } from '@/libs';
-import {
-  PageRequest,
-  type Coin,
-  type Delegation,
-  type PaginatedDelegations,
-  type PaginatedTxs,
-  type Validator,
-} from '@/types';
-import PaginationBar from '@/components/PaginationBar.vue';
-import { fromBase64, toBase64 } from '@cosmjs/encoding';
+import { useBaseStore, useBlockchain, useFormatter, useStakingStore, useWalletStore } from '@/stores';
+import { useActiveSet } from '@/composables/useActiveSet';
+import { useCopy } from '@/composables/useCopy';
 import { stringToUint8Array, uint8ArrayToString } from '@/libs/utils';
+import { consensusPubkeyToHexAddress, operatorAddressToAccount, pubKeyToValcons } from '@/libs/address';
+import { consensusAddress, monogram } from '@/libs/validators';
+import { avatarOf } from '@/libs/avatars';
+import { ago, clock, int, percent, span } from '@/libs/format';
+import { rowOfResponse } from '@/libs/tx';
+import { isCommit } from '@/libs/misc';
+import { PageRequest, type Coin, type PaginatedTxs, type SlashingParam, type Validator } from '@/types';
+import PageHead from '@/components/PageHead.vue';
+import TxTable from '@/components/TxTable.vue';
+import Empty from '@/components/Empty.vue';
+import PaginationBar from '@/components/PaginationBar.vue';
+import ConnectButton from '@/components/ConnectButton.vue';
 
 const props = defineProps(['validator', 'chain']);
 
 const staking = useStakingStore();
+const base = useBaseStore();
 const blockchain = useBlockchain();
 const format = useFormatter();
-const dialog = useTxDialog();
-const page = new PageRequest();
+const wallet = useWalletStore();
+const copy = useCopy();
+const { active, share, rank } = useActiveSet();
 
-const validator: string = props.validator;
+// The validator, and what is read for it alone.
+const v = ref<Validator | null>(null);
+// The lane's API did not return it.
+const missing = ref(false);
+const selfBonded = ref<{ balance: Coin } | null>(null);
+const rewards = ref<Coin[]>([]);
+const commission = ref<Coin[]>([]);
+const slashing = ref<SlashingParam>({} as SlashingParam);
+const missed = ref<number | null>(null);
+const txs = ref<PaginatedTxs | null>(null);
 
-const v = ref({} as Validator);
-const cache = JSON.parse(localStorage.getItem('avatars') || '{}');
-const avatars = ref(cache || {});
-const identity = ref('');
-const rewards = ref([] as Coin[] | undefined);
-const commission = ref([] as Coin[] | undefined);
-const delegations = ref({} as PaginatedDelegations);
-const addresses = ref(
-  {} as {
-    account: string;
-    operAddress: string;
-    hex: string;
-    valCons: string;
-  }
+/* ---------- what is derived from the validator ---------- */
+
+const isActive = computed(() => v.value?.status === 'BOND_STATUS_BONDED');
+const STATUS: Record<string, string> = { BOND_STATUS_BONDED: 'Bonded', BOND_STATUS_UNBONDING: 'Unbonding' };
+const status = computed(() => (v.value?.jailed ? 'Jailed' : STATUS[v.value?.status || ''] || 'Unbonded'));
+const rates = computed(() => v.value?.commission?.commission_rates);
+const window = computed(() => Number(slashing.value.signed_blocks_window || 0));
+const uptime = computed(() =>
+  missed.value === null || !window.value ? null : (window.value - missed.value) / window.value,
 );
-const selfBonded = ref({} as Delegation);
-
-addresses.value.account = operatorAddressToAccount(validator);
-// load self bond
-staking.fetchValidatorDelegation(validator, addresses.value.account).then((x) => {
-  if (x) {
-    selfBonded.value = x.delegation_response;
-  }
+// The staking token as the pages name it: uluna reads LUNA.
+const symbol = computed(() => staking.params.bond_denom?.replace(/^u/, '').toUpperCase() || '');
+const logo = computed(() => avatarOf(v.value?.description?.identity));
+const selfRate = computed(() =>
+  selfBonded.value?.balance?.amount && v.value?.tokens
+    ? Number(selfBonded.value.balance.amount) / Number(v.value.tokens)
+    : null,
+);
+const unbondingTime = computed(() => {
+  const time = v.value?.unbonding_time;
+  return time && !time.startsWith('1970') ? time : '';
 });
 
-const txs = ref({} as PaginatedTxs);
-
-blockchain.rpc.getTxsBySender(addresses.value.account).then((x) => {
-  txs.value = x;
+// The commission rate on a scale from zero to its maximum, which is how often a delegator meets it.
+const scale = computed(() => {
+  const max = Number(rates.value?.max_rate || 0);
+  const rate = Number(rates.value?.rate || 0);
+  return { rate: max ? (rate / max) * 100 : 0, max };
 });
 
-const apr = computed(() => {
-  const rate = Number(v.value.commission?.commission_rates.rate || 0);
-  const inflation = useMintStore().inflation;
-  const communityTax = Number(useDistributionStore().params.community_tax);
-  const bondedRatio =
-    Number(staking.pool.bonded_tokens) / Number(useBankStore().supply.amount);
-
-  return format.percent(((1 - communityTax) * (1 - rate) * Number(inflation)) / bondedRatio);
-});
-
-const selfRate = computed(() => {
-  if (selfBonded.value.balance?.amount) {
-    return format.calculatePercent(selfBonded.value.balance.amount, v.value.tokens);
-  }
-  return '-';
-});
-
-const logo = (identity?: string) => {
-  if (!identity) return '';
-  const url = avatars.value[identity] || '';
-  return url.startsWith('http') ? url : `https://s3.amazonaws.com/keybase_processed_uploads/${url}`;
-};
-
-const fetchAvatar = (identity: string) => {
-  // fetch avatar from keybase
-  return new Promise<void>((resolve) => {
-    staking
-      .keybase(identity)
-      .then((d) => {
-        if (Array.isArray(d.them) && d.them.length > 0) {
-          const uri = String(d.them[0]?.pictures?.primary?.url).replace(
-            'https://s3.amazonaws.com/keybase_processed_uploads/',
-            ''
-          );
-
-          avatars.value[identity] = uri;
-          resolve();
-        } else throw new Error(`failed to fetch avatar for ${identity}.`);
-      })
-      .catch((error) => {
-        // console.error(error); // uncomment this if you want the user to see if the avatar failed to load.
-        resolve();
-      });
-  });
-};
-
-const loadAvatar = (identity: string) => {
-  // fetches avatar from keybase and stores it in localStorage
-  fetchAvatar(identity).then(() => {
-    localStorage.setItem('avatars', JSON.stringify(avatars.value));
-  });
-};
-
-onMounted(() => {
-  if (validator) {
-    staking.fetchValidator(validator).then((res) => {
-      v.value = res.validator;
-      identity.value = res.validator?.description?.identity || '';
-      if (identity.value && !avatars.value[identity.value])
-        loadAvatar(identity.value);
-
-      addresses.value.hex = consensusPubkeyToHexAddress(v.value.consensus_pubkey);
-      addresses.value.valCons = pubKeyToValcons(
-        v.value.consensus_pubkey,
-        blockchain.current?.bech32ConsensusPrefix || ''
-      );
+// Whether the validator signed each of the latest blocks the explorer has seen.
+const signedBlocks = computed(() => {
+  if (!v.value) return [];
+  const address = consensusAddress(v.value);
+  return base.recents
+    .filter((b) => b.block?.header?.height)
+    .map((b) => {
+      const signature = (b.block.last_commit?.signatures || []).find((s) => s.validator_address === address);
+      return { height: b.block.header.height, signed: !!signature && isCommit(signature.block_id_flag) };
     });
-    blockchain.rpc.getDistributionValidatorOutstandingRewards(validator).then((res) => {
-      rewards.value = res.rewards?.rewards?.sort((a, b) => Number(b.amount) - Number(a.amount));
-      res.rewards?.rewards?.forEach((x) => {
-        if (x.denom.startsWith('ibc/')) {
-          format.fetchDenomTrace(x.denom);
-        }
-      });
-    });
-    blockchain.rpc.getDistributionValidatorCommission(validator).then((res) => {
-      commission.value = res.commission?.commission?.sort((a, b) => Number(b.amount) - Number(a.amount));
-      res.commission?.commission?.forEach((x) => {
-        if (x.denom.startsWith('ibc/')) {
-          format.fetchDenomTrace(x.denom);
-        }
-      });
-    });
-
-    // Disable delegations due to its bad performance
-    // Comment out the following code if you want to enable it
-    // pageload(1)
-  }
 });
-let showCopyToast = ref(0);
-const copyWebsite = async (url: string) => {
-  if (!url) {
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(url);
-    showCopyToast.value = 1;
-    setTimeout(() => {
-      showCopyToast.value = 0;
-    }, 1000);
-  } catch (err) {
-    showCopyToast.value = 2;
-    setTimeout(() => {
-      showCopyToast.value = 0;
-    }, 1000);
-  }
-};
-const tipMsg = computed(() => {
-  return showCopyToast.value === 2
-    ? { class: 'error', msg: 'Copy Error!' }
-    : { class: 'success', msg: 'Copy Success!' };
-});
+const missedBlocks = computed(() => signedBlocks.value.filter((b) => !b.signed).length);
 
-function pageload(p: number) {
-  page.setPage(p);
-  page.limit = 10;
+/* ---------- addresses ---------- */
 
-  blockchain.rpc.getStakingValidatorsDelegations(validator, page).then((res) => {
-    delegations.value = res;
-  });
-}
+const account = computed(() => (props.validator ? operatorAddressToAccount(props.validator) : ''));
+const signer = computed(() =>
+  v.value ? pubKeyToValcons(v.value.consensus_pubkey, blockchain.current?.bech32ConsensusPrefix || '') : '',
+);
+const hex = computed(() => (v.value ? consensusPubkeyToHexAddress(v.value.consensus_pubkey) : ''));
 
-const events = ref({} as PaginatedTxs);
+/* ---------- the connected wallet ---------- */
 
-enum EventType {
-  Delegate = 'delegate',
-  Unbond = 'unbond',
-}
+const myDelegation = computed(
+  () => wallet.delegations.find((x) => x.delegation.validator_address === props.validator) || null,
+);
+const myReward = computed(() => wallet.rewards.rewards?.find((x) => x.validator_address === props.validator)?.reward);
 
-const selectedEventType = ref(EventType.Delegate);
+/* ---------- voting power events ---------- */
 
-function loadPowerEvents(p: number, type: EventType) {
-  selectedEventType.value = type;
-  page.setPage(p);
-  page.setPageSize(5);
+const events = ref<PaginatedTxs | null>(null);
+const eventPage = new PageRequest();
+const eventType = ref<'delegate' | 'unbond'>('delegate');
+
+function loadEvents(page: number, type: string = eventType.value) {
+  eventType.value = type as typeof eventType.value;
+  eventPage.setPage(page);
+  eventPage.setPageSize(5);
+  const mine = run;
+  const validator = props.validator;
   blockchain.rpc
-    .getTxs("?order_by=2&events={type}.validator='{validator}'", { type: selectedEventType.value, validator }, page)
+    ?.getTxs(`?order_by=2&events={type}.validator='{validator}'`, { type, validator }, eventPage)
     .then((res) => {
-      events.value = res;
+      if (mine === run) events.value = res;
+    })
+    .catch(() => {
+      // The lane's API does not answer this search; the panel says so.
+      if (mine === run) events.value = null;
     });
 }
 
-function pagePowerEvents(page: number) {
-  loadPowerEvents(page, selectedEventType.value);
-}
-
-pagePowerEvents(1);
-
-function mapEvents(events: { type: string; attributes: { key: string; value: string }[] }[]) {
-  const attributes = events
-    .filter((x) => x.type === selectedEventType.value)
-    .filter(
-      (x) =>
-        x.attributes.findIndex(
-          (attr) => attr.value === validator || attr.value === toBase64(stringToUint8Array(validator))
-        ) > -1
-    )
-    .map((x) => {
-      // check if attributes need to decode
-      const output = {} as { [key: string]: string };
-
-      if (x.attributes.findIndex((a) => a.key === `amount`) > -1) {
-        x.attributes.forEach((attr) => {
-          output[attr.key] = attr.value;
-        });
-      } else {
-        x.attributes.forEach((attr) => {
-          output[uint8ArrayToString(fromBase64(attr.key))] = uint8ArrayToString(fromBase64(attr.value));
-        });
-      }
-
-      return output;
-    });
-
-  const coinsAsString = attributes.map((x: any) => x.amount).join(',');
-  const coins = parseCoins(coinsAsString);
-
+// The amount a voting power event moved, read from the transaction's attributes. Older transactions carry the
+// attribute names and values in base64.
+function amountOf(txEvents: { type: string; attributes: { key: string; value: string }[] }[]): string {
+  const attributes = (txEvents || [])
+    .filter((x) => x.type === eventType.value)
+    .map((x) =>
+      x.attributes.some((attr) => attr.key === 'amount')
+        ? Object.fromEntries(x.attributes.map((attr) => [attr.key, attr.value]))
+        : Object.fromEntries(
+            x.attributes.map((attr) => [uint8ArrayToString(fromBase64(attr.key)), uint8ArrayToString(fromBase64(attr.value))]),
+          ),
+    );
+  const coins = parseCoins(attributes.map((x) => x.amount).filter(Boolean).join(','));
   return coins.map((coin) => format.formatToken(coin)).join(', ');
 }
 
-function mapDelegators(messages: any[]) {
-  if (!messages) return [];
-  return Array.from(new Set(messages.map((x) => x.delegator_address || x.grantee)));
+function delegatorsOf(messages: any[]): string[] {
+  return Array.from(new Set((messages || []).map((x) => x.delegator_address || x.grantee).filter(Boolean)));
 }
+
+const txRows = computed(() => (txs.value?.tx_responses || []).map(rowOfResponse));
+
+/* ---------- loading ---------- */
+
+// Everything on this page is read for one validator. Opening another validator while this one is still loading
+// abandons the earlier read.
+let run = 0;
+function load() {
+  const mine = ++run;
+  const validator = props.validator;
+  const rpc = blockchain.rpc;
+  v.value = null;
+  missing.value = false;
+  selfBonded.value = null;
+  rewards.value = [];
+  commission.value = [];
+  slashing.value = {} as SlashingParam;
+  missed.value = null;
+  txs.value = null;
+  events.value = null;
+  if (!validator || !rpc) return;
+
+  // The active set is loaded already, so the page can open on what it holds and take the API's answer after.
+  v.value = staking.validators.find((x) => x.operator_address === validator) || null;
+
+  staking
+    .fetchValidator(validator)
+    .then((res) => {
+      if (mine !== run) return;
+      v.value = res.validator;
+      staking.fetchMissedBlocks().then((out) => {
+        if (mine === run) missed.value = out[consensusAddress(res.validator)] ?? null;
+      });
+    })
+    .catch(() => {
+      if (mine === run) missing.value = true;
+    });
+
+  rpc.getSlashingParams().then((res) => {
+    if (mine === run) slashing.value = res.params;
+  });
+
+  staking
+    .fetchValidatorDelegation(validator, account.value)
+    .then((x) => {
+      if (mine === run) selfBonded.value = x?.delegation_response || null;
+    })
+    .catch(() => {
+      // A validator with no self delegation has none to show.
+    });
+
+  rpc.getDistributionValidatorOutstandingRewards(validator).then((res) => {
+    if (mine !== run) return;
+    rewards.value = [...(res.rewards?.rewards || [])].sort((a, b) => Number(b.amount) - Number(a.amount));
+    rewards.value.forEach((x) => {
+      if (x.denom.startsWith('ibc/')) format.fetchDenomTrace(x.denom);
+    });
+  });
+  rpc.getDistributionValidatorCommission(validator).then((res) => {
+    if (mine !== run) return;
+    commission.value = [...(res.commission?.commission || [])].sort((a, b) => Number(b.amount) - Number(a.amount));
+    commission.value.forEach((x) => {
+      if (x.denom.startsWith('ibc/')) format.fetchDenomTrace(x.denom);
+    });
+  });
+
+  rpc
+    .getTxsBySender(account.value)
+    .then((x) => {
+      if (mine === run) txs.value = x;
+    })
+    .catch(() => {
+      // Without the search the panel has nothing to list.
+    });
+
+  loadEvents(1, 'delegate');
+}
+
+watch(() => props.validator, load, { immediate: true });
+watch(() => props.chain, load);
+
+const laneName = computed(() => blockchain.current?.prettyName || blockchain.chainName);
+const details = computed(() => v.value?.description?.details?.trim() || '');
 </script>
+
+
 <template>
   <div>
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow border-indigo-500">
-      <div class="flex flex-col lg:!flex-row pt-2 pb-1">
-        <div class="flex-1">
-          <div class="flex">
-            <div class="avatar mr-4 relative w-24 rounded-lg overflow-hidden">
-              <div class="w-24 rounded-lg absolute opacity-10"></div>
-              <div class="w-24 rounded-lg">
-                <img
-                  v-if="identity && avatars[identity] !== 'undefined'"
-                  v-lazy="logo(identity)"
-                  class="object-contain"
-                  @error="
-                    (e) => {
-                      loadAvatar(identity);
-                    }
-                  "
-                />
-                <Icon v-else class="text-8xl" :icon="`mdi-help-circle-outline`" />
-              </div>
-            </div>
-            <div class="mx-2">
-              <h4>{{ v.description?.moniker }}</h4>
-              <div class="text-sm mb-4">
-                {{ v.description?.identity || '-' }}
-              </div>
-              <label
-                for="delegate"
-                class="btn btn-primary btn-sm w-full"
-                @click="
-                  dialog.open('delegate', {
-                    validator_address: v.operator_address,
-                  })
-                "
-                >{{ $t('account.btn_delegate') }}</label
-              >
-            </div>
-          </div>
-          <div class="m-4 text-sm">
-            <p class="text-sm mb-3 font-medium">{{ $t('staking.about_us') }}</p>
-            <div class="card-list">
-              <div class="flex items-center mb-2">
-                <Icon icon="mdi-web" class="text-xl mr-1" />
-                <span class="font-bold mr-2"
-                  >{{ $t('staking.website') }}:
-                </span>
-                <a
-                  :href="v?.description?.website || '#'"
-                  :class="v?.description?.website ? 'cursor-pointer' : 'cursor-default'"
-                >
-                  {{ v.description?.website || '-' }}
-                </a>
-              </div>
-              <div class="flex items-center">
-                <Icon icon="mdi-email-outline" class="text-xl mr-1" />
-                <span class="font-bold mr-2"
-                  >{{ $t('staking.contact') }}:
-                </span>
-                <a
-                  v-if="v.description?.security_contact"
-                  :href="'mailto:' + v.description.security_contact || '#'"
-                  class="cursor-pointer"
-                >
-                  {{ v.description?.security_contact || '-' }}
-                </a>
-              </div>
-            </div>
-            <p class="text-sm mt-4 mb-3 font-medium">
-              {{ $t('staking.validator_status') }}
-            </p>
-            <div class="card-list">
-              <div class="flex items-center mb-2">
-                <Icon icon="mdi-shield-account-outline" class="text-xl mr-1" />
-                <span class="font-bold mr-2">{{ $t('staking.status') }}: </span
-                ><span>
-                  {{ String(v.status).replace('BOND_STATUS_', '') }}
-                </span>
-              </div>
-              <div class="flex items-center">
-                <Icon icon="mdi-shield-alert-outline" class="text-xl mr-1" />
-                <span class="font-bold mr-2">{{ $t('staking.jailed') }}: </span>
-                <span> {{ v.jailed || '-' }} </span>
-              </div>
-            </div>
-            <p class="text-sm mt-4 mb-3 font-medium">
-              {{ $t('staking.liquid_staking') }}
-            </p>
-            <div class="card-list">
-              <div class="flex items-center mb-2">
-                <Icon icon="mdi-lock" class="text-xl mr-1" />
-                <span class="font-bold mr-2">{{ $t('staking.validator_bond_share') }}: </span>
-                <span>
-                  {{ format.formatToken({ amount: v.validator_bond_shares, denom: staking.params.bond_denom }, false) }}
-                </span>
-              </div>
-              <div class="flex items-center">
-                <Icon icon="mdi-waves-arrow-right" class="text-xl mr-1" />
-                <span class="font-bold mr-2"
-                  >{{ $t('staking.liquid_staking_shares') }}:
-                </span>
-                <span>
-                  {{ format.formatToken({ amount: v.liquid_shares, denom: staking.params.bond_denom }, false) }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="flex-1">
-          <div class="flex flex-col mt-10">
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi-coin" class="text-3xl" />
-              </div>
-              <div class="ml-3 flex flex-col justify-center">
-                <h4>
-                  {{
-                    format.formatToken2({
-                      amount: v.tokens,
-                      denom: staking.params.bond_denom,
-                    })
-                  }}
-                </h4>
-                <span class="text-sm">{{ $t('staking.total_bonded') }}</span>
-              </div>
-            </div>
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi-percent" class="text-3xl" />
-              </div>
-              <div class="ml-3 flex flex-col justify-center">
-                <h4>{{ format.formatToken(selfBonded.balance) }} ({{ selfRate }})</h4>
-                <span class="text-sm">{{ $t('staking.self_bonded') }}</span>
-              </div>
-            </div>
-
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi-account-tie" class="text-3xl" />
-              </div>
-
-              <div class="ml-3 flex flex-col">
-                <h4>{{ v.min_self_delegation }} {{ staking.params.bond_denom }}</h4>
-                <span class="text-sm">{{ $t('staking.min_self') }}</span>
-              </div>
-            </div>
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi-finance" class="text-3xl" />
-              </div>
-              <div class="ml-3 flex flex-col justify-center">
-                <h4>{{ apr }}</h4>
-                <span class="text-sm">{{ $t('staking.annual_profit') }}</span>
-              </div>
-            </div>
-
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi:arrow-down-bold-circle-outline" class="text-3xl" />
-              </div>
-              <div class="ml-3 flex flex-col justify-center">
-                <h4>{{ v.unbonding_height }}</h4>
-                <span class="text-sm">{{
-                  $t('staking.unbonding_height')
-                }}</span>
-              </div>
-            </div>
-
-            <div class="flex mb-2">
-              <div class="flex items-center justify-center rounded w-10 h-10" style="border: 1px solid #666">
-                <Icon icon="mdi-clock" class="text-3xl" />
-              </div>
-              <div class="ml-3 flex flex-col justify-center">
-                <h4 v-if="v.unbonding_time && !v.unbonding_time.startsWith('1970')">
-                  {{ format.toDay(v.unbonding_time, 'from') }}
-                </h4>
-                <h4 v-else>-</h4>
-                <span class="text-sm">{{ $t('staking.unbonding_time') }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="text-sm px-4 pt-3 border-t">{{ v.description?.details }}</div>
-    </div>
-
-    <div class="mt-3 grid grid-cols-1 md:!grid-cols-3 gap-4">
-      <div>
-        <CommissionRate :commission="v.commission"></CommissionRate>
-      </div>
-      <div class="bg-base-100 rounded shadow relative overflow-auto">
-        <div class="text-lg font-semibold text-main px-4 pt-4">
-          {{ $t('staking.commissions_&_rewards') }}
-        </div>
-        <div class="px-4 mt-1 flex flex-col justify-between pb-4 max-h-72" style="height: calc(100% - 50px)">
-          <div class="overflow-auto flex-1">
-            <div class="text-sm mb-2">{{ $t('staking.commissions') }}</div>
-            <div
-              v-for="(i, k) in commission"
-              :key="`reward-${k}`"
-              color="info"
-              label
-              variant="outlined"
-              class="mr-1 mb-1 badge text-xs"
-            >
-              {{ format.formatToken2(i) }}
-            </div>
-            <div class="text-sm mb-2 mt-2">{{ $t('staking.outstanding') }} {{ $t('account.rewards') }}</div>
-            <div v-for="(i, k) in rewards" :key="`reward-${k}`" class="mr-1 mb-1 badge text-xs">
-              {{ format.formatToken2(i) }}
-            </div>
-          </div>
-          <div class="">
-            <label
-              for="withdraw_commission"
-              class="btn btn-primary w-full"
-              @click="
-                dialog.open('withdraw_commission', {
-                  validator_address: v.operator_address,
-                })
-              "
-              >{{ $t('account.btn_withdraw') }}</label
-            >
-          </div>
-        </div>
-      </div>
-      <div class="bg-base-100 rounded shadow overflow-x-auto">
-        <div class="px-4 pt-4 mb-2 text-main font-lg font-semibold">
-          {{ $t('staking.addresses') }}
-        </div>
-        <div class="px-4 pb-4">
-          <div class="mb-3">
-            <div class="text-sm flex">
-              {{ $t('staking.account_addr') }}
-              <Icon
-                icon="mdi:content-copy"
-                class="ml-2 cursor-pointer"
-                v-show="addresses.account"
-                @click="copyWebsite(addresses.account || '')"
-              />
-            </div>
-            <RouterLink class="text-xs text-primary" :to="`/${chain}/account/${addresses.account}`">
-              {{ addresses.account }}
-            </RouterLink>
-          </div>
-          <div class="mb-3">
-            <div class="text-sm flex">
-              {{ $t('staking.operator_addr') }}
-              <Icon
-                icon="mdi:content-copy"
-                class="ml-2 cursor-pointer"
-                v-show="v.operator_address"
-                @click="copyWebsite(v.operator_address || '')"
-              />
-            </div>
-            <div class="text-xs">
-              {{ v.operator_address }}
-            </div>
-          </div>
-          <div class="mb-3">
-            <div class="text-sm flex">
-              {{ $t('staking.hex_addr') }}
-              <Icon
-                icon="mdi:content-copy"
-                class="ml-2 cursor-pointer"
-                v-show="addresses.hex"
-                @click="copyWebsite(addresses.hex || '')"
-              />
-            </div>
-            <div class="text-xs">{{ addresses.hex }}</div>
-          </div>
-          <div class="mb-3">
-            <div class="text-sm flex">
-              {{ $t('staking.signer_addr') }}
-              <Icon
-                icon="mdi:content-copy"
-                class="ml-2 cursor-pointer"
-                v-show="addresses.valCons"
-                @click="copyWebsite(addresses.valCons || '')"
-              />
-            </div>
-            <div class="text-xs">{{ addresses.valCons }}</div>
-          </div>
-          <div>
-            <div class="text-sm flex">
-              {{ $t('staking.consensus_pub_key') }}
-              <Icon
-                icon="mdi:content-copy"
-                class="ml-2 cursor-pointer"
-                v-show="v.consensus_pubkey"
-                @click="copyWebsite(JSON.stringify(v.consensus_pubkey) || '')"
-              />
-            </div>
-            <div class="text-xs">{{ v.consensus_pubkey }}</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="delegations.delegation_responses" class="mt-5 bg-base-100 shadow rounded p-4">
-      <div class="text-lg mb-4 font-semibold">
-        {{ $t('account.delegations') }}
-        <span class="float-right">
-          {{ delegations.delegation_responses?.length || 0 }} / {{ delegations.pagination?.total || 0 }}
+    <PageHead>
+      <template #default>
+        <img v-if="logo" class="mg mg--img mg--lg" :src="logo" alt="" />
+        <span v-else class="mg mg--lg">{{ monogram(v?.description?.moniker) }}</span>
+        <span class="status" :class="{ 'status--danger': v?.jailed, 'status--idle': v && !isActive }">
+          <span class="led" :class="{ 'led--danger': v?.jailed, 'led--idle': v && !isActive }"></span>
+          {{ v?.description?.moniker || 'Validator' }}
         </span>
-      </div>
-      <div class="rounded overflow-auto">
-        <table class="table validatore-table w-full">
-          <thead>
-            <th class="text-left pl-4" style="position: relative; z-index: 2">
-              {{ $t('account.delegator') }}
-            </th>
-            <th class="text-left pl-4">{{ $t('account.delegation') }}</th>
-          </thead>
-          <tbody>
-            <tr v-for="{ balance, delegation } in delegations.delegation_responses">
-              <td class="text-sm text-primary">
-                {{ delegation.delegator_address }}
-              </td>
-              <td class="truncate text-primary">
-                {{ format.formatToken(balance) }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <PaginationBar :total="delegations.pagination?.total" :limit="page.limit" :callback="pageload" />
-      </div>
+      </template>
+      <template #sub>
+        <template v-if="v">
+          <template v-if="isActive">{{ rank(v) }} of {{ active.length }} in the active set on {{ laneName }}.</template>
+          <template v-else>{{ status }} on {{ laneName }}<template v-if="unbondingTime">, until {{ clock(unbondingTime) }}</template>.</template>
+          <template v-if="v.description?.website"> · <a :href="v.description.website" target="_blank" rel="noopener noreferrer" class="mono">{{ v.description.website }}</a></template>
+        </template>
+        <template v-else-if="!missing">Reading the validator…</template>
+      </template>
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/staking`">
+          <Icon icon="mdi:arrow-left" class="text-base" />All validators
+        </RouterLink>
+      </template>
+    </PageHead>
+
+    <div v-if="missing" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:account-alert-outline" title="Validator not returned">
+          This lane’s API did not return this validator. It may belong to another lane, or the lane may not be answering.
+          <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/staking`">All validators</RouterLink></template>
+        </Empty>
+      </section>
     </div>
 
-    <div class="mt-5 bg-base-100 shadow rounded p-4">
-      <div class="text-lg mb-4 font-semibold">
-        {{ $t('account.transactions') }}
-      </div>
-      <div class="rounded overflow-auto">
-        <table class="table validatore-table w-full">
-          <thead>
-            <th class="text-left pl-4" style="position: relative; z-index: 2">
-              {{ $t('account.height') }}
-            </th>
-            <th class="text-left pl-4">{{ $t('account.hash') }}</th>
-            <th class="text-left pl-4" width="40%">
-              {{ $t('account.messages') }}
-            </th>
-            <th class="text-left pl-4">{{ $t('account.time') }}</th>
-          </thead>
-          <tbody>
-            <tr v-for="(item, i) in txs.tx_responses">
-              <td class="text-sm text-primary">
-                <RouterLink :to="`/${props.chain}/block/${item.height}`">{{ item.height }}</RouterLink>
-              </td>
-              <td class="truncate text-primary" style="max-width: 200px">
-                <RouterLink :to="`/${props.chain}/tx/${item.txhash}`">
-                  {{ item.txhash }}
-                </RouterLink>
-              </td>
-              <td>
-                <div class="flex items-center">
-                  <span class="mr-2">{{ format.messages(item.tx.body.messages) }}</span>
-                  <Icon v-if="item.code === 0" icon="mdi-check" class="text-yes" />
-                  <Icon v-else icon="mdi-multiply" class="text-no" />
-                </div>
-              </td>
-              <td width="150">{{ format.toDay(item.timestamp, 'from') }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <template v-else>
+      <dl class="readout">
+        <div>
+          <dt>Rank</dt>
+          <dd>{{ v && isActive ? int(rank(v)) : '—' }}</dd>
+        </div>
+        <div>
+          <dt>Voting power</dt>
+          <dd>{{ v ? format.formatToken({ amount: v.tokens, denom: staking.params.bond_denom }, false, '0,0') : '—' }}<small v-if="v"> {{ symbol }}</small></dd>
+        </div>
+        <div>
+          <dt>Share</dt>
+          <dd>{{ v && isActive ? percent(share(v)) : '—' }}</dd>
+        </div>
+        <div>
+          <dt>Commission</dt>
+          <dd>{{ percent(rates?.rate) }}</dd>
+        </div>
+        <div>
+          <dt>Max commission</dt>
+          <dd>{{ percent(rates?.max_rate) }}</dd>
+        </div>
+        <div>
+          <dt>Uptime</dt>
+          <dd>{{ uptime === null ? '—' : percent(uptime) }}<small v-if="uptime !== null"> of {{ int(window) }}</small></dd>
+        </div>
+      </dl>
 
-    <div class="mt-5 bg-base-100 shadow rounded p-4">
-      <div class="text-lg mb-4 font-semibold">
-        <div class="tabs tabs-boxed bg-transparent">
-          <span class="mr-10">Voting Power Events: </span>
-          <a
-            class="tab text-base-content/60"
-            :class="{ 'tab-active': selectedEventType === EventType.Delegate }"
-            @click="loadPowerEvents(1, EventType.Delegate)"
-            >{{ $t('account.btn_delegate') }}</a
-          >
-          <a
-            class="tab text-base-content/60"
-            :class="{ 'tab-active': selectedEventType === EventType.Unbond }"
-            @click="loadPowerEvents(1, EventType.Unbond)"
-            >{{ $t('account.btn_unbond') }}</a
-          >
-        </div>
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>Commission</h2></div>
+          <div class="panel-b">
+            <div class="scale" role="img" :aria-label="`Commission ${percent(rates?.rate)} of a maximum ${percent(rates?.max_rate)}`">
+              <i :style="{ width: `${scale.rate}%` }"></i>
+              <b :style="{ left: `${scale.rate}%` }"></b>
+            </div>
+            <div class="hint hint--row"><span>0%</span><span>Max {{ percent(rates?.max_rate) }}</span></div>
+            <dl class="kv">
+              <dt>Rate</dt>
+              <dd>{{ percent(rates?.rate) }}</dd>
+              <dt>Maximum</dt>
+              <dd>{{ percent(rates?.max_rate) }}</dd>
+              <dt>Change per day</dt>
+              <dd>at most {{ percent(rates?.max_change_rate) }}</dd>
+              <dt>Last changed</dt>
+              <dd>{{ clock(v?.commission?.update_time) || '—' }}</dd>
+              <dt>Unbonding</dt>
+              <dd>{{ span(staking.params?.unbonding_time).value }} {{ span(staking.params?.unbonding_time).unit }}</dd>
+            </dl>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Signed blocks</h2>
+            <span class="meta">last {{ signedBlocks.length }}</span>
+          </div>
+          <div class="panel-b">
+            <div v-if="signedBlocks.length" class="ubars-wrap">
+              <div class="ubars" role="img" :aria-label="`${signedBlocks.length - missedBlocks} of ${signedBlocks.length} latest blocks signed`">
+                <i v-for="b in signedBlocks" :key="b.height" :class="{ 'is-miss': !b.signed }"></i>
+              </div>
+            </div>
+            <p v-else class="muted">No block has been seen on this lane yet.</p>
+            <dl class="kv" style="margin-top: 12px">
+              <dt>Signed</dt>
+              <dd>{{ signedBlocks.length ? `${int(signedBlocks.length - missedBlocks)} of ${int(signedBlocks.length)}` : '—' }}</dd>
+              <dt>Missed in window</dt>
+              <dd>{{ missed === null ? '—' : `${int(missed)} of ${int(window)}` }}</dd>
+            </dl>
+            <p class="note">
+              Each mark is one of the latest blocks this explorer has seen on the lane. A hollow mark is a block the
+              validator did not sign. The window is the slashing module’s: a validator is jailed after missing more
+              than {{ percent(slashing.min_signed_per_window) }} of it.
+            </p>
+          </div>
+        </section>
       </div>
-      <div class="rounded overflow-auto">
-        <table class="table validatore-table w-full">
-          <thead>
-            <th class="text-left pl-4">{{ $t('account.delegator') }}</th>
-            <th class="text-left pl-4">{{ $t('account.amount') }}</th>
-            <th class="text-left pl-4">
-              {{ $t('account.height') }} / {{ $t('account.time') }}
-            </th>
-          </thead>
-          <tbody>
-            <tr v-for="(item, i) in events.tx_responses">
-              <td class="pr-2 truncate text-primary" style="max-width: 250px">
-                <RouterLink
-                  v-for="d in mapDelegators(item.tx?.body?.messages)"
-                  :to="`/${props.chain}/account/${d}`"
-                >
-                  {{ d }}
-                </RouterLink>
-              </td>
-              <td>
-                <div
-                  class="flex items-center"
-                  :class="{
-                    'text-yes': selectedEventType === EventType.Delegate,
-                    'text-no': selectedEventType === EventType.Unbond,
-                  }"
-                >
-                  <RouterLink :to="`/${props.chain}/tx/${item.txhash}`">
-                    <span class="mr-2">
-                      {{ selectedEventType === EventType.Delegate ? '+' : '-' }} {{ mapEvents(item.events) }}</span
-                    >
-                  </RouterLink>
-                  <Icon v-if="item.code === 0" icon="mdi-check" class="text-yes" />
-                  <Icon v-else icon="mdi-multiply" class="text-no" />
-                </div>
-              </td>
-              <td width="150">
-                <RouterLink class="text-primary mb-0" :to="`/${props.chain}/block/${item.height}`">{{
-                  item.height
-                }}</RouterLink
-                ><br />
-                <span class="text-xs pt-0 mt-0">{{ format.toDay(item.timestamp, 'from') }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <PaginationBar :total="events.pagination?.total" :limit="page.limit" :callback="pagePowerEvents" />
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>About</h2><span class="chip" :class="{ 'chip--danger': v?.jailed }">{{ status }}</span></div>
+          <dl class="kv panel-b">
+            <dt>Website</dt>
+            <dd>
+              <a v-if="v?.description?.website" :href="v.description.website" target="_blank" rel="noopener noreferrer">{{ v.description.website }}</a>
+              <span v-else class="dim">Not provided</span>
+            </dd>
+            <dt>Contact</dt>
+            <dd>
+              <a v-if="v?.description?.security_contact" :href="`mailto:${v.description.security_contact}`">{{ v.description.security_contact }}</a>
+              <span v-else class="dim">Not provided</span>
+            </dd>
+            <dt>Details</dt>
+            <dd><span v-if="details" class="measure">{{ details }}</span><span v-else class="dim">Not provided</span></dd>
+            <dt>Keybase</dt>
+            <dd><span v-if="v?.description?.identity" class="mono">{{ v.description.identity }}</span><span v-else class="dim">Not provided</span></dd>
+            <dt>Self delegation</dt>
+            <dd>{{ format.formatToken(selfBonded?.balance) }}<span v-if="selfRate !== null" class="dim"> · {{ percent(selfRate) }}</span></dd>
+            <dt>Min self delegation</dt>
+            <dd>{{ v?.min_self_delegation ? `${int(v.min_self_delegation)} ${symbol}` : '—' }}</dd>
+            <dt v-if="unbondingTime">Unbonding</dt>
+            <dd v-if="unbondingTime">{{ clock(unbondingTime) }} · {{ ago(unbondingTime) }}</dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Your delegation</h2>
+            <span v-if="wallet.currentAddress" class="status"><span class="led"></span>Connected</span>
+          </div>
+          <dl v-if="wallet.currentAddress && myDelegation" class="mini panel-b">
+            <div><dt>Delegated</dt><dd>{{ format.formatToken(myDelegation.balance) }}</dd></div>
+            <div><dt>Rewards</dt><dd>{{ format.formatTokens(myReward) || `0 ${symbol}` }}</dd></div>
+          </dl>
+          <div v-else-if="wallet.currentAddress" class="panel-b">
+            <Empty icon="mdi:wallet-outline" title="No delegation to this validator" />
+          </div>
+          <div v-else class="panel-b">
+            <Empty icon="mdi:wallet-outline" title="Connect Keplr to see your stake here">
+              Delegations and rewards are read from {{ laneName }} for your address.
+              <template #action><ConnectButton /></template>
+            </Empty>
+          </div>
+        </section>
       </div>
-    </div>
-    <!-- end -->
-    <div class="toast" v-show="showCopyToast === 1">
-      <div class="alert alert-success">
-        <div class="text-xs md:!text-sm">
-          <span>{{ tipMsg.msg }}</span>
-        </div>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>Addresses</h2></div>
+          <dl class="kv panel-b">
+            <dt>Account</dt>
+            <dd class="hash">
+              <RouterLink class="mono" :to="`/${chain}/account/${account}`">{{ account }}</RouterLink>
+              <button type="button" class="copy" title="Copy account address" aria-label="Copy account address" @click="copy(account)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </dd>
+            <dt>Operator</dt>
+            <dd class="hash">
+              <span class="mono">{{ props.validator }}</span>
+              <button type="button" class="copy" title="Copy operator address" aria-label="Copy operator address" @click="copy(props.validator)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </dd>
+            <dt>Signer</dt>
+            <dd class="hash">
+              <span class="mono">{{ signer }}</span>
+              <button type="button" class="copy" title="Copy signer address" aria-label="Copy signer address" @click="copy(signer)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </dd>
+            <dt>Hex</dt>
+            <dd class="hash">
+              <span class="mono">{{ hex }}</span>
+              <button type="button" class="copy" title="Copy hex address" aria-label="Copy hex address" @click="copy(hex)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </dd>
+            <dt>Public key</dt>
+            <dd class="hash">
+              <span class="mono">{{ v?.consensus_pubkey?.['@type']?.split('.').at(-2) }} · {{ v?.consensus_pubkey?.key }}</span>
+              <button type="button" class="copy" title="Copy public key" aria-label="Copy public key" @click="copy(v?.consensus_pubkey?.key || '')"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Commission and rewards</h2></div>
+          <dl class="kv panel-b">
+            <dt>Commission</dt>
+            <dd><span v-if="commission.length">{{ format.formatTokens(commission, true, '0,0.[00]') }}</span><span v-else class="dim">None collected</span></dd>
+            <dt>Outstanding rewards</dt>
+            <dd><span v-if="rewards.length">{{ format.formatTokens(rewards, true, '0,0.[00]') }}</span><span v-else class="dim">None outstanding</span></dd>
+          </dl>
+          <p class="note">Held by the distribution module for this validator and its delegators, as this lane carries them.</p>
+        </section>
       </div>
-    </div>
-    <div class="toast" v-show="showCopyToast === 2">
-      <div class="alert alert-error">
-        <div class="text-xs md:!text-sm">
-          <span>{{ tipMsg.msg }}</span>
-        </div>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Voting power events</h2>
+            <div class="seg" role="group" aria-label="Event type">
+              <button type="button" :aria-pressed="eventType === 'delegate'" @click="loadEvents(1, 'delegate')">Delegate</button>
+              <button type="button" :aria-pressed="eventType === 'unbond'" @click="loadEvents(1, 'unbond')">Unbond</button>
+            </div>
+          </div>
+          <Empty v-if="!events?.tx_responses?.length" icon="mdi:swap-vertical" :title="events ? `No ${eventType} events returned` : 'Events not available'">
+            <template v-if="events">The lane’s indexer has returned no {{ eventType }} event for this validator.</template>
+            <template v-else>This lane’s API does not answer a search for them.</template>
+          </Empty>
+          <div v-else class="tscroll">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">Delegator</th>
+                  <th scope="col" class="r">Amount</th>
+                  <th scope="col">Block</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in events.tx_responses" :key="item.txhash">
+                  <td>
+                    <RouterLink v-for="d in delegatorsOf(item.tx?.body?.messages)" :key="d" class="id" :to="`/${chain}/account/${d}`">{{ d }}</RouterLink>
+                  </td>
+                  <td class="r num" :class="eventType === 'delegate' ? 't-live' : 't-danger'">
+                    <RouterLink :to="`/${chain}/tx/${item.txhash}`">{{ eventType === 'delegate' ? '+' : '−' }} {{ amountOf(item.events) }}</RouterLink>
+                  </td>
+                  <td>
+                    <RouterLink class="id" :to="`/${chain}/block/${item.height}`">{{ int(item.height) }}</RouterLink>
+                    <span class="dim"> · {{ ago(item.timestamp) }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar :total="events?.pagination?.total" :limit="eventPage.limit" :callback="(p: number) => loadEvents(p)" />
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Transactions</h2><span class="meta">signed by the validator’s account</span></div>
+          <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" :title="txs ? 'No transactions returned' : 'Transactions not available'">
+            <template v-if="txs">Nothing signed by this validator’s account has been included in a block this lane’s indexer holds.</template>
+            <template v-else>This lane’s API does not answer a search for them.</template>
+          </Empty>
+          <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
+        </section>
       </div>
-    </div>
+    </template>
   </div>
 </template>
-
-<style>
-.validatore-table.table :where(th, td) {
-  padding: 0.6rem 1rem;
-  font-size: 14px;
-}
-</style>

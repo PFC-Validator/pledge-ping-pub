@@ -1,67 +1,78 @@
 <script lang="ts" setup>
 import { Icon } from '@iconify/vue';
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import dayjs from 'dayjs';
 
 // Components
 import newFooter from '@/layouts/components/NavFooter.vue';
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue';
 import NavbarSearch from '@/layouts/components/NavbarSearch.vue';
-import ChainProfile from '@/layouts/components/ChainProfile.vue';
+import NavBarI18n from '@/layouts/components/NavBarI18n.vue';
+import NavBarKeplr from '@/layouts/components/NavBarKeplr.vue';
+import NavBarLaneSwitcher from '@/layouts/components/NavBarLaneSwitcher.vue';
+import LaneRail from '@/layouts/components/LaneRail.vue';
+import ModuleTabs from '@/layouts/components/ModuleTabs.vue';
+import Notice from '@/layouts/components/Notice.vue';
 
 import { useDashboard } from '@/stores/useDashboard';
-import { NetworkType } from '@/types/chaindata';
-import { useBaseStore, useBlockchain } from '@/stores';
-
-import type {
-  NavGroup,
-  NavLink,
-  NavSectionTitle,
-  VerticalNavItems,
-} from '../types';
-import dayjs from 'dayjs';
+import { useBaseStore, useBlockchain, useEndpoint, useWalletStore } from '@/stores';
+import { useKeplr } from '@/stores/useKeplr';
+import { useLanes } from '@/stores/useLanes';
+import { useNotice } from '@/stores/useNotice';
+import { useLaneContext } from '@/composables/useLaneContext';
+import { laneName } from '@/libs/lanes';
+import BrandMark from '@/components/BrandMark.vue';
 
 const dashboard = useDashboard();
 dashboard.initial();
 const blockchain = useBlockchain();
-blockchain.randomSetupEndpoint();
+const wallet = useWalletStore();
 const baseStore = useBaseStore();
+const lanes = useLanes();
+const keplr = useKeplr();
+// What Keplr said before about its entry, for the chain-id the lanes share.
+keplr.restore();
+const notice = useNotice();
+const { home, lane, tint } = useLaneContext();
+const endpoint = useEndpoint();
 
-const current = ref(''); // the current chain
-const temp = ref('');
+// Opens a chain: picks an endpoint, then loads every store from it. Setting the endpoint notifies the store's
+// subscribers at once, so the load is not hung on that event: it runs here, once the endpoint has been set.
+// Opening a chain while another is still being opened abandons the earlier one.
+let opening = 0;
+async function openChain() {
+  const run = ++opening;
+  await blockchain.randomSetupEndpoint();
+  if (run !== opening) return;
+  // The lane counts as being asked from here, and not as having stayed silent for as long as the last one did.
+  endpoint.opened();
+  await blockchain.initial();
+}
+
+// A page belongs to a lane as one endpoint of it serves it. Another lane, or another endpoint, opens the page
+// again: whatever it read for itself is read again, and nothing of what it read before stays on show.
+const pageKey = computed(() => `${blockchain.chainName}/${blockchain.endpoint?.address || ''}`);
+
+const current = ref(blockchain.chainName); // the current chain
 blockchain.$subscribe((m, s) => {
-  if (current.value === s.chainName && temp.value != s.endpoint.address) {
-    temp.value = s.endpoint.address;
-    blockchain.initial();
-  }
-  if (current.value != s.chainName) {
+  if (s.chainName && s.chainName !== current.value) {
     current.value = s.chainName;
-    blockchain.randomSetupEndpoint();
+    openChain();
   }
 });
+// The route names the chain before the shell mounts, or names it a moment later, once the chains have loaded.
+if (blockchain.chainName) openChain();
 
-const sidebarShow = ref(false);
-const sidebarOpen = ref(true);
+// A lane's tint goes on the root element, where the tokens for the whole page follow it.
+watch(
+  tint,
+  (value) => {
+    if (value) document.documentElement.dataset.lane = value;
+    else delete document.documentElement.dataset.lane;
+  },
+  { immediate: true },
+);
 
-const changeOpen = (index: Number) => {
-  if (index === 0) {
-    sidebarOpen.value = !sidebarOpen.value;
-  }
-};
-
-function isNavGroup(nav: VerticalNavItems | any): nav is NavGroup {
-  return (<NavGroup>nav).children !== undefined;
-}
-function isNavLink(nav: VerticalNavItems | any): nav is NavLink {
-  return (<NavLink>nav).to !== undefined;
-}
-function isNavTitle(nav: VerticalNavItems | any): nav is NavSectionTitle {
-  return (<NavSectionTitle>nav).heading !== undefined;
-}
-function selected(route: any, nav: NavLink) {
-  const b =
-    route.path === nav.to?.path || (route.path.startsWith(nav.to?.path) && nav.title.indexOf('dashboard') === -1);
-  return b;
-}
 const blocktime = computed(() => {
   return dayjs(baseStore.latest?.block?.header?.time);
 });
@@ -71,240 +82,150 @@ const behind = computed(() => {
   return blocktime.value.isBefore(current);
 });
 
-dayjs();
+// The lane of the page, by its whole name.
+const laneTitle = computed(() =>
+  lane.value ? laneName(lane.value) : blockchain.current?.prettyName || blockchain.chainName,
+);
 
+// Which lane Keplr holds is asked only when the user has dealt with Keplr, or asks: Keplr would otherwise ask to
+// be unlocked on every visit. What it said before stands until then (see useKeplr).
+const walletConnected = computed(() => !!wallet.currentAddress);
+async function addKeplr() {
+  const outcome = await keplr.addLane(blockchain.current);
+  if (!outcome.ok) {
+    if (outcome.message) notice.show(outcome.message, 'warn');
+    return;
+  }
+  notice.show(`Keplr now holds ${laneTitle.value}.`);
+}
+async function checkKeplr() {
+  const outcome = await keplr.checkLane();
+  if (!outcome.ok && outcome.message) notice.show(outcome.message, 'warn');
+}
+
+onMounted(() => {
+  lanes.start();
+  endpoint.start();
+});
+
+onUnmounted(() => {
+  lanes.stop();
+  endpoint.stop();
+});
+
+// A lane that has not answered its API for a few seconds. The endpoint store counts that time, and says what
+// it is doing about it.
+const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connected);
 </script>
 
 <template>
-  <div class="bg-gray-100 dark:bg-[#171d30]">
-    <!-- sidebar -->
-    <div
-      class="w-64 fixed z-50 left-0 top-0 bottom-0 overflow-auto bg-base-100 border-r border-gray-100 dark:border-gray-700"
-      :class="{ block: sidebarShow, 'hidden xl:!block': !sidebarShow }"
-    >
-      <div class="flex justify-between mt-1 pl-4 py-4 mb-1">
-        <RouterLink to="/" class="flex items-center">
-          <img class="w-10 h-10" src="/pledgeway.svg" alt="Pledgeway" />
-          <h1 class="flex-1 ml-3 text-xl font-semibold tracking-tight dark:text-white">Pledgeway</h1>
+  <div class="shell">
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="topbar-in">
+        <RouterLink to="/" class="brand" aria-label="Pledge Explorer home">
+          <BrandMark />
+          <span class="name">Pledge</span>
+          <span class="lite">Explorer</span>
         </RouterLink>
-        <div
-          class="pr-4 cursor-pointer xl:!hidden"
-          @click="sidebarShow = false"
-        >
-          <Icon icon="mdi-close" class="text-2xl" />
+
+        <NavBarLaneSwitcher />
+
+        <nav class="topnav" aria-label="Pledgeway sites">
+          <a href="https://join.pledge.pfc.zone/" target="_blank" rel="noopener noreferrer">
+            Join a network<Icon icon="mdi:open-in-new" class="text-sm" />
+          </a>
+          <a href="https://join.pledge.pfc.zone/liquid-staking/" target="_blank" rel="noopener noreferrer">
+            Liquid staking<Icon icon="mdi:open-in-new" class="text-sm" />
+          </a>
+          <a href="https://github.com/PFC-Validator/pledge-ping-pub" target="_blank" rel="noopener noreferrer">
+            Source<Icon icon="mdi:open-in-new" class="text-sm" />
+          </a>
+        </nav>
+
+        <div class="topbar-ctl">
+          <NavbarSearch />
+          <NavBarI18n />
+          <NavBarKeplr />
+          <NavbarThemeSwitcher />
         </div>
       </div>
-      <div v-for="(item, index) of blockchain.computedChainMenu" :key="index" class="px-2">
-        <div
-          v-if="isNavGroup(item)"
-          :tabindex="index"
-          class="collapse"
-          :class="{
-            'collapse-arrow': index > 0 && item?.children?.length > 0,
-            'collapse-open': index === 0 && sidebarOpen,
-            'collapse-close': index === 0 && !sidebarOpen,
-          }"
-        >
-          <input v-if="index > 0" type="checkbox" class="cursor-pointer !h-10 block" @click="changeOpen(index)" />
-          <div
-            class="collapse-title !py-0 px-4 flex items-center cursor-pointer hover:bg-active"
-          >
-            <Icon
-              v-if="item?.icon?.icon"
-              :icon="item?.icon?.icon"
-              class="text-xl mr-2"
-              :class="{
-                'text-warning': item?.title === 'Favorite',
-                'text-blue-500': item?.title !== 'Favorite',
-              }"
-            />
-            <img v-if="item?.icon?.image" :src="item?.icon?.image" class="w-6 h-6 rounded-full mr-3" />
-            <div class="text-base capitalize flex-1 text-base-content whitespace-nowrap">
-              {{ item?.title }}
-            </div>
-            <div
-              v-if="item?.badgeContent"
-              class="mr-6 badge badge-sm text-white border-none"
-              :class="item?.badgeClass"
-            >
-              {{ item?.badgeContent }}
-            </div>
-          </div>
-          <div class="collapse-content">
-            <div v-for="(el, key) of item?.children" class="menu bg-base-100 w-full !p-0">
-              <RouterLink
-                v-if="isNavLink(el)"
-                @click="sidebarShow = false"
-                class="hover:bg-active rounded cursor-pointer px-3 py-2 flex items-center"
-                :class="{
-                  '!bg-primary': selected($route, el),
-                }"
-                :to="el.to"
-              >
-                <Icon
-                  v-if="!el?.icon?.image"
-                  icon="mdi:chevron-right"
-                  class="mr-2 ml-3"
-                  :class="{
-                    'text-white': $route.path === el?.to?.path && item?.title !== 'Favorite',
-                  }"
-                />
-                <img
-                  v-if="el?.icon?.image"
-                  :src="el?.icon?.image"
-                  class="w-6 h-6 rounded-full mr-3 ml-4"
-                  :class="{
-                    'border border-gray-300 bg-white': selected($route, el),
-                  }"
-                />
-                <div
-                  class="text-base capitalize text-base-content/70"
-                  :class="{
-                    '!text-white': selected($route, el),
-                  }"
-                >
-                  {{ item?.title === 'Favorite' ? el?.title : $t(el?.title) }}
-                </div>
-              </RouterLink>
-            </div>
-            <div
-              v-if="index === 0 && dashboard.networkType === NetworkType.Testnet"
-              class="menu bg-base-100 w-full !p-0"
-            >
-              <RouterLink
-                class="hover:bg-active rounded cursor-pointer px-3 py-2 flex items-center"
-                :to="`/${blockchain.chainName}/faucet`"
-              >
-                <Icon icon="mdi:chevron-right" class="mr-2 ml-3"></Icon>
-                <div class="text-base capitalize text-base-content/70">Faucet</div>
-                <div class="badge badge-sm text-white border-none badge-error ml-auto">New</div>
-              </RouterLink>
-            </div>
-          </div>
-        </div>
+    </header>
 
-        <RouterLink
-          v-if="isNavLink(item)"
-          :to="item?.to"
-          @click="sidebarShow = false"
-          class="cursor-pointer rounded-lg px-4 flex items-center py-2 hover:bg-active"
+    <LaneRail />
+
+    <ModuleTabs v-if="!home && blockchain.current" :chain="blockchain.chainName" />
+
+    <!-- 👉 Pages -->
+    <main id="main" class="page" tabindex="-1">
+      <div v-if="quiet && lane?.staged" class="banner banner--info" role="status">
+        <span class="led led--idle"></span>
+        <span
+          ><strong>Public launch pending.</strong> This lane’s endpoints are announced but do not answer yet.
+          Nothing on this page is live.</span
         >
-          <Icon
-            v-if="item?.icon?.icon"
-            :icon="item?.icon?.icon"
-            class="text-xl mr-2"
-            :class="{
-              'text-warning': item?.title === 'Favorite',
-              'text-blue-500': item?.title !== 'Favorite',
-            }"
-          />
-          <img
-            v-if="item?.icon?.image"
-            :src="item?.icon?.image"
-            class="w-6 h-6 rounded-full mr-3 border border-blue-100"
-          />
-          <div class="text-base capitalize flex-1 text-base-content whitespace-nowrap">
-            {{ item?.title }}
-          </div>
-          <div
-            v-if="item?.badgeContent"
-            class="badge badge-sm text-white border-none"
-            :class="item?.badgeClass"
-          >
-            {{ item?.badgeContent }}
-          </div>
-        </RouterLink>
-        <div
-          v-if="isNavTitle(item)"
-          class="px-4 text-sm text-base-content/60 pb-2 uppercase"
-        >
-          {{ item?.heading }}
-        </div>
       </div>
-      <div class="px-2">
-        <div class="px-4 text-sm pt-2 text-base-content/60 pb-2 uppercase">Pledgeway</div>
-        <a
-          href="https://join.pledge.pfc.zone"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="py-2 px-4 flex items-center cursor-pointer rounded-lg hover:bg-active"
-        >
-          <Icon icon="mdi:compass-outline" class="text-xl mr-2" />
-          <div class="text-base flex-1 text-base-content/70">Join a network</div>
-        </a>
-        <a
-          href="https://join.pledge.pfc.zone/liquid-staking/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="py-2 px-4 flex items-center cursor-pointer rounded-lg hover:bg-active"
-        >
-          <Icon icon="mdi:chart-timeline-variant-shimmer" class="text-xl mr-2" />
-          <div class="text-base flex-1 text-base-content/70">Liquid staking</div>
-        </a>
-        <a
-          href="https://github.com/PFC-Validator/pledge-ping-pub"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="py-2 px-4 flex items-center rounded-lg cursor-pointer hover:bg-active"
-        >
-          <Icon icon="mdi:github" class="text-xl mr-2" />
-          <div class="text-base flex-1 text-base-content/70">Source code</div>
-        </a>
+      <div v-else-if="quiet && endpoint.status === 'exhausted'" class="banner" role="alert">
+        <span class="led led--danger"></span>
+        <span
+          >None of this lane’s API endpoints is answering from here. Figures on this page may be stale or missing.
+        </span>
       </div>
-    </div>
-    <div class="xl:!ml-64 px-3 pt-4">
-      <!-- header -->
-      <div
-        class="flex items-center py-3 bg-base-100 mb-4 rounded px-4 sticky top-0 z-10"
-      >
-        <div
-          class="text-2xl pr-3 cursor-pointer xl:!hidden"
-          @click="sidebarShow = true"
+      <div v-else-if="quiet && endpoint.status === 'trying'" class="banner" role="alert">
+        <span class="led led--warn"></span>
+        <span>This endpoint is not answering. The explorer is trying the lane’s next one.</span>
+      </div>
+      <div v-else-if="quiet" class="banner" role="alert">
+        <span class="led led--warn"></span>
+        <span
+          >This lane’s API is not answering from here. Figures on this page may be stale or missing. Another
+          endpoint can be chosen from the rail above.
+        </span>
+      </div>
+      <div v-else-if="behind && baseStore.connected" class="banner" role="alert">
+        <span class="led led--warn"></span>
+        <span
+          >{{ $t('pages.out_of_sync') }} {{ blocktime.format() }} ({{ blocktime.fromNow() }})</span
         >
-          <Icon icon="mdi-menu" />
-        </div>
-
-        <ChainProfile />
-
-        <div class="flex-1 w-0"></div>
-
-        <!-- <NavSearchBar />-->
-        <NavbarThemeSwitcher class="!inline-block" />
-        <NavbarSearch class="!inline-block" />
       </div>
-
-      <!-- 👉 Pages -->
-      <div style="min-height: calc(100vh - 180px)">
-        <div v-if="behind" class="alert alert-error mb-4">
-          <div class="flex gap-2">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-              class="stroke-current flex-shrink-0 w-6 h-6"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-              ></path>
-            </svg>
-            <span
-              >{{ $t('pages.out_of_sync') }} {{ blocktime.format() }} ({{
-                blocktime.fromNow()
-              }})</span
-            >
-          </div>
-        </div>
-        <RouterView v-slot="{ Component }">
-          <Transition mode="out-in">
-            <Component :is="Component" />
-          </Transition>
-        </RouterView>
+      <!-- Keplr holds one entry for every lane, since they share a chain-id. When that entry is another lane's,
+           the wallet looks at another network than the page does. -->
+      <div v-if="!home && keplr.holdsThisLane === 'no'" class="banner" role="status">
+        <span class="led led--warn"></span>
+        <span class="banner-body">
+          <strong v-if="keplr.heldLane">Keplr is on {{ keplr.heldTitle }}.</strong>
+          <strong v-else>Keplr holds this chain-id under another name, {{ keplr.heldTitle }}.</strong>
+          This page is {{ laneTitle }}. Figures here are read from this lane, so they can differ from what Keplr
+          shows.
+          <p v-if="quiet">{{ laneTitle }} is not answering from here, so Keplr would not reach it either.</p>
+          <!-- Keplr keeps an entry it holds, so the lane takes only once the other one has been removed there. -->
+          <p>
+            Keplr does not let a page replace an entry. To use this lane there, remove the chain in Keplr, then add
+            it again here.
+          </p>
+        </span>
+        <button type="button" class="btn" :disabled="keplr.busy" @click="addKeplr">Add this lane to Keplr</button>
       </div>
+      <!-- A wallet connected before Keplr was ever asked which lane its entry came from is invited to ask. -->
+      <div v-else-if="!home && walletConnected && !keplr.asked" class="banner banner--info" role="status">
+        <span class="led led--idle"></span>
+        <span class="banner-body">
+          <strong>Keplr holds one entry for every lane, since they share a chain-id.</strong>
+          Which lane that entry came from has not been read in this browser. Keplr may ask you to unlock it.
+        </span>
+        <button type="button" class="btn" :disabled="keplr.busy" @click="checkKeplr">
+          Check which lane Keplr is on
+        </button>
+      </div>
+      <RouterView v-slot="{ Component }">
+        <Transition mode="out-in">
+          <Component :is="Component" :key="pageKey" />
+        </Transition>
+      </RouterView>
+    </main>
 
-      <newFooter />
-    </div>
+    <newFooter />
+    <Notice />
   </div>
 </template>

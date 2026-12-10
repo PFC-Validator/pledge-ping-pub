@@ -1,123 +1,148 @@
 <script lang="ts" setup>
-import { ref } from '@vue/reactivity';
-import { useBlockchain, useFormatter } from '@/stores';
-import {
-  PageRequest,
-  type Pagination,
-  type Coin,
-  type DenomMetadata,
-} from '@/types';
-import { onMounted } from 'vue';
+import { onMounted, ref, watch } from 'vue';
+import { useBlockchain, useFormatter, useStakingStore } from '@/stores';
+import { int } from '@/libs/format';
+import { PageRequest, type Coin, type DenomMetadata, type Pagination } from '@/types';
 import type { Asset } from '@/types/chaindata';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
-import Loading from '@/components/Loading.vue';
+
 const props = defineProps(['chain']);
 
 const format = useFormatter();
 const chainStore = useBlockchain();
+const staking = useStakingStore();
 
-const list = ref([] as { denom: string; amount: string; base: string; info: string; logo: string | undefined }[]);
-const loading = ref(true);
-
-const pageRequest = ref(new PageRequest());
-const pageResponse = ref({} as Pagination);
-
-interface SupplyAsset extends Asset {
-  logo: string | undefined;
+// What is held under one denomination: how much, and what the bank module calls it.
+interface Row {
+  denom: string;
+  amount: string;
+  base: string;
+  display: string;
+  units: string;
+  logo?: string;
+  // Whether it is the token that is staked with.
+  staking?: boolean;
 }
 
-onMounted(() => {
-  pageload(1);
-});
+const list = ref<Row[]>([]);
+const reading = ref(true);
+const pageRequest = new PageRequest();
+const page = ref<Pagination | undefined>();
 
-function findGlobalAssetConfig(denom: string) {
-  const assets = chainStore.current?.assets;
-  if (assets) {
-    const conf = assets.find((a) => a.base === denom);
-    if (conf) {
-      return conf;
+// The lane's own description of a token when it has one, otherwise what the bank module records for the denomination.
+function describe(coin: Coin, metadatas: DenomMetadata[]): Row {
+  const asset = chainStore.current?.assets?.find((x) => x.base === coin.denom) as Asset | undefined;
+  const bond = chainStore.current?.assets?.find((x) => x.base === staking.params.bond_denom) || chainStore.current?.assets?.[0];
+  const metadata = metadatas.find((x) => x.base === coin.denom);
+  const units = (metadata?.denom_units || asset?.denom_units || []).map((x) => `${x.denom} · 10^${x.exponent}`);
+  return {
+    denom: asset?.symbol || metadata?.symbol || coin.denom.split('/').pop() || coin.denom,
+    amount: int(format.tokenAmountNumber({ amount: coin.amount, denom: coin.denom })),
+    base: coin.denom,
+    display: metadata?.display || metadata?.description || coin.denom,
+    units: units.join(', '),
+    logo: asset?.logo_URIs?.svg || asset?.logo_URIs?.png,
+    staking: !!bond && bond.base === coin.denom,
+  };
+}
+
+async function pageload(p: number) {
+  pageRequest.setPage(p);
+  reading.value = true;
+  const chain = props.chain;
+  try {
+    const metadatas = (await chainStore.rpc.getBankDenomMetadata()).metadatas || [];
+    const [supply, own] = await Promise.all([
+      chainStore.rpc.getBankSupply(pageRequest),
+      // The staking token is read on its own as well, so that it can lead whatever page is open.
+      chainStore.rpc.getBankSupplyByDenom(staking.params.bond_denom).catch(() => null),
+    ]);
+    if (chain !== props.chain) return;
+    const rows = (supply.supply || []).map((coin: Coin) => describe(coin, metadatas));
+    const lead = rows.find((row) => row.staking) || (own?.amount ? describe(own.amount, metadatas) : null);
+    list.value = lead ? [lead, ...rows.filter((row) => !row.staking)] : rows;
+    page.value = supply.pagination;
+  } catch (error) {
+    if (chain === props.chain) {
+      list.value = [];
+      page.value = undefined;
     }
+  } finally {
+    if (chain === props.chain) reading.value = false;
   }
-  return undefined;
 }
 
-async function mergeDenomMetadata(denom: string, denomsMetadatas: DenomMetadata[]): Promise<SupplyAsset> {
-  const denomMetadata = denomsMetadatas.find((d) => d.base.endsWith(denom));
-  let asset = findGlobalAssetConfig(denom) as SupplyAsset;
-  if (asset && denomMetadata) {
-    asset = { ...denomMetadata, ...asset };
-    asset.display = denomMetadata.display;
-    asset.logo = asset.logo_URIs?.svg || asset.logo_URIs?.png || undefined;
-  } else if (denomMetadata) {
-    return denomMetadata as SupplyAsset;
-  }
-  return asset;
-}
-
-function pageload(p: number) {
-  pageRequest.value.setPage(p);
-  loading.value = true;
-  chainStore.rpc
-    .getBankDenomMetadata()
-    .then(async (denomsMetaResponse) => {
-      const bankSupplyResponse = await chainStore.rpc.getBankSupply(pageRequest.value);
-      list.value = await Promise.all(
-        bankSupplyResponse.supply.map(async (coin: Coin) => {
-          const asset = await mergeDenomMetadata(coin.denom, denomsMetaResponse.metadatas);
-          const denom = asset?.symbol || coin.denom;
-          return {
-            denom: denom.split('/')[denom.split('/').length - 1].toUpperCase(),
-            amount: format.tokenAmountNumber({ amount: coin.amount, denom: denom }).toString(),
-            base: asset.base || coin.denom,
-            info: asset.display || coin.denom,
-            logo: asset?.logo_URIs?.svg || asset?.logo_URIs?.png || '/logo.svg',
-          };
-        })
-      );
-      pageResponse.value = bankSupplyResponse.pagination;
-    })
-    .finally(() => (loading.value = false));
-}
+onMounted(() => pageload(1));
+watch(
+  () => props.chain,
+  () => {
+    // Nothing of the lane opened before is left under this one while its supply is being read.
+    list.value = [];
+    page.value = undefined;
+    pageload(1);
+  },
+);
 </script>
-<template>
-  <div class="overflow-auto bg-base-100">
-    <table class="table table-compact">
-      <thead class="bg-base-200">
-        <tr>
-          <td>Logo</td>
-          <td>Token</td>
-          <td>Amount</td>
-          <td>Info</td>
-          <td>Base</td>
-        </tr>
-      </thead>
-      <tbody v-if="!loading">
-        <tr v-for="item in list" class="hover">
-          <td>
-            <img v-if="item.logo" :src="item.logo" class="w-7 h-7" />
-          </td>
-          <td>{{ item.denom }}</td>
-          <td>{{ item.amount }}</td>
-          <td>{{ item.info }}</td>
-          <td>{{ item.base }}</td>
-        </tr>
-      </tbody>
-    </table>
-    <Loading v-if="loading" :bordered="false" />
-    <PaginationBar
-      v-else
-      :limit="pageRequest.limit"
-      :total="pageResponse.total"
-      :callback="pageload"
-    />
-  </div>
-</template>
 
 <route>
     {
-      meta: {
+    meta: {
         i18n: 'supply',
         order: 17
       }
     }
   </route>
+
+<template>
+  <div>
+    <PageHead page="Supply" sub="What the bank module holds on this lane, one denomination to a row." />
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>Supply</h2>
+          <span class="meta">{{ int(page?.total) }} denominations · staking token first</span>
+        </div>
+        <Empty v-if="!reading && !list.length" icon="mdi:bank-outline" title="Supply not returned">
+          This lane’s API has not returned what it holds. Nothing here is live until it answers.
+        </Empty>
+        <div v-else-if="list.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Asset</th>
+                <th scope="col" class="r">Amount</th>
+                <th scope="col">Base</th>
+                <th scope="col">Units</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in list" :key="row.base">
+                <td>
+                  <span class="who">
+                    <img v-if="row.logo" class="mg mg--img" :src="row.logo" alt="" />
+                    <span v-else class="mg dim">{{ row.denom.slice(0, 2).toUpperCase() }}</span>
+                    <span class="who-text">
+                      <span class="who-name">{{ row.denom }}</span>
+                      <span v-if="row.display !== row.base" class="who-sub">{{ row.display }}</span>
+                    </span>
+                    <span v-if="row.staking" class="chip chip--live">Staking token</span>
+                  </span>
+                </td>
+                <td class="r num">{{ row.amount }}</td>
+                <td><span class="mono hash"><span>{{ row.base }}</span></span></td>
+                <td class="dim">{{ row.units || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="page?.total && Number(page.total) > pageRequest.limit" class="panel-f">
+          <span>Page {{ pageRequest.offset! / pageRequest.limit + 1 }}</span>
+          <PaginationBar :total="page.total" :limit="pageRequest.limit" :callback="pageload" />
+        </div>
+      </section>
+    </div>
+  </div>
+</template>

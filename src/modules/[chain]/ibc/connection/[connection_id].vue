@@ -1,370 +1,263 @@
 <script lang="ts" setup>
-import { formatSeconds } from '@/libs/utils';
-import { useBaseStore, useBlockchain, useFormatter } from '@/stores';
-import {
-  type Connection,
-  type ClientState,
-  type Channel,
-  PageRequest,
-  type TxResponse,
-  type PaginatedTxs,
-} from '@/types';
-import { computed, onMounted } from 'vue';
-import { ref } from 'vue';
-import { useIBCModule } from '../connStore';
-import PaginationBar from '@/components/PaginationBar.vue';
-import Loading from '@/components/Loading.vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
+import { useBaseStore, useBlockchain } from '@/stores';
+import { rowOfResponse, type TxRow } from '@/libs/tx';
+import { formatSeconds } from '@/libs/utils';
+import { clock, int } from '@/libs/format';
+import { PageRequest, type Channel, type ClientState, type Connection, type Pagination } from '@/types';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
+import PaginationBar from '@/components/PaginationBar.vue';
+import TxTable from '@/components/TxTable.vue';
 
 const props = defineProps(['chain', 'connection_id']);
+
 const chainStore = useBlockchain();
-const baseStore = useBaseStore();
-const format = useFormatter();
-const ibcStore = useIBCModule();
-const conn = ref({} as Connection);
-const clientState = ref({} as { client_id: string; client_state: ClientState });
-const channels = ref([] as Channel[]);
-const clientStateLoaded = ref(false);
-const channelsLoaded = ref(false);
+const base = useBaseStore();
 
-const connId = computed(() => {
-  return props.connection_id || 0;
-});
+const id = computed(() => props.connection_id || 'connection-0');
+const conn = ref<Connection | null>(null);
+const client = ref<{ client_id?: string; client_state?: ClientState } | null>(null);
+const channels = ref<Channel[]>([]);
+const reading = ref(true);
 
-const loading = ref(false);
-const txs = ref({} as PaginatedTxs);
-const direction = ref('');
-const channel_id = ref('');
-const port_id = ref('');
-const page = ref(new PageRequest());
-page.value.limit = 5;
+// Everything on this page is read for one connection. Opening another while this one is still loading abandons
+// the earlier read.
+let run = 0;
+async function load() {
+  const mine = ++run;
+  conn.value = null;
+  client.value = null;
+  channels.value = [];
+  packets.value = [];
+  reading.value = true;
+  const results = await Promise.allSettled([
+    chainStore.rpc.getIBCConnectionsById(id.value),
+    chainStore.rpc.getIBCConnectionsClientState(id.value),
+    chainStore.rpc.getIBCChannelsOf(id.value),
+  ]);
+  if (mine !== run) return;
+  conn.value = results[0].status === 'fulfilled' ? results[0].value.connection : null;
+  client.value = results[1].status === 'fulfilled' ? results[1].value.identified_client_state : null;
+  channels.value = results[2].status === 'fulfilled' ? results[2].value.channels || [] : [];
+  reading.value = false;
+}
 
-onMounted(() => {
-  if (connId.value) {
-    chainStore.rpc.getIBCConnectionsById(connId.value).then((x) => {
-      conn.value = x.connection;
+const state = computed(() => client.value?.client_state);
+const open = computed(() => !!conn.value?.state?.includes('OPEN'));
+const chipOf = (value?: string) =>
+  value === 'STATE_OPEN' ? '' : value === 'STATE_CLOSED' ? 'chip--danger' : 'chip--warn';
+
+/* ---------- packets ---------- */
+
+// The transactions that sent or received packets on one channel, a page at a time.
+const direction = ref<'Out' | 'In'>('Out');
+const active = ref({ channel: '', port: '' });
+const packets = ref<TxRow[]>([]);
+const packetPage = ref<Pagination | undefined>();
+const packetRequest = new PageRequest();
+packetRequest.setPageSize(10);
+let packetRun = 0;
+
+function loadPackets(channel: string, port: string, way: 'Out' | 'In', p = 1) {
+  const mine = ++packetRun;
+  direction.value = way;
+  active.value = { channel, port };
+  packetRequest.setPage(p);
+  packets.value = [];
+  packetPage.value = undefined;
+  const query =
+    way === 'Out'
+      ? "?order_by=2&events=send_packet.packet_src_channel='{channel}'&events=send_packet.packet_src_port='{port}'"
+      : "?order_by=2&events=recv_packet.packet_dst_channel='{channel}'&events=recv_packet.packet_dst_port='{port}'";
+  chainStore.rpc
+    .getTxs(query, { channel, port }, packetRequest)
+    .then((res) => {
+      if (mine !== packetRun) return;
+      packets.value = (res.tx_responses || []).map(rowOfResponse);
+      packetPage.value = res.pagination;
+    })
+    .catch(() => {
+      // The lane's API does not answer this search; the panel says so.
     });
-    chainStore.rpc
-      .getIBCConnectionsClientState(connId.value)
-      .then((x) => {
-        clientState.value = x.identified_client_state;
-      })
-      .finally(() => (clientStateLoaded.value = true));
-    chainStore.rpc
-      .getIBCConnectionsChannels(connId.value)
-      .then((x) => {
-        channels.value = x.channels;
-      })
-      .finally(() => (channelsLoaded.value = true));
-  }
-});
+}
+const pagePackets = (p: number) => loadPackets(active.value.channel, active.value.port, direction.value, p);
 
-function loadChannel(channel: string, port: string) {
-  chainStore.rpc.getIBCChannelNextSequence(channel, port).then((x) => {
-    console.log(x);
-  });
-}
-
-function pageload(pageNum: number) {
-  if (direction.value === 'In') {
-    fetchSendingTxs(channel_id.value, port_id.value, pageNum - 1);
-  } else {
-    fetchSendingTxs(channel_id.value, port_id.value, pageNum - 1);
-  }
-}
-
-function fetchSendingTxs(channel: string, port: string, pageNum = 0) {
-  page.value.setPage(pageNum);
-  loading.value = true;
-  direction.value = 'Out';
-  channel_id.value = channel;
-  port_id.value = port;
-  txs.value = {} as PaginatedTxs;
-  chainStore.rpc
-    .getTxs(
-      "?order_by=2&events=send_packet.packet_src_channel='{channel}'&events=send_packet.packet_src_port='{port}'",
-      { channel, port },
-      page.value
-    )
-    .then((res) => {
-      txs.value = res;
-    })
-    .finally(() => (loading.value = false));
-}
-function fetchRecevingTxs(channel: string, port: string, pageNum = 0) {
-  page.value.setPage(pageNum);
-  loading.value = true;
-  direction.value = 'In';
-  channel_id.value = channel;
-  port_id.value = port;
-  txs.value = {} as PaginatedTxs;
-  chainStore.rpc
-    .getTxs(
-      "?order_by=2&events=recv_packet.packet_dst_channel='{channel}'&events=recv_packet.packet_dst_port='{port}'",
-      { channel, port },
-      page.value
-    )
-    .then((res) => {
-      txs.value = res;
-    })
-    .finally(() => (loading.value = false));
-}
-
-function color(v: string) {
-  if (v && v.indexOf('_OPEN') > -1) {
-    return 'success';
-  }
-  return 'warning';
-}
+// Last, once everything the loader touches has been declared.
+watch(() => props.connection_id, load, { immediate: true });
+watch(
+  () => [props.chain, chainStore.rpc],
+  ([chain], before) => {
+    if (!before || chain !== before[0]) load();
+  },
+);
 </script>
-<template>
-  <div class="">
-    <div class="px-4 pt-3 pb-4 bg-base-200 rounded mb-4 shadow">
-      <div class="mx-auto max-w-7xl px-6 lg:!px-8">
-        <dl class="grid grid-cols-1 gap-x-6 text-center lg:!grid-cols-3">
-          <div class="mx-auto flex items-center">
-            <div>
-              <div
-                class="order-first text-3xl font-semibold tracking-tight text-main mb-1"
-              >
-                {{ baseStore.latest?.block?.header?.chain_id }}
-              </div>
-              <div class="text-sm text-base-content/70">
-                {{ conn.client_id }} {{ props.connection_id }}
-              </div>
-            </div>
-          </div>
-          <div class="mx-auto flex items-center">
-            <div :class="{ 'text-success': conn.state?.indexOf('_OPEN') > -1 }">
-              <span class="text-lg rounded-full">&#x21cc;</span>
-              <div class="text-c">
-                {{ conn.state }}
-              </div>
-            </div>
-          </div>
-          <div class="mx-auto">
-            <div
-              class="order-first text-3xl font-semibold tracking-tight text-main mb-2"
-            >
-              {{ clientState.client_state?.chain_id }}
-            </div>
-            <div class="text-sm text-base-content/70">
-              {{ conn.counterparty?.connection_id }} {{ clientState.client_id }}
-            </div>
-          </div>
-        </dl>
-      </div>
-    </div>
 
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title mb-4 overflow-hidden">
-        {{ $t('ibc.title_2')
-        }}<span class="ml-2 text-sm">{{
-          clientState.client_state?.['@type']
-        }}</span>
-      </h2>
-      <Loading v-if="!clientStateLoaded" :bordered="false" />
-      <div v-else class="overflow-x-auto grid grid-cols-1 md:grid-cols-2 gap-4">
-        <table class="table table-sm capitalize">
-          <thead class="bg-base-200">
-            <tr>
-              <td colspan="3">{{ $t('ibc.trust_parameters') }}</td>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="w-52">{{ $t('ibc.trust_level') }}:</td>
-              <td>
-                {{ clientState.client_state?.trust_level?.numerator }}/{{
-                  clientState.client_state?.trust_level?.denominator
-                }}
-              </td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.trusting_period') }}:</td>
-              <td>
-                {{ formatSeconds(clientState.client_state?.trusting_period) }}
-              </td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.unbonding_period') }}:</td>
-              <td>
-                {{ formatSeconds(clientState.client_state?.unbonding_period) }}
-              </td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.max_clock_drift') }}:</td>
-              <td>
-                {{ formatSeconds(clientState.client_state?.max_clock_drift) }}
-              </td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.frozen_height') }}:</td>
-              <td>{{ clientState.client_state?.frozen_height }}</td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.latest_height') }}:</td>
-              <td>{{ clientState.client_state?.latest_height }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <table class="table table-sm text-sm w-full capitalize">
-          <thead class="bg-base-200">
-            <tr>
-              <td colspan="2">{{ $t('ibc.upgrade_parameters') }}</td>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colspan="2">
-                <div class="flex justify-between">
-                  <span>{{ $t('ibc.allow_update_after_expiry') }}:</span>
-                  <span>{{
-                    clientState.client_state?.allow_update_after_expiry
-                  }}</span>
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <td colspan="2">
-                <div class="flex justify-between">
-                  <span>{{ $t('ibc.allow_update_after_misbehaviour') }}: </span>
-                  <span>{{
-                    clientState.client_state?.allow_update_after_misbehaviour
-                  }}</span>
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <td class="w-52">{{ $t('ibc.upgrade_path') }}:</td>
-              <td class="text-right">
-                {{ clientState.client_state?.upgrade_path.join(', ') }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+<template>
+  <div>
+    <PageHead>
+      <template #default>
+        <span class="status" :class="{ 'status--danger': conn && !open }">
+          <span class="led" :class="{ 'led--danger': conn && !open }"></span>{{ id }}
+        </span>
+      </template>
+      <template #sub>Between this lane and {{ state?.chain_id || 'its counterparty' }}.</template>
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/ibc/connection`"><Icon icon="mdi:arrow-left" class="text-base" />All connections</RouterLink>
+      </template>
+    </PageHead>
+
+    <Empty v-if="!reading && !conn" icon="mdi:link-variant" title="Connection not returned">
+      This lane’s API did not return {{ id }}. It may not exist on this lane, or the lane may not be answering.
+    </Empty>
+
+    <template v-else>
+      <dl class="readout">
+        <div>
+          <dt>This lane</dt>
+          <dd>{{ base.latest?.block?.header?.chain_id || '—' }}</dd>
+        </div>
+        <div>
+          <dt>State</dt>
+          <dd>{{ conn?.state?.replace('STATE_', '') || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Client</dt>
+          <dd>{{ conn?.client_id || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Counterparty</dt>
+          <dd>{{ state?.chain_id || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Counterparty connection</dt>
+          <dd>{{ conn?.counterparty?.connection_id || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Delay</dt>
+          <dd>{{ conn?.delay_period || '0' }}</dd>
+        </div>
+      </dl>
+
+      <dl v-if="state" class="readout mt-3">
+        <div>
+          <dt>Client chain</dt>
+          <dd>{{ state.chain_id || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Trust level</dt>
+          <dd>{{ state.trust_level?.numerator || '—' }}<small v-if="state.trust_level"> of {{ state.trust_level.denominator }}</small></dd>
+        </div>
+        <div>
+          <dt>Trusting period</dt>
+          <dd>{{ formatSeconds(state.trusting_period) || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Unbonding period</dt>
+          <dd>{{ formatSeconds(state.unbonding_period) || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Max clock drift</dt>
+          <dd>{{ formatSeconds(state.max_clock_drift) || '—' }}</dd>
+        </div>
+      </dl>
+
+      <!-- The client's state fills two even rows: what it trusts, then where it stands and what it allows. -->
+      <dl v-if="state" class="readout mt-3">
+        <div>
+          <dt>Latest height</dt>
+          <dd>{{ int(state.latest_height?.revision_height) }}<small v-if="state.latest_height?.revision_number"> rev {{ int(state.latest_height.revision_number) }}</small></dd>
+        </div>
+        <div>
+          <dt>Frozen at</dt>
+          <dd>{{ Number(state.frozen_height?.revision_height) ? int(state.frozen_height.revision_height) : 'Not frozen' }}</dd>
+        </div>
+        <div>
+          <dt>Upgrade path</dt>
+          <dd class="wrap">{{ state.upgrade_path?.join(', ') || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Expiry update</dt>
+          <dd>{{ state.allow_update_after_expiry ? 'Allowed' : 'Not allowed' }}</dd>
+        </div>
+        <div>
+          <dt>Misbehaviour update</dt>
+          <dd>{{ state.allow_update_after_misbehaviour ? 'Allowed' : 'Not allowed' }}</dd>
+        </div>
+      </dl>
+      <div v-else-if="!reading" class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Client</h2><span class="meta">{{ client?.client_id || '' }}</span></div>
+          <Empty icon="mdi:shield-key-outline" title="Client state not returned">
+            This lane’s API did not return the state of {{ client?.client_id || 'the client' }} behind this connection.
+          </Empty>
+        </section>
       </div>
-    </div>
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow overflow-hidden">
-      <h2 class="card-title">{{ $t('ibc.channels') }}</h2>
-      <Loading v-if="!channelsLoaded" :bordered="false" />
-      <div v-else class="overflow-auto">
-        <table class="table w-full mt-4">
-          <thead>
-            <tr>
-              <th>{{ $t('ibc.txs') }}</th>
-              <th style="position: relative; z-index: 2">
-                {{ $t('ibc.channel_id') }}
-              </th>
-              <th>{{ $t('ibc.port_id') }}</th>
-              <th>{{ $t('ibc.state') }}</th>
-              <th>{{ $t('ibc.counterparty') }}</th>
-              <th>{{ $t('ibc.hops') }}</th>
-              <th>{{ $t('ibc.version') }}</th>
-              <th>{{ $t('ibc.ordering') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="v in channels">
-              <td>
-                <div class="flex gap-1">
-                  <button
-                    class="btn btn-xs"
-                    @click="fetchSendingTxs(v.channel_id, v.port_id)"
-                    :disabled="loading"
-                  >
-                    <span
-                      v-if="loading"
-                      class="loading loading-spinner loading-sm"
-                    ></span>
-                    {{ $t('ibc.btn_out') }}
-                  </button>
-                  <button
-                    class="btn btn-xs"
-                    @click="fetchRecevingTxs(v.channel_id, v.port_id)"
-                    :disabled="loading"
-                  >
-                    <span
-                      v-if="loading"
-                      class="loading loading-spinner loading-sm"
-                    ></span>
-                    {{ $t('ibc.btn_in') }}
-                  </button>
-                </div>
-              </td>
-              <td>
-                <a href="#" @click="loadChannel(v.channel_id, v.port_id)">{{
-                  v.channel_id
-                }}</a>
-              </td>
-              <td>{{ v.port_id }}</td>
-              <td>
-                <div
-                  class="text-xs truncate relative py-2 px-4 rounded-full w-fit"
-                  :class="`text-${color(v.state)}`"
-                >
-                  <span
-                    class="inset-x-0 inset-y-0 opacity-10 absolute"
-                    :class="`bg-${color(v.state)}`"
-                  ></span>
-                  {{ v.state }}
-                </div>
-              </td>
-              <td>
-                {{ v.counterparty?.port_id }}/{{ v.counterparty?.channel_id }}
-              </td>
-              <td>{{ v.connection_hops.join(', ') }}</td>
-              <td>{{ v.version }}</td>
-              <td>{{ v.ordering }}</td>
-            </tr>
-          </tbody>
-        </table>
+
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Channels</h2>
+            <span class="meta">{{ reading ? 'Reading…' : `${channels.length} over this connection` }}</span>
+          </div>
+          <Empty v-if="!reading && !channels.length" icon="mdi:swap-horizontal" title="No channel on this connection" />
+          <div v-else-if="channels.length" class="tscroll scroll-y">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">Channel</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Port</th>
+                  <th scope="col">Counterparty</th>
+                  <th scope="col">Ordering</th>
+                  <th scope="col" class="r">Packets</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="channel in channels" :key="`${channel.port_id}/${channel.channel_id}`">
+                  <td><span class="id">{{ channel.channel_id }}</span></td>
+                  <td><span class="chip" :class="chipOf(channel.state)">{{ channel.state?.replace('STATE_', '') }}</span></td>
+                  <td><span class="mono hash"><span>{{ channel.port_id }}</span></span></td>
+                  <td>
+                    <span class="mono">{{ channel.counterparty?.port_id }}</span>
+                    <span class="dim"> · {{ channel.counterparty?.channel_id || '—' }}</span>
+                  </td>
+                  <td class="muted">{{ channel.ordering?.replace('ORDER_', '').toLowerCase() }}</td>
+                  <td class="r">
+                    <span class="inline-flex gap-1">
+                      <button type="button" class="btn btn-xs" @click="loadPackets(channel.channel_id, channel.port_id, 'Out')">Sent</button>
+                      <button type="button" class="btn btn-xs" @click="loadPackets(channel.channel_id, channel.port_id, 'In')">Received</button>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
-    </div>
-    <div v-if="channel_id">
-      <h3 class="card-title capitalize">
-        Transactions ({{ channel_id }} {{ port_id }} {{ direction }})
-      </h3>
-      <table class="table">
-        <thead>
-          <tr>
-            <td>{{ $t('ibc.height') }}</td>
-            <td>{{ $t('ibc.txhash') }}</td>
-            <td>{{ $t('ibc.messages') }}</td>
-            <td>{{ $t('ibc.time') }}</td>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="resp in txs?.tx_responses">
-            <td>{{ resp.height }}</td>
-            <td>
-              <div class="text-xs truncate text-primary">
-                <RouterLink
-                  :to="`/${chainStore.chainName}/tx/${resp.txhash}`"
-                  >{{ resp.txhash }}</RouterLink
-                >
-              </div>
-            </td>
-            <td>
-              <div class="flex">
-                {{ format.messages(resp.tx.body.messages) }}
-                <Icon
-                  v-if="resp.code === 0"
-                  icon="mdi-check"
-                  class="text-success text-lg"
-                />
-                <Icon v-else icon="mdi-multiply" class="text-error text-lg" />
-              </div>
-            </td>
-            <td>{{ format.toLocaleDate(resp.timestamp) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <PaginationBar
-        :limit="page.limit"
-        :total="txs.pagination?.total"
-        :callback="pageload"
-      />
-    </div>
+
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Packets</h2>
+            <span class="meta">
+              <template v-if="active.channel">{{ direction === 'Out' ? 'sent on' : 'received on' }} {{ active.channel }} · {{ active.port }}</template>
+            </span>
+          </div>
+          <Empty v-if="!packets.length" icon="mdi:package-down" :title="active.channel ? 'No packets returned' : 'Choose a channel'">
+            <template v-if="active.channel">This lane’s API has returned no packet for that channel and direction.</template>
+            <template v-else>The packets a channel sent or received are listed when one of its channels is asked.</template>
+          </Empty>
+          <div v-else class="tscroll"><TxTable :rows="packets" :chain="chain" /></div>
+          <PaginationBar
+            v-if="packetPage?.total && Number(packetPage.total) > packetRequest.limit"
+            :total="packetPage.total"
+            :limit="packetRequest.limit"
+            :callback="pagePackets"
+          />
+        </section>
+      </div>
+    </template>
   </div>
 </template>

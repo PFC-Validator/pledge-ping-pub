@@ -22,13 +22,15 @@ export const useBankStore = defineStore('bankstore', {
     },
   },
   actions: {
+    // The shell empties the store when a lane is opened; this reads the supply, in the staking token once the
+    // staking parameters are known, or else in the token the lane's config names first.
     initial() {
-      this.$reset();
-      this.supply = {} as Coin;
       const denom = this.staking.params.bond_denom || this.blockchain.current?.assets[0].base;
       if (denom) {
-        this.blockchain.rpc.getBankSupplyByDenom(denom).then((res) => {
-          if (res.amount) this.supply = res.amount;
+        const client = this.blockchain.rpc;
+        client.getBankSupplyByDenom(denom).then((res) => {
+          // The lane, or its endpoint, was changed while the supply was being read: what answered is another's.
+          if (res.amount && client === this.blockchain.rpc) this.supply = res.amount;
         });
       }
     },

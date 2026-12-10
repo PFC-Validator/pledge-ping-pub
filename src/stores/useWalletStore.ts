@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { useBlockchain } from './useBlockchain';
 import { useStorageStore } from './useStorageStore';
-import { fromBech32, toBech32 } from '@cosmjs/encoding';
+import { toBech32 } from '@cosmjs/encoding';
+import { decodeAddress } from '@/libs/address';
 import type { Delegation, Coin, UnbondingResponses, DelegatorRewards, WalletConnected } from '@/types';
 import { useStakingStore } from './useStakingStore';
 import router from '@/router';
@@ -92,7 +93,7 @@ export const useWalletStore = defineStore('walletStore', {
     },
     currentAddress() {
       if (!this.connectedWallet?.cosmosAddress) return '';
-      const { prefix, data } = fromBech32(this.connectedWallet.cosmosAddress);
+      const { prefix, data } = decodeAddress(this.connectedWallet.cosmosAddress);
       const chainStore = useBlockchain();
       return toBech32(chainStore.current?.bech32Prefix || prefix, data);
     },

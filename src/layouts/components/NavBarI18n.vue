@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useI18n } from 'vue-i18n';
+import { usePopover } from '@/composables/usePopover';
 
 const i18nLangs: Array<{ label: string; i18nLang: string }> = [
   {
@@ -45,27 +46,48 @@ watch(currentLang, (val: string) => {
   document.documentElement.setAttribute('lang', val as string);
 });
 
+const anchor = ref<HTMLElement | null>(null);
+const { open, panel, place, close, toggle } = usePopover(anchor);
+
 const handleLangChange = (lang: string) => {
   locale.value = lang;
   currentLang.value = lang;
   localStorage.setItem('lang', lang);
+  close();
 };
 </script>
 
 <template>
-  <div class="dropdown" :class="currentLang === 'ar' ? 'dropdown-right' : 'dropdown-bottom dropdown-end'">
-    <label tabindex="0" class="btn btn-ghost btn-circle btn-sm mx-1">
-      <Icon icon="mdi-translate" class="text-2xl text-base-content/70" />
-    </label>
-    <ul tabindex="0" class="dropdown-content menu p-2 shadow bg-base-100 rounded-box w-40">
-      <li v-for="lang in i18nLangs" :key="lang.i18nLang">
-        <a
-          class="hover:bg-active"
-          :class="{ 'text-primary': currentLang === lang.i18nLang }"
-          @click="handleLangChange(lang.i18nLang)"
-          >{{ lang.label }}</a
-        >
-      </li>
-    </ul>
+  <button
+    ref="anchor"
+    type="button"
+    class="oceanbtn oceanbtn--icon oceanbtn--ghost"
+    title="Language"
+    aria-label="Language"
+    aria-haspopup="dialog"
+    :aria-expanded="open"
+    @click="toggle"
+  >
+    <Icon icon="mdi:web" class="text-base" />
+  </button>
+
+  <div v-if="open" ref="panel" class="pop" :style="place">
+    <div class="pop-h">
+      <div class="pop-title">Language</div>
+      <div class="pop-sub">Lane names and figures stay in English. Untranslated text falls back to English.</div>
+    </div>
+    <div class="pop-list">
+      <button
+        v-for="lang in i18nLangs"
+        :key="lang.i18nLang"
+        type="button"
+        class="pop-row"
+        :aria-current="currentLang === lang.i18nLang ? 'true' : undefined"
+        @click="handleLangChange(lang.i18nLang)"
+      >
+        <span class="grow">{{ lang.label }}</span>
+        <Icon v-if="currentLang === lang.i18nLang" icon="mdi:check" class="text-base" />
+      </button>
+    </div>
   </div>
 </template>

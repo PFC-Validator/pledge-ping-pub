@@ -70,10 +70,11 @@ export const DEFAULT_VERSION: WasmRequestRegistry = {
 };
 
 export class WasmRestClient extends BaseRestClient<WasmRequestRegistry> {
-  getWasmCodeList(pr?: PageRequest) {
-    // if(!pr) pr = new PageRequest()
-    // const query = `?${pr.toQueryString()}`
-    return this.request(this.registry.cosmwasm_code, {} /*query*/);
+  // The code a lane stores, fifty at a time. The API pages with a key and counts nothing, so a page is asked
+  // for by the key the one before it ended with; the first needs none.
+  getWasmCodeList(key?: string) {
+    const query = key ? `?pagination.limit=50&pagination.key=${encodeURIComponent(key)}` : '?pagination.limit=50';
+    return this.request(this.registry.cosmwasm_code, {}, query);
   }
   getWasmCodeById(code_id: string) {
     return this.request(this.registry.cosmwasm_code, { code_id }); // `code_id` is a param in above url

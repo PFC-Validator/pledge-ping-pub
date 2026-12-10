@@ -1,13 +1,15 @@
 import { fromBase64, fromBech32, toBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { Ripemd160, sha256 } from '@cosmjs/crypto';
 
+// Decodes a bech32 address. The encoding package asks the base library for no length limit by passing Infinity,
+// which the base library has rejected since its 2.3.0; the standard's own limit of 90 characters is passed instead.
 export function decodeAddress(address: string) {
-  return fromBech32(address);
+  return fromBech32(address, 90);
 }
 
 export function operatorAddressToAccount(operAddress?: string) {
   if (!operAddress) return '';
-  const { prefix, data } = fromBech32(operAddress);
+  const { prefix, data } = decodeAddress(operAddress);
   if (prefix === 'iva') {
     // handle special cases
     return toBech32('iaa', data);
@@ -63,12 +65,12 @@ export function pubKeyToValcons(consensusPubkey: { '@type': string; key: string 
 }
 
 export function valconsToBase64(address: string) {
-  if (address) return toBase64(fromBech32(address).data);
+  if (address) return toBase64(decodeAddress(address).data);
   return '';
 }
 
 export function toETHAddress(cosmosAddress: string) {
-  return `0x${toHex(fromBech32(cosmosAddress).data)}`;
+  return `0x${toHex(decodeAddress(cosmosAddress).data)}`;
 }
 
 export function addressEnCode(prefix: string, pubkey: Uint8Array) {

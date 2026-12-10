@@ -1,328 +1,207 @@
 <script lang="ts" setup>
-import { ref, onMounted, computed, onUnmounted } from 'vue';
-import { fromHex, toBase64, fromBase64, toHex } from '@cosmjs/encoding';
-import { useStakingStore, useBaseStore, useBlockchain, useFormatter } from '@/stores';
-import UptimeBar from '@/components/UptimeBar.vue';
-import type { SlashingParam, SigningInfo, Block } from '@/types';
-import { consensusPubkeyToHexAddress, valconsToBase64 } from '@/libs';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import { useBaseStore, useBlockchain } from '@/stores';
+import { isCommit } from '@/libs/misc';
+import { valconsToBase64 } from '@/libs/address';
+import { consensusAddress } from '@/libs/validators';
+import { useActiveSet } from '@/composables/useActiveSet';
+import { clock, int, percent, span } from '@/libs/format';
+import { duration } from '@/libs/lanes';
+import PageHead from '@/components/PageHead.vue';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import Empty from '@/components/Empty.vue';
+import type { Block, SigningInfo, SlashingParam } from '@/types';
 
 const props = defineProps(['chain']);
 
-const stakingStore = useStakingStore();
-const format = useFormatter();
-const baseStore = useBaseStore();
-const chainStore = useBlockchain();
-const latest = ref(0);
+const base = useBaseStore();
+const blockchain = useBlockchain();
+const { active } = useActiveSet();
+
+// How many blocks a row shows, and how many are read back at once.
+const SHOWN = 100;
+const BATCH = 10;
+
+// A validator's mark on a block: it signed the block, it answered with a nil vote, or it did not answer.
+type Mark = 'signed' | 'nil' | 'missed';
+// By the address a validator signs with, then by block height.
+const marks = ref<Record<string, Record<string, Mark>>>({});
+const seen = ref<Record<string, true>>({});
+const signing = ref<Record<string, SigningInfo>>({});
+const slashing = ref<SlashingParam>({} as SlashingParam);
 const keyword = ref('');
-const live = ref(true);
-const slashingParam = ref({} as SlashingParam);
-const signingInfo = ref({} as Record<string, SigningInfo>);
-const consumerValidators = ref([] as { moniker: string; base64: string }[]);
+const reading = ref(false);
 
-interface BlockColor {
-  height: string;
-  color: string;
-}
-interface ValidatorUnit {
-  moniker: string;
-  blocks: BlockColor[];
-  hex: string;
-  base64: string;
-  missed_blocks_counter: number | string;
-  uptime: number;
-  signing: SigningInfo;
-}
+const heights = computed(() => Object.keys(seen.value).sort((a, b) => Number(a) - Number(b)));
+const window = computed(() => Number(slashing.value.signed_blocks_window || 0));
+const minimum = computed(() => Number(slashing.value.min_signed_per_window || 0));
+const jail = computed(() => span(slashing.value.downtime_jail_duration));
 
-function padding(blocks: BlockColor[] = []) {
-  const raw = Array(50)
-    .fill({ height: '0', color: 'bg-secondary' } as BlockColor)
-    .concat(blocks);
-  return raw.slice(raw.length - 50);
-}
-
-const validatorSet = computed(() => {
-  if (chainStore.isConsumerChain) {
-    return consumerValidators.value.map((v) => {
-      const b64 = valconsToBase64(v.moniker);
-      const moniker = stakingStore.validators.find(
-        (x) => toBase64(fromHex(consensusPubkeyToHexAddress(x.consensus_pubkey))) === b64
-      )?.description.moniker;
-      return {
-        moniker: moniker || v.moniker,
-        base64: v.base64,
-      };
-    });
+function mark(block: Block) {
+  const height = String(block?.block?.header?.height || '');
+  // Marks are kept by validator, so a block is only marked once the lane's active set is known.
+  if (!height || seen.value[height] || !active.value.length) return;
+  const signatures = block.block?.last_commit?.signatures || [];
+  active.value.forEach((validator) => {
+    const key = consensusAddress(validator);
+    const signature = signatures.find((s) => s.validator_address === key);
+    ((marks.value[key] ||= {})[height] = !signature ? 'missed' : isCommit(signature.block_id_flag) ? 'signed' : 'nil');
+  });
+  seen.value[height] = true;
+  // Only the latest blocks are kept.
+  for (const old of heights.value.slice(0, -SHOWN)) {
+    delete seen.value[old];
+    Object.values(marks.value).forEach((trail) => delete trail[old]);
   }
-  return stakingStore.validators.map((v) => {
-    const hex = consensusPubkeyToHexAddress(v.consensus_pubkey);
-    return {
-      moniker: v.description.moniker,
-      base64: toBase64(fromHex(hex)),
-    };
-  });
-});
+}
 
-const blockColors = ref({} as Record<string, BlockColor[]>);
+/* ---------- what the lane does not load with the shell ---------- */
 
-const grid = computed(() => {
-  const validators =
-    keyword.value.length === 0
-      ? validatorSet.value
-      : validatorSet.value.filter((v) => v.moniker.toLowerCase().includes(keyword.value.toLowerCase()));
-
-  const window = Number(slashingParam.value.signed_blocks_window || 0);
-  return validators.map((v) => {
-    const signing = signingInfo.value[v.base64];
-    const uptime = signing && window > 0 ? (window - Number(signing.missed_blocks_counter)) / window : undefined;
-    return {
-      moniker: v.moniker,
-      base64: v.base64,
-      blocks: padding(blockColors.value[v.base64] || []),
-      uptime,
-      missed_blocks_counter: signing?.missed_blocks_counter,
-      signing,
-    } as ValidatorUnit;
-  });
-});
-
-const preload = ref(false);
-baseStore.$subscribe((_, state) => {
-  const newHeight = Number(state.latest?.block?.header?.height || 0);
-  if (newHeight > latest.value) {
-    latest.value = newHeight;
-    // initialize if it's the first time
-    if (!preload.value) {
-      preFill();
-      preload.value = true;
-    }
-
-    // reset the consumer validators
-    if (newHeight > 0 && consumerValidators.value.length === 0) {
-      const chain_id = state.latest.block.header.chain_id;
-      Promise.resolve().then(async () => {
-        await stakingStore.getConsumerValidators(chain_id).then((x) => {
-          x.validators
-            .sort((a, b) => Number(b.power) - Number(a.power))
-            .forEach((v) => {
-              const base64 = toBase64(
-                fromHex(
-                  consensusPubkeyToHexAddress({ '@type': '/cosmos.crypto.ed25519.PubKey', key: v.consumer_key.ed25519 })
-                )
-              );
-              const moniker = v.provider_address;
-              consumerValidators.value.push({ moniker, base64 });
-            });
-        });
-      });
-    }
-
-    if (Number(state.latest.block.header.height) % 7 === 0) updateTotalSigningInfo();
-    fillblock(state.latest);
+// The blocks the explorer has not seen, the oldest first, are read from the lane ten at a time.
+let run = 0;
+async function backfill() {
+  const mine = ++run;
+  const chain = props.chain;
+  const head = Math.max(Number(base.latest?.block?.header?.height || 0), ...heights.value.map(Number));
+  if (!head) return;
+  const wanted: number[] = [];
+  for (let height = Math.max(head - SHOWN + 1, 1); height < head; height++) {
+    if (!seen.value[height]) wanted.push(height);
   }
-});
-
-onMounted(() => {
-  live.value = true;
-
-  // fill the recent blocks
-  baseStore.recents?.forEach((b) => {
-    fillblock(b, 'start');
-  });
-
-  updateTotalSigningInfo();
-
-  chainStore.rpc.getSlashingParams().then((x) => {
-    slashingParam.value = x.params;
-  });
-});
-
-function preFill() {
-  if (latest.value > 50 && baseStore.recents.length >= 49) return;
-  // preload 50 blocks if recent blocks are not enough
-  let promise = Promise.resolve();
-  for (let i = latest.value - baseStore.recents.length; i > latest.value - 50 && i > 1; i -= 1) {
-    promise = promise.then(
-      () =>
-        new Promise((resolve) => {
-          if (live.value) {
-            // continue only if the page is living
-            if (i > latest.value - 50)
-              baseStore.fetchBlock(i).then((x) => {
-                fillblock(x, 'start');
-                resolve();
-              });
-          }
-        })
+  reading.value = true;
+  for (let i = 0; i < wanted.length; i += BATCH) {
+    const blocks = await Promise.all(
+      wanted.slice(i, i + BATCH).map((height) =>
+        blockchain.rpc?.getBaseBlockAt(String(height)).catch(
+          // A block the lane no longer holds is left unread; its mark stays empty.
+          () => null,
+        ),
+      ),
     );
+    // Another lane was opened, or the page was left, while the blocks were being read.
+    if (mine !== run || chain !== props.chain) return;
+    blocks.forEach((block) => block?.block?.header?.height && mark(block as Block));
+  }
+  reading.value = false;
+}
+
+async function loadWindow() {
+  const chain = props.chain;
+  const rpc = blockchain.rpc;
+  if (!rpc) return;
+  const [params, infos] = await Promise.allSettled([rpc.getSlashingParams(), rpc.getSlashingSigningInfos()]);
+  if (chain !== props.chain) return;
+  if (params.status === 'fulfilled') slashing.value = params.value.params;
+  if (infos.status === 'fulfilled') {
+    const out: Record<string, SigningInfo> = {};
+    (infos.value.info || []).forEach((info) => {
+      try {
+        out[info.address.includes('=') ? info.address : valconsToBase64(info.address)] = info;
+      } catch (error) {
+        // An address that does not decode belongs to no validator shown here.
+      }
+    });
+    signing.value = out;
   }
 }
-function fillblock(b: Block, direction: string = 'end') {
-  validatorSet.value.forEach((v) => {
-    const sig = b.block.last_commit?.signatures.find((s) => s.validator_address === v.base64);
-    const block = blockColors.value[v.base64] || [];
-    let color = {
-      height: b.block.header.height,
-      color: 'bg-red-500',
-    };
-    if (sig) {
-      color = {
-        height: b.block.header.height,
-        color: sig.block_id_flag === 'BLOCK_ID_FLAG_COMMIT' ? 'bg-green-500' : 'bg-yellow-500',
-      };
-    }
-    if (direction === 'end') {
-      block.push(color);
-    } else {
-      block.unshift(color);
-    }
-    if (block.length > 50) block.shift();
-    blockColors.value[v.base64] = block;
+
+let stop: (() => void) | undefined;
+let started = '';
+let arrived = 0;
+
+function start() {
+  started = props.chain;
+  base.recents.forEach(mark);
+  mark(base.latest);
+  backfill();
+  loadWindow();
+  // Every block the explorer sees is marked as it arrives.
+  stop = base.$subscribe((_mutation, state) => {
+    mark(state.latest);
+    // Nothing could be read back before the lane's head was known; it is read back as soon as it is.
+    if (!reading.value) backfill();
+    // The slashing window moves slowly; its counters are read again every twenty blocks.
+    if (++arrived % 20 === 0) loadWindow();
   });
 }
 
-function updateTotalSigningInfo() {
-  chainStore.rpc.getSlashingSigningInfos().then((x) => {
-    x.info?.forEach((i) => {
-      signingInfo.value[valconsToBase64(i.address)] = i;
-    });
-  });
-}
-
+watch(active, (set) => {
+  if (!started && set.length) start();
+});
+watch(
+  () => props.chain,
+  () => {
+    run++;
+    stop?.();
+    marks.value = {};
+    seen.value = {};
+    signing.value = {};
+    slashing.value = {} as SlashingParam;
+    started = '';
+  },
+);
 onUnmounted(() => {
-  live.value = false;
+  run++;
+  stop?.();
 });
 
-//const tab = ref(window.location.hash.search("block")>-1?"2":"3")
-const tab = ref('2');
-function changeTab(v: string) {
-  tab.value = v;
+/* ---------- the rows ---------- */
+
+// When a validator's jailing ends. An address that was never jailed carries the start of 1970.
+function jailedUntil(info?: SigningInfo): number {
+  const time = Date.parse(info?.jailed_until || '');
+  return Number.isFinite(time) && time > 0 ? time : 0;
 }
+
+const rows = computed(() => {
+  const term = keyword.value.trim().toLowerCase();
+  return active.value
+    .filter((validator) => !term || (validator.description?.moniker || '').toLowerCase().includes(term))
+    .map((validator) => {
+      const key = consensusAddress(validator);
+      const trail = marks.value[key] || {};
+      const info = signing.value[key];
+      const missed = Number(info?.missed_blocks_counter || 0);
+      const list = heights.value.map((height): Mark | 'none' => trail[height] || 'none');
+      const read = list.filter((item) => item !== 'none');
+      const until = jailedUntil(info);
+      return {
+        validator,
+        key,
+        list,
+        read: read.length,
+        signed: read.filter((item) => item === 'signed').length,
+        missed,
+        // Blocks signed in the slashing window, as a rate. Null until the window and the count are known.
+        uptime: window.value && info ? (window.value - missed) / window.value : null,
+        until,
+        jailed: until > Date.now(),
+        tombstoned: !!info?.tombstoned,
+      };
+    });
+});
+
+const missedTotal = computed(() => rows.value.reduce((sum, row) => sum + row.missed, 0));
+const jailed = computed(() => rows.value.filter((row) => row.jailed).length);
+// What of the blocks read the whole set signed.
+const signedRate = computed(() => {
+  const read = rows.value.reduce((sum, row) => sum + row.read, 0);
+  return read ? rows.value.reduce((sum, row) => sum + row.signed, 0) / read : null;
+});
+// The window as a span of time, once the lane has shown how fast it produces blocks.
+const windowSpan = computed(() => (window.value && base.recents.length >= 2 ? duration(window.value * base.blocktime) : ''));
+
+const sub = computed(() => {
+  if (!window.value || !minimum.value) return 'Each validator’s signing, block by block, and where it stands in the slashing window.';
+  const unit = { mins: 'minute', hours: 'hour', days: 'day' }[jail.value.unit] || jail.value.unit;
+  const period = jail.value.value === '—' ? '' : `${jail.value.value} ${unit}${jail.value.value === '1' ? '' : 's'}`;
+  return `Each validator must sign ${percent(minimum.value)} of every ${int(window.value)}-block window.${
+    period ? ` One that signs less is jailed for ${period}.` : ''
+  }`;
+});
 </script>
 
-<template>
-  <div>
-    <div class="tabs tabs-boxed bg-transparent mb-4">
-      <a class="tab text-base-content/60 capitalize" :class="{ 'tab-active': tab === '3' }" @click="changeTab('3')">{{
-        $t('uptime.overall')
-      }}</a>
-      <a class="tab text-base-content/60 capitalize" :class="{ 'tab-active': tab === '2' }" @click="changeTab('2')">{{
-        $t('module.blocks')
-      }}</a>
-      <RouterLink :to="`/${chain}/uptime/customize`">
-        <a class="tab text-base-content/60 capitalize">{{ $t('uptime.customize') }}</a>
-      </RouterLink>
-    </div>
-    <div class="bg-base-100 px-5 pt-5">
-      <div class="flex items-center gap-x-4">
-        <input
-          type="text"
-          v-model="keyword"
-          placeholder="Keywords to filter validators"
-          class="input input-sm w-full flex-1 border border-gray-200 dark:border-gray-600"
-        />
-      </div>
-
-      <!-- grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-4 mt-4 -->
-      <div :class="tab === '2' ? '' : 'hidden'">
-        <div class="flex flex-row flex-wrap gap-x-4 mt-4 justify-center">
-          <div v-for="(unit, i) in grid" :key="i">
-            <div class="flex justify-between py-0 w-[248px]">
-              <label class="truncate text-sm">
-                <span class="ml-1 text-black dark:text-white"
-                  >{{ i + 1 }}.{{ unit.moniker }}</span
-                >
-              </label>
-              <div
-                v-if="Number(unit?.missed_blocks_counter || 0) > 10"
-                class="badge badge-sm bg-transparent border-0 text-red-500 font-bold"
-              >
-                {{ unit?.missed_blocks_counter }}
-              </div>
-              <div
-                v-else
-                class="badge badge-sm bg-transparent text-green-600 border-0 font-bold"
-              >
-                {{ unit?.missed_blocks_counter }}
-              </div>
-            </div>
-            <UptimeBar :blocks="unit.blocks" />
-          </div>
-        </div>
-        <div class="mt-5 text-xs flex justify-center gap-2">
-          <span class="font-bold">{{ $t('uptime.legend') }}: </span>
-          <span class="bg-green-500">&nbsp;</span> {{ $t('uptime.committed') }}
-          <span class="bg-yellow-500">&nbsp;</span>
-          {{ $t('uptime.precommitted') }}
-          <span class="bg-red-500">&nbsp;</span> {{ $t('uptime.missed') }}
-        </div>
-      </div>
-
-      <div :class="tab === '3' ? '' : 'hidden'" class="overflow-x-auto">
-        <table class="table table-compact w-full mt-5">
-          <thead class="capitalize bg-base-200">
-            <tr>
-              <td>{{ $t('account.validator') }}</td>
-              <td class="text-right">{{ $t('module.uptime') }}</td>
-              <td>{{ $t('uptime.last_jailed_time') }}</td>
-              <td class="text-right">{{ $t('uptime.signed_precommits') }}</td>
-              <td class="text-right">{{ $t('uptime.start_height') }}</td>
-              <td>{{ $t('uptime.tombstoned') }}</td>
-            </tr>
-          </thead>
-          <tr v-for="(v, i) in grid" class="hover">
-            <td>
-              <div class="truncate max-w-sm">{{ i + 1 }}. {{ v.moniker }}</div>
-            </td>
-            <td class="text-right">
-              <span :class="v.uptime && v.uptime > 0.95 ? 'text-green-500' : 'text-red-500'">
-                <div class="tooltip" :data-tip="`${v.missed_blocks_counter} missing blocks`">
-                  {{ format.percent(v.uptime) }}
-                </div>
-              </span>
-            </td>
-            <td>
-              <span
-                v-if="v.signing && !v.signing.jailed_until.startsWith('1970')"
-              >
-                <div
-                  class="tooltip"
-                  :data-tip="format.toDay(v.signing.jailed_until, 'long')"
-                >
-                  <span>{{
-                    format.toDay(v.signing.jailed_until, 'from')
-                  }}</span>
-                </div>
-              </span>
-            </td>
-            <td class="text-xs text-right">
-              <span v-if="v.signing && v.signing.jailed_until.startsWith('1970')" class="text-right">{{
-                format.percent(Number(v.signing.index_offset) / (latest - Number(v.signing.start_height)))
-              }}</span>
-              {{ v.signing?.index_offset }}
-            </td>
-            <td class="text-right">{{ v.signing?.start_height }}</td>
-            <td class="capitalize">{{ v.signing?.tombstoned }}</td>
-          </tr>
-          <tfoot>
-            <tr>
-              <td colspan="2" class="text-right">
-                {{ $t('uptime.minimum_uptime') }}:
-                <span class="lowercase tooltip" :data-tip="`Window size: ${slashingParam.signed_blocks_window}`"
-                  ><span class="ml-2 btn btn-error btn-xs">{{
-                    format.percent(slashingParam.min_signed_per_window)
-                  }}</span>
-                </span>
-              </td>
-              <td colspan="8"></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <div class="h-6"></div>
-    </div>
-  </div>
-</template>
 <route>
   {
     meta: {
@@ -332,8 +211,103 @@ function changeTab(v: string) {
   }
 </route>
 
-<style lang="scss">
-.v-field--variant-outlined .v-field__outline__notch {
-  border-width: 0 !important;
-}
-</style>
+<template>
+  <div>
+    <PageHead page="Uptime" :sub="sub">
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/uptime/customize`"><Icon icon="mdi:star-outline" class="text-base" />My validators</RouterLink>
+      </template>
+    </PageHead>
+
+    <dl class="readout">
+      <div>
+        <dt>Window</dt>
+        <dd class="lead">{{ int(window) }}<small> blocks</small></dd>
+      </div>
+      <div>
+        <dt>Minimum signed</dt>
+        <dd class="lead">{{ percent(minimum) }}</dd>
+      </div>
+      <div>
+        <dt>Window lasts</dt>
+        <dd>{{ windowSpan || '—' }}</dd>
+      </div>
+      <div>
+        <dt>Jail period</dt>
+        <dd>{{ jail.value }}<small v-if="jail.unit"> {{ jail.unit }}</small></dd>
+      </div>
+      <div>
+        <dt>Validators</dt>
+        <dd>{{ int(active.length) }}<small v-if="jailed"> · {{ jailed }} jailed</small></dd>
+      </div>
+      <div>
+        <dt>Missed in window</dt>
+        <dd>{{ int(missedTotal) }}<small> of {{ int(window * active.length) }}</small></dd>
+      </div>
+      <div>
+        <dt>Signed, last {{ int(heights.length) }}</dt>
+        <dd>{{ signedRate === null ? '—' : percent(signedRate) }}<small> of the set</small></dd>
+      </div>
+    </dl>
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>Signed blocks</h2>
+          <input v-model="keyword" class="input input-sm" type="search" placeholder="Filter validators" aria-label="Filter validators" />
+          <span class="meta">
+            <template v-if="reading">Reading the last {{ SHOWN }} blocks…</template>
+            <template v-else-if="heights.length">#{{ int(heights[0]) }} to #{{ int(heights[heights.length - 1]) }}</template>
+          </span>
+        </div>
+
+        <Empty v-if="!active.length" icon="mdi:account-supervisor-circle" title="No validators returned">
+          This lane's API has not returned the active set. Nothing can be marked until it answers.
+        </Empty>
+        <Empty v-else-if="!rows.length" icon="mdi:magnify" title="No validator matches">
+          No validator on this lane is named “{{ keyword }}”.
+        </Empty>
+        <div v-else class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Validator</th>
+                <th scope="col">Last {{ heights.length }} blocks</th>
+                <th scope="col" class="r">Missed</th>
+                <th scope="col" class="r">Window</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.key">
+                <td>
+                  <ValidatorWho
+                    :validator="row.validator"
+                    :sub="row.jailed ? `Jailed until ${clock(row.until)}` : row.tombstoned ? 'Tombstoned' : ''"
+                  />
+                </td>
+                <td>
+                  <div class="ubars-wrap">
+                    <div class="ubars" role="img" :aria-label="`${row.signed} of ${row.read} blocks read were signed`">
+                      <i v-for="(item, i) in row.list" :key="heights[i]" :class="{ 'is-nil': item === 'nil', 'is-miss': item === 'missed', 'is-none': item === 'none' }"></i>
+                    </div>
+                  </div>
+                </td>
+                <td class="r num" :class="{ 't-warn': row.missed, dim: !row.missed }">{{ int(row.missed) }}</td>
+                <td class="r num">{{ row.uptime === null ? '—' : percent(row.uptime) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-f">
+          <div class="legend">
+            <span><i class="sw sw--live"></i>Signed</span>
+            <span><i class="sw sw--nil"></i>Nil vote</span>
+            <span><i class="sw sw--miss"></i>Missed</span>
+            <span><i class="sw sw--none"></i>Not read</span>
+          </div>
+          <span>Missed counts the {{ int(window) }}-block window. A nil vote is an answer that did not commit the block.</span>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>

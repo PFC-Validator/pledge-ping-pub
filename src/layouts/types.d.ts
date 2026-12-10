@@ -36,6 +36,8 @@ export interface Icon {
 
 export interface NavLink extends NavLinkProps {
   title: string;
+  // The key the route meta names the module by, when it is a module page.
+  key?: string;
   icon?: Icon;
   badgeContent?: string | number;
   badgeClass?: string;

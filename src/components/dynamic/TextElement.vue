@@ -2,6 +2,7 @@
 import { isBech32Address } from '@/libs/utils';
 import { useBlockchain, useFormatter } from '@/stores';
 import { MdEditor } from 'md-editor-v3';
+import 'md-editor-v3/lib/style.css';
 import { computed, ref } from 'vue';
 
 import { fromBase64, toHex } from '@cosmjs/encoding';
