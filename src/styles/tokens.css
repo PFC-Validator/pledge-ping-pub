@@ -90,15 +90,8 @@
   --on-warning: var(--on-accent);
   --on-danger: var(--on-accent);
   --on-link: var(--on-accent);
-  /* Signature orbit of the latest block */
-  --orb-1: 193.33 18.00% 39.22%;
-  --orb-2: 163.33 24.77% 57.25%;
-  --orb-3: 186.00 28.74% 34.12%;
-  --orb-4: 192.86 23.33% 35.29%;
-  --orb-ring: 156.67 26.47% 60.00%;
-  --orb-dot: 200.49 24.55% 32.75%;
-  --orb-line: hsl(var(--sea) / 0.34);
-  --orb-node: 151.17 71.96% 79.02%;
+  /* The nodes of the block relay, the chart of the latest block on the lane overview */
+  --relay-node: 151.17 71.96% 79.02%;
   /* Shell: top bar and lane rail. Each lane retints these, so the version is visible from the chrome alone. */
   --shell: 206.51 57.33% 14.71%;
   --shell-line: 205.42 32.60% 35.49%;
@@ -197,14 +190,7 @@ html[data-theme='light'] {
   --on-warning: var(--ink);
   --on-danger: 0.00 0.00% 100.00%;
   --on-link: 0.00 0.00% 100.00%;
-  --orb-1: 172.00 11.45% 74.31%;
-  --orb-2: 162.13 21.27% 56.67%;
-  --orb-3: 152.73 12.36% 82.55%;
-  --orb-4: 161.54 12.15% 79.02%;
-  --orb-ring: 153.33 18.62% 71.57%;
-  --orb-dot: 135.00 13.33% 88.24%;
-  --orb-line: hsl(var(--link) / 0.3);
-  --orb-node: 163.24 83.46% 26.08%;
+  --relay-node: 163.24 83.46% 26.08%;
 }
 
 /* Lanes. Pledge v2, the core upgrade, takes indigo. Pledge v3, hybrid consensus, takes umber, the family of ember,
@@ -255,12 +241,6 @@ html:not([data-theme='light'])[data-lane='v2'] {
   --row-hover: hsl(255.88 100.00% 86.67% / 0.05);
   --scrim: hsl(253.85 56.52% 4.51% / 0.76);
   --shadow: 0 16px 40px hsl(253.33 60.00% 2.94% / 0.6);
-  --orb-1: 248.18 24.44% 35.29%;
-  --orb-2: 252.35 30.09% 55.69%;
-  --orb-3: 249.55 31.43% 27.45%;
-  --orb-4: 247.50 25.64% 30.59%;
-  --orb-dot: 248.78 27.15% 29.61%;
-  --orb-line: hsl(255.88 100.00% 86.67% / 0.34);
 }
 html:not([data-theme='light'])[data-lane='v3'] {
   --tabs-water: 24.00 40.54% 7.25%;
@@ -279,12 +259,6 @@ html:not([data-theme='light'])[data-lane='v3'] {
   --info-bg: hsl(var(--ember) / 0.1);
   --scrim: hsl(22.50 66.67% 4.71% / 0.76);
   --shadow: 0 16px 40px hsl(22.50 66.67% 2.35% / 0.6);
-  --orb-1: 26.51 25.44% 33.14%;
-  --orb-2: 29.60 30.61% 48.04%;
-  --orb-3: 26.67 29.51% 23.92%;
-  --orb-4: 28.50 28.57% 27.45%;
-  --orb-dot: 27.57 28.24% 25.69%;
-  --orb-line: hsl(var(--ember) / 0.3);
 }
 html[data-theme='light'][data-lane='v2'] {
   --tabs-water: var(--water);
