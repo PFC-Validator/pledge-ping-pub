@@ -10,7 +10,7 @@ import { useNotice } from '@/stores/useNotice';
 import { laneOf } from '@/libs/lanes';
 import { consensusAddress } from '@/libs/validators';
 import { useActiveSet } from '@/composables/useActiveSet';
-import SignatureOrbit from '@/components/charts/SignatureOrbit.vue';
+import BlockRelay from '@/components/charts/BlockRelay.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import type { Endpoint } from '@/types/chaindata';
 import type { Block, GovProposal, Validator } from '@/types';
@@ -124,6 +124,11 @@ const proposer = computed(() =>
   active.value.find((v) => consensusAddress(v) === block.value?.header?.proposer_address),
 );
 const monogram = (v: Validator) => (v.description?.moniker || '?').trim().slice(0, 2).toUpperCase();
+// How much of the active set's voting power signed the latest block.
+const signedPower = computed(() => {
+  const names = new Set(signatures.value.filter((s) => isCommit(s.block_id_flag)).map((s) => s.validator_address));
+  return active.value.filter((v) => names.has(consensusAddress(v))).reduce((sum, v) => sum + share(v), 0);
+});
 
 const recent = computed(() => [...base.recents].reverse().slice(0, 7));
 
@@ -314,7 +319,7 @@ async function copy(text: string) {
             <RouterLink v-if="height" class="meta" :to="`/${chain}/block/${height}`">#{{ number.format(Number(height)) }}</RouterLink>
           </div>
           <div class="panel-b two">
-            <div><SignatureOrbit /></div>
+            <div><BlockRelay /></div>
             <dl class="kv">
               <dt>Proposer</dt>
               <dd>
@@ -327,6 +332,19 @@ async function copy(text: string) {
                     <span class="who-sub">Rank {{ rank(proposer) }} · {{ pct(share(proposer) * 100) }} of voting power</span>
                   </span>
                 </span>
+                <span v-else class="dim">—</span>
+              </dd>
+              <dt>Signatures</dt>
+              <dd>
+                <!-- Nothing can be said of the active set until it is read. -->
+                <template v-if="block && active.length"
+                  >{{ committed }} of {{ active.length }} validators<br />
+                  <span class="dim">{{ pct(signedPower * 100) }} of voting power</span></template
+                >
+                <template v-else-if="block"
+                  >{{ committed }} signature{{ committed === 1 ? '' : 's' }}<br />
+                  <span class="dim">the active set is not read yet</span></template
+                >
                 <span v-else class="dim">—</span>
               </dd>
               <dt>Time</dt>
@@ -363,8 +381,12 @@ async function copy(text: string) {
             </dl>
           </div>
           <div class="panel-f">
-            <span v-if="block">Each node is a validator, sized by voting power. Filled nodes signed this block. Ember proposed it.</span>
-            <span v-else>Each node is a validator, sized by voting power. No block has been read from this lane yet.</span>
+            <span v-if="block"
+              >Each tile is one of the latest blocks, carrying the mark of the validator that proposed it and tied
+              down to it. A node is a validator, standing taller for more voting power. Filled nodes signed the
+              latest block; a crossed-out one did not, and is named with a cross; ember proposed it.</span
+            >
+            <span v-else>Each tile is a block. No block has been read from this lane yet.</span>
           </div>
         </section>
 
