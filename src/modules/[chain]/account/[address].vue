@@ -48,6 +48,7 @@ const {
   holdings: tokenRows,
   rewards: earned,
   unvalued,
+  outweighed,
 } = portfolio;
 
 const delegations = ref<Delegation[]>([]);
@@ -385,8 +386,11 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
           <HoldingsTable v-else class="holdings--panel" :groups="groups" :unit="unit" />
           <div class="panel-f">
             <span>
-              A pool token is shown as its share of what its pool holds. Values are in {{ unit }} at each pool's own rate on this
-              lane<template v-if="unvalued">; {{ unvalued }} {{ unvalued === 1 ? 'line is' : 'lines are' }} not valued</template>.
+              A pool token is shown as its share of what its pool holds. Values are in {{ unit }} at the rate of the lane's
+              pools<template v-if="unvalued">; {{ unvalued }} {{ unvalued === 1 ? 'line is' : 'lines are' }} not valued</template
+              ><template v-if="outweighed">; <Icon icon="mdi:alert-outline" class="hold-warn" /> {{ outweighed }}
+                {{ outweighed === 1 ? 'line is' : 'lines are' }} worth more than the pools behind {{ outweighed === 1 ? 'it' : 'them' }} hold</template
+              >. A token no pool trades takes the rate of another of its name where the pools trade that one, and says so.
             </span>
           </div>
         </section>

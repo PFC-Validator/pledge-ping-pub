@@ -21,7 +21,8 @@ const copy = useCopy();
 const treasury = computed(() => blockchain.current?.treasury);
 const address = computed(() => treasury.value?.address || '');
 const portfolio = useHoldings(() => address.value);
-const { state, quiet, groups, bondToken, inPools, composition, allocation, total, unvalued, stakes, rewards } = portfolio;
+const { state, quiet, groups, bondToken, inPools, composition, allocation, total, unvalued, outweighed, stakes, rewards } =
+  portfolio;
 const unit = computed(() => bondToken.value?.symbol || 'LUNA');
 
 // What the treasury has staked, as lines of the same table.
@@ -131,7 +132,15 @@ const share = (value: number) => (total.value > 0 ? (value / total.value) * 100 
       <dl class="readout">
         <div>
           <dt>Value</dt>
-          <dd class="lead">{{ worth(total) }} <small>{{ unit }}</small></dd>
+          <dd class="lead">
+            {{ worth(total) }} <small>{{ unit }}</small>
+            <Icon
+              v-if="outweighed"
+              icon="mdi:alert-outline"
+              class="hold-warn"
+              :title="`${outweighed} ${outweighed === 1 ? 'line is' : 'lines are'} worth more than the pools that price ${outweighed === 1 ? 'it' : 'them'} hold`"
+            />
+          </dd>
         </div>
         <div>
           <dt>In pools</dt>
@@ -192,8 +201,13 @@ const share = (value: number) => (total.value > 0 ? (value / total.value) * 100 
 
       <p class="note">
         A pool token is shown as its share of what its pool holds, and valued at that pool's own rate on this lane,
-        in {{ unit }}. There is no price oracle on the lane: a token that no pool trades for {{ unit }} is listed and
-        counted, but not valued. IBC tokens are named from the path the lane recorded when they arrived.
+        in {{ unit }}. Every other token is valued the same way, through the pools that trade it, whatever they
+        hold<template v-if="outweighed">: <Icon icon="mdi:alert-outline" class="hold-warn" /> {{ outweighed }}
+          {{ outweighed === 1 ? 'line is' : 'lines are' }} worth more than the pools behind {{ outweighed === 1 ? 'it' : 'them' }} hold, so
+          {{ outweighed === 1 ? 'its' : 'their' }} figure is a rate, not an amount a pool could pay</template
+        >. There is no price oracle on the lane: a token that no pool trades for {{ unit }}, or only through a pool
+        holding less than one {{ unit }}, is listed and counted, but not valued, unless another of its name has a
+        rate, which it then takes and says so. IBC tokens are named from the path the lane recorded when they arrived.
       </p>
     </template>
   </div>

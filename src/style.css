@@ -2680,6 +2680,13 @@
   .hold-value {
     white-space: nowrap;
   }
+  /* A line worth more than the pools behind it hold. */
+  .hold-warn {
+    display: inline-block;
+    margin-left: 0.3rem;
+    vertical-align: -0.15em;
+    color: hsl(var(--warn-text));
+  }
   .hold-where a {
     color: hsl(var(--link));
   }

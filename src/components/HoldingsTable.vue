@@ -21,6 +21,9 @@ const count = (group: HoldingGroup) => `${group.rows.length} ${group.rows.length
 // A line that is still being read, or that the lane did not describe.
 const unread = (row: Holding) => !row.faces.length;
 const unitText = computed(() => props.unit);
+// A line worth more than the pools behind it hold says so when rested on.
+const overTip = (row: Holding) =>
+  `Priced through pools that hold only ${worth(row.over)} ${props.unit} in all: less than this line is worth`;
 </script>
 
 <template>
@@ -31,7 +34,8 @@ const unitText = computed(() => props.unit);
           <strong>{{ group.title }}</strong>
           <span class="hint">{{ count(group) }}</span>
         </span>
-        <span v-if="group.unvalued" class="hint hold-unvalued">{{ group.unvalued }} not valued</span>
+        <span v-if="group.pending" class="hint hold-unvalued">reading the lane's pools…</span>
+        <span v-else-if="group.unvalued" class="hint hold-unvalued">{{ group.unvalued }} not valued</span>
         <span v-if="group.value" class="holdpill num">≈ {{ worth(group.value) }} {{ unitText }}</span>
         <Icon :icon="isOpen(group) ? 'mdi:chevron-up' : 'mdi:chevron-down'" class="chev text-base dim" />
       </button>
@@ -84,8 +88,21 @@ const unitText = computed(() => props.unit);
                 <button v-if="row.failed" type="button" class="linklike hint" @click="emit('retry', row.ref)">Try again</button>
               </td>
               <td class="r num hold-value">
-                <template v-if="row.value !== undefined">{{ worth(row.value) }} <span class="dim">{{ unitText }}</span></template>
+                <!-- A line worth more than its pools holds says so when rested on; a token no pool trades, valued as
+                     another of its name, says whose rate it took. -->
+                <template v-if="row.value !== undefined"
+                  >{{ worth(row.value) }} <span class="dim">{{ unitText }}</span>
+                  <Icon v-if="row.over !== undefined" icon="mdi:alert-outline" class="hold-warn" :title="overTip(row)" />
+                  <div
+                    v-if="row.alike"
+                    class="hint"
+                    title="No pool on this lane trades this token; it takes the rate of another of its name"
+                  >
+                    at {{ row.alike }} rate
+                  </div>
+                </template>
                 <span v-else-if="unread(row)" class="dim">—</span>
+                <span v-else-if="row.pending" class="dim" title="The lane's pools are still being read">…</span>
                 <span v-else class="dim" title="No pool on this lane trades this token for the staking token">Not valued</span>
               </td>
               <td class="hold-where">

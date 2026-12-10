@@ -40,6 +40,11 @@ const parts = computed<Part[]>(() => {
   }
   return top.filter((part) => part.value > 0);
 });
+// Tokens can share a name, having arrived by other channels; where they do, the channel tells them apart.
+const named = (token: Part['token']) =>
+  token && props.slices.filter((slice) => slice.token.symbol === token.symbol).length > 1 && token.channel
+    ? `${token.symbol} ch-${token.channel}`
+    : token?.symbol || 'others';
 // What a line says when it is rested on: how much of the token, and what that comes to.
 const tip = (part: Part) =>
   part.token ? `${figure(part.amount)} ${part.token.symbol} · ${worth(part.value)} ${props.unit}` : `${worth(part.value)} ${props.unit}`;
@@ -61,7 +66,7 @@ const arcs = computed(() => {
 const label = computed(
   () =>
     `What is held, by token: ${parts.value
-      .map((part) => `${part.token?.symbol || 'others'} ${percent(share(part.value))}`)
+      .map((part) => `${named(part.token)} ${percent(share(part.value))}`)
       .join(', ')}.`,
 );
 </script>
@@ -98,7 +103,7 @@ const label = computed(
       >
         <TokenFace v-if="part.token" :token="part.token" small />
         <span v-else class="face face--sm face--others" aria-hidden="true">···</span>
-        <span class="donut-label">{{ part.token?.symbol || 'Others' }}</span>
+        <span class="donut-label">{{ part.token ? named(part.token) : 'Others' }}</span>
         <span class="donut-value">{{ worth(part.value) }} <span class="dim">{{ unit }}</span></span>
         <span class="num donut-share">{{ percent(share(part.value)) }}</span>
       </li>

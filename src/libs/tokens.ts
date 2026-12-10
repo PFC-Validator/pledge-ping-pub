@@ -15,6 +15,8 @@ export interface Token {
   // An IBC token's path, as the lane recorded it: "transfer/channel-0/uatom", and the channel it came through.
   path?: string;
   channel?: string;
+  // An IBC token whose name comes from the list of those the ecosystem sends, and not from its path alone.
+  listed?: boolean;
 }
 export interface PoolAsset {
   token: Token;
@@ -65,6 +67,13 @@ export const ARRIVED: Record<string, { symbol: string; decimals: number; logo?: 
   fuel: { symbol: 'FUEL', decimals: 6 },
   // Wrapped Bitcoin as it left Osmosis's wasm bridge.
   '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599': { symbol: 'WBTC', decimals: 8 },
+  // USDC as Circle issues it on Injective, where its EVM is; named as the public registry names it, to tell it from
+  // the USDC that arrives by other channels.
+  'erc20:0xa00c59ff5a080d2b954d0c75e46e22a0c371235a': {
+    symbol: 'USDC.inj',
+    decimals: 6,
+    logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/_non-cosmos/ethereum/images/usdc.svg',
+  },
 };
 
 // Tokens that contracts of the Terra ecosystem issue through the token factory, by their sub-name. A lane keeps
@@ -119,25 +128,53 @@ export function pairKind(type?: string): string {
   return type.replace(/_/g, ' ');
 }
 
-// What one of each token is worth in the staking token, through the pools on hand. A pool says how much of one
-// side trades for the other, so every token that a path of these pools leads to is priced. The rest is not.
-export function pricesIn(bond: string, pools: Pool[]): Record<string, number> {
-  const prices: Record<string, number> = { [bond]: 1 };
+// A token's price, and what stands behind it.
+export interface Priced {
+  // What one of the token is worth, in the staking token.
+  price: number;
+  // The least that the pools on the token's path hold of a token already priced, in the staking token: all that
+  // the path could pay out for the token. The staking token itself stands behind everything.
+  depth: number;
+}
+
+// What one of each token is worth in the staking token, through the lane's pools. A pool says how much of one
+// side trades for the other, so every token that a path of pools leads to is priced. Where several pools price a
+// token, the one with the most behind it says it: a pool with next to nothing in it would otherwise set the price
+// of everything, and so sets none, holding less than one staking token's worth. The tokens no path leads to are
+// not priced.
+export function pricesIn(bond: string, pools: Pool[]): Record<string, Priced> {
+  const prices: Record<string, Priced> = { [bond]: { price: 1, depth: Infinity } };
   const worth = (asset: PoolAsset) => Number(asset.reserve) / 10 ** asset.decimals;
+  const held = (asset: PoolAsset) => !!asset.reserve && asset.reserve > 0n && Number.isFinite(asset.decimals);
+  // The side of a pool that is priced already and the best backed: what it holds of it comes to so much in the
+  // staking token, and the path behind that holds no more than its own least pool does.
+  const pricedSide = (pool: Pool) => {
+    let side: { asset: PoolAsset; depth: number } | undefined;
+    for (const asset of pool.assets) {
+      const priced = prices[asset.token.ref];
+      if (!priced || !held(asset)) continue;
+      const depth = Math.min(priced.depth, priced.price * worth(asset));
+      if (!side || depth > side.depth) side = { asset, depth };
+    }
+    return side && side.depth >= 1 ? side : undefined;
+  };
   for (let pass = 0; pass <= pools.length; pass++) {
-    let found = false;
+    // What each unpriced token would be worth after one more pool, and through which pool.
+    const next = new Map<string, Priced>();
     for (const pool of pools) {
-      const held = pool.assets.filter((asset) => asset.reserve && asset.reserve > 0n);
-      const ready = held.filter((asset) => prices[asset.token.ref] !== undefined);
-      for (const asset of held) {
-        const other = ready[0];
-        if (!other || prices[asset.token.ref] !== undefined) continue;
-        prices[asset.token.ref] = (prices[other.token.ref] * worth(other)) / worth(asset);
-        ready.push(asset);
-        found = true;
+      const side = pricedSide(pool);
+      if (!side) continue;
+      for (const asset of pool.assets) {
+        if (prices[asset.token.ref] || !held(asset)) continue;
+        const price = (prices[side.asset.token.ref].price * worth(side.asset)) / worth(asset);
+        const seen = next.get(asset.token.ref);
+        if (Number.isFinite(price) && (!seen || side.depth > seen.depth)) {
+          next.set(asset.token.ref, { price, depth: side.depth });
+        }
       }
     }
-    if (!found) break;
+    if (!next.size) break;
+    for (const [ref, priced] of next) prices[ref] = priced;
   }
   return prices;
 }

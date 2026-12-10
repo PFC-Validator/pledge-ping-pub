@@ -78,6 +78,10 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
 
 // The reads under way, by what they read, so that a second ask joins the first.
 const underWay = new Map<string, Promise<unknown>>();
+// The lane-wide lists of pools being read, by lane.
+const laneReads = new Map<string, Promise<string[]>>();
+// How long a lane's pool descriptions are kept from one visit to the next. A lane does not gain pools by the minute.
+const POOLS_KEEP = 10 * 60 * 1000;
 
 export const useTokens = defineStore('tokens', {
   state: () => ({
@@ -86,6 +90,14 @@ export const useTokens = defineStore('tokens', {
     supply: {} as Record<string, bigint | null>,
     metadata: {} as Record<string, Metadata | null>,
     issued: {} as Record<string, TokenInfo | null>,
+    // Each pool's description, by its token: the two sides of the pool and how each is counted.
+    pairs: {} as Record<string, PairInfo | null>,
+    // The tokens each pool trades, by its token, for the pools whose sides have been described and that have not
+    // been read in full.
+    sides: {} as Record<string, Token[]>,
+    // The pool tokens the lane has, by lane, and how many of them have been described, or found not to be a pool.
+    lanePools: {} as Record<string, string[]>,
+    laneRead: {} as Record<string, number>,
   }),
   getters: {
     blockchain() {
@@ -108,7 +120,7 @@ export const useTokens = defineStore('tokens', {
     // One read for one thing, whatever asks for it meanwhile. A read that fails is not kept, so it can be tried
     // again. What is read is told apart by its kind as well as its subject: a pool, its supply and its name are
     // three readings of one pool token, and none of them is the others.
-    async once<T>(kind: 'pool' | 'supply' | 'token' | 'cw20' | 'metadata', subject: string, read: () => Promise<T>, keep: (value: T) => void): Promise<T> {
+    async once<T>(kind: 'pool' | 'pair' | 'sides' | 'supply' | 'token' | 'cw20' | 'metadata', subject: string, read: () => Promise<T>, keep: (value: T) => void): Promise<T> {
       const key = `${kind}|${this.key(subject)}`;
       const running = underWay.get(key) as Promise<T> | undefined;
       if (running) return running;
@@ -272,7 +284,9 @@ export const useTokens = defineStore('tokens', {
         const meta = await this.metadata(denom).catch(() => null);
         // The lane records where a token came from, as the path it took: "transfer/channel-0/uatom".
         const path = (meta?.display || meta?.description.replace(/^IBC token from\s*/i, '') || '').trim();
-        const arrived = ARRIVED[path.split('/').pop() || ''] || ARRIVED[path];
+        // An address in the path may be written in either case.
+        const last = path.split('/').pop() || '';
+        const arrived = ARRIVED[last] || ARRIVED[last.toLowerCase()] || ARRIVED[path];
         return {
           ref: denom,
           kind: 'ibc',
@@ -282,6 +296,7 @@ export const useTokens = defineStore('tokens', {
           logo: arrived?.logo,
           path,
           channel: /channel-(\d+)/.exec(path)?.[1],
+          listed: !!arrived,
         };
       }
       if (denom.startsWith('factory/')) {
@@ -336,6 +351,141 @@ export const useTokens = defineStore('tokens', {
       )) as Token;
       return this.counted(key, token, decimals);
     },
+    // The description of a pool, by its token. It is one small read, and says which two tokens the pool trades,
+    // which is enough to tell whether reading the pool in full would price anything.
+    async describePair(lp: string): Promise<PairInfo | null> {
+      const key = this.key(lp);
+      if (key in this.pairs) return this.pairs[key];
+      const pair = pairOf(lp);
+      if (!pair) return null;
+      return this.once(
+        'pair',
+        lp,
+        () => this.pairInfo(pair),
+        (info) => {
+          this.pairs[key] = info;
+        },
+      );
+    },
+    // Every pool the lane has. The bank's list of what there is of every token says which are pool tokens, and
+    // how much of each there is. Each is then described, once a lane is opened with something on hand to price;
+    // a pool is read in full only where its description says it trades a token that still needs a value for one
+    // that has one. A description that fails is left out until asked for again.
+    async poolsOnLane(): Promise<string[]> {
+      const lane = this.blockchain.chainName;
+      if (this.lanePools[lane]) return this.lanePools[lane];
+      const running = laneReads.get(lane);
+      if (running) return running;
+      const read = (async () => {
+        if (!this.api || !lane) return [] as string[];
+        const kept = this.keptPools(lane);
+        if (kept) return kept;
+        const supply = new Map<string, string>();
+        let key = '';
+        for (let page = 0; page < 20; page++) {
+          const answer: { supply?: Coin[]; pagination?: { next_key?: string } } = await this.rest(
+            `/cosmos/bank/v1beta1/supply?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`,
+          );
+          for (const coin of answer.supply || []) supply.set(coin.denom, coin.amount);
+          key = answer.pagination?.next_key || '';
+          if (!key) break;
+        }
+        const pools = [...supply].filter(([denom]) => pairOf(denom)).map(([denom, amount]) => {
+          // The list is the supply: it is kept, so that each pool is not asked for it again.
+          this.supply[this.key(denom)] = BigInt(amount) || null;
+          return denom;
+        });
+        this.laneRead[lane] = 0;
+        this.lanePools[lane] = pools;
+        // Described or refused, each is counted in, so that the lane's pools are known to be all described.
+        const reads = pools.map((lp) => this.describePair(lp).then(
+          () => undefined,
+          () => undefined,
+        ));
+        for (const read of reads) read.then(() => { this.laneRead[lane] += 1; });
+        void Promise.all(reads).then(() => this.keepPools(lane, pools));
+        return pools;
+      })().finally(() => laneReads.delete(lane));
+      laneReads.set(lane, read);
+      return read;
+    },
+    // The lane's pool descriptions as an earlier visit kept them, when that was recent enough.
+    keptPools(lane: string): string[] | null {
+      try {
+        const kept = JSON.parse(localStorage.getItem(`pools-${lane}`) || 'null') as {
+          at: number;
+          pools: Record<string, PairInfo | null>;
+          sides?: Record<string, Token[]>;
+        } | null;
+        if (!kept || Date.now() - kept.at > POOLS_KEEP) return null;
+        const pools = Object.keys(kept.pools);
+        for (const lp of pools) {
+          this.pairs[this.key(lp)] = kept.pools[lp];
+          // What the sides are was read on an earlier visit, and is kept as long.
+          for (const side of kept.sides?.[lp] || []) {
+            this.tokens[this.key(side.ref)] ??= side;
+          }
+          if (kept.sides?.[lp]) this.sides[this.key(lp)] = kept.sides[lp];
+        }
+        this.lanePools[lane] = pools;
+        this.laneRead[lane] = pools.length;
+        return pools;
+      } catch {
+        return null;
+      }
+    },
+    keepPools(lane: string, pools: string[]) {
+      try {
+        const described: Record<string, PairInfo | null> = {};
+        const sides: Record<string, Token[]> = {};
+        for (const lp of pools) {
+          described[lp] = this.pairs[this.key(lp)] ?? null;
+          if (this.sides[this.key(lp)]) sides[lp] = this.sides[this.key(lp)];
+        }
+        localStorage.setItem(`pools-${lane}`, JSON.stringify({ at: Date.now(), pools: described, sides }));
+      } catch {
+        // The browser refused to keep them: the next visit asks for them again.
+      }
+    },
+    // The tokens a pool trades, by its token, without what it holds of them. A pool's description names a token
+    // in a contract by a digest, which says nothing of the token, and names no other of a token's name; this
+    // does, at a read or two a side.
+    async poolSides(lp: string): Promise<Token[]> {
+      const key = this.key(lp);
+      if (this.sides[key]) return this.sides[key];
+      const lane = this.blockchain.chainName;
+      return this.once(
+        'sides',
+        lp,
+        async () => {
+          const pair = pairOf(lp);
+          const info = await this.describePair(lp);
+          if (!pair || !info?.asset_infos) return [] as Token[];
+          const sides = await Promise.all(
+            info.asset_infos.map((asset, index) =>
+              this.sideToken(asset, index, pair, info.asset_decimals?.[index]).catch(() => undefined),
+            ),
+          );
+          // A side the lane did not describe is left out: it is not said to price anything.
+          return sides.filter((token): token is Token => !!token && token.symbol !== 'Not read');
+        },
+        (sides) => {
+          this.sides[key] = sides;
+          if (this.lanePools[lane]) this.keepPools(lane, this.lanePools[lane]);
+        },
+      ) as Promise<Token[]>;
+    },
+    // What one side of a pool is.
+    async sideToken(
+      asset: NonNullable<PairInfo['asset_infos']>[number],
+      index: number,
+      pair: string,
+      decimals?: number,
+    ): Promise<Token | undefined> {
+      if (asset?.native_token?.denom) return this.describe(asset.native_token.denom, decimals);
+      const contract = await this.tokenContract(asset, index, pair);
+      return contract ? this.cw20(contract, decimals) : undefined;
+    },
     // The pool behind a pool token: what it holds, how much of it there is, and the exchange it belongs to. It is
     // null for a token that looks like a pool token and has no pool behind it.
     async pool(lp: string): Promise<Pool | null> {
@@ -351,7 +501,7 @@ export const useTokens = defineStore('tokens', {
       const [info, pairInfo, held, counted] = await Promise.all([
         // What the contract calls itself, as it keeps that: the exchange's name is in it.
         (this.item(pair, 'contract_info') as Promise<{ contract?: string } | null>),
-        this.pairInfo(pair),
+        this.describePair(lp),
         // What the pool holds. A reading that fails is an error, so that it is never taken for an empty pool.
         this.rest(`/cosmos/bank/v1beta1/balances/${pair}?pagination.limit=200`).then((x) => (x.balances || []) as Coin[]),
         this.describe(lp),

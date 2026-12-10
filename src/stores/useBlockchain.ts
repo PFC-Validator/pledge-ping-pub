@@ -32,8 +32,6 @@ const TAB_ORDER = [
   'supply',
   'consensus',
   'cosmwasm',
-  'state-sync',
-  'widget',
 ];
 const tabPosition = (key: string) => {
   const index = TAB_ORDER.indexOf(key);
