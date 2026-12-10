@@ -2,6 +2,7 @@
   "module": {
     "dashboard": "Dasbor",
     "blocks": "Kumpulan Blok",
+    "treasury": "Treasury",
     "staking": "Staking",
     "governance": "Tata Kelola",
     "parameters": "Parameter",

@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 import { useBlockchain } from './useBlockchain';
 import { percent, formatNumber, formatTokenAmount } from '@/libs/utils';
+import type { GovParams } from '@/types';
+import type { CosmosRestClient } from '@/libs/client';
 export interface stakingItem {
   unbonding_time: string;
   max_validators: number;
@@ -137,6 +139,7 @@ export const useParamStore = defineStore('paramstore', {
       //     this.chain.items[chainIndex].value = `${percent(res)}%`
       // })
       const res = await this.getMintParam();
+      this.mint.items = Object.entries(res?.params || {}).map(([key, value]) => ({ subtitle: key, value: value }));
     },
     async handleSlashingParams() {
       const res = await this.getSlashingParams();
@@ -154,15 +157,20 @@ export const useParamStore = defineStore('paramstore', {
       if (excludes && excludes.indexOf('governance') > -1) {
         return;
       }
-      const resArr = await Promise.all([
+      // This chain's API answers the tally request with an error and carries every parameter in one object; another
+      // chain answers each request on its own.
+      const resArr = await Promise.allSettled([
         this.getGovParamsVoting(),
         this.getGovParamsDeposit(),
         this.getGovParamsTally(),
       ]);
+      const [voting, deposit, tally] = resArr.map((result) =>
+        (result.status === 'fulfilled' ? result.value : null) as (GovParams & { params?: Record<string, unknown> }) | null,
+      );
       const govParams = {
-        ...resArr[0]?.voting_params,
-        ...resArr[1]?.deposit_params,
-        ...resArr[2]?.tally_params,
+        ...(voting?.params || voting?.voting_params),
+        ...(deposit?.params || deposit?.deposit_params),
+        ...(tally?.params || tally?.tally_params),
       };
       this.gov.items = Object.entries(govParams).map(([key, value]) => ({
         subtitle: key,
@@ -183,45 +191,46 @@ export const useParamStore = defineStore('paramstore', {
         value: value,
       }));
     },
+    // Everything the lane is asked for goes through here. A lane, or its endpoint, can be changed while a
+    // request is out; what answers then is another's, and is refused rather than kept.
+    async read<T>(request: (client: CosmosRestClient) => Promise<T>): Promise<T> {
+      const client = this.blockchain.rpc;
+      const res = await request(client);
+      if (client !== this.blockchain.rpc) throw new Error('The lane was changed while it was being read');
+      return res;
+    },
     async getBaseTendermintBlockLatest() {
-      return await this.blockchain.rpc?.getBaseBlockLatest();
+      return this.read((client) => client.getBaseBlockLatest());
     },
     async getMintParam() {
-      return await this.blockchain.rpc?.getMintParam();
+      return this.read((client) => client.getMintParam());
     },
     async getStakingParams() {
-      return await this.blockchain.rpc?.getStakingParams();
+      return this.read((client) => client.getStakingParams());
     },
     async getStakingPool() {
-      return await this.blockchain.rpc?.getStakingPool();
+      return this.read((client) => client.getStakingPool());
     },
     async getBankTotal(denom: string) {
-      return await this.blockchain.rpc?.getBankSupplyByDenom(denom);
-      // if (compareVersions(this.config.sdk_version, '0.46.2') > 0) {
-      //     return this.get(`/cosmos/bank/v1beta1/supply/by_denom?denom=${denom}`).then(data => commonProcess(data).amount)
-      //   }
-      //   if (compareVersions(this.config.sdk_version, '0.40') < 0) {
-      //     return this.get(`/supply/total/${denom}`).then(data => ({ amount: commonProcess(data), denom }))
-      //   }
-      //   return this.get(`/cosmos/bank/v1beta1/supply/${denom}`).then(data => commonProcess(data).amount)
+      return this.read((client) => client.getBankSupplyByDenom(denom));
     },
     async getSlashingParams() {
-      return await this.blockchain.rpc?.getSlashingParams();
+      return this.read((client) => client.getSlashingParams());
     },
     async getDistributionParams() {
-      return await this.blockchain.rpc?.getDistributionParams();
+      return this.read((client) => client.getDistributionParams());
     },
     async getGovParamsVoting() {
-      return await this.blockchain.rpc?.getGovParamsVoting();
+      return this.read((client) => client.getGovParamsVoting());
     },
     async getGovParamsDeposit() {
-      return await this.blockchain.rpc?.getGovParamsDeposit();
+      return this.read((client) => client.getGovParamsDeposit());
     },
     async getGovParamsTally() {
-      return await this.blockchain.rpc?.getGovParamsTally();
+      return this.read((client) => client.getGovParamsTally());
     },
     async fetchAbciInfo() {
-      return this.blockchain.rpc?.getBaseNodeInfo();
+      return this.read((client) => client.getBaseNodeInfo());
     },
   },
 });

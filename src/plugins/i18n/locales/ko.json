@@ -2,6 +2,7 @@
   "module": {
     "dashboard": "대시보드",
     "blocks": "블록",
+    "treasury": "재무부",
     "staking": "스테이킹",
     "governance": "거버넌스",
     "parameters": "파라미터",

@@ -1,30 +1,41 @@
 <script setup lang="ts">
-import misc404 from '@/assets/images/pages/404.png';
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import { useBlockchain, useDashboard } from '@/stores';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
+
+// An address that is no page. The first part of the path may still name a lane, and then that lane's shell is
+// shown, with its tabs, so the way back is one click.
+const route = useRoute();
+const blockchain = useBlockchain();
+const dashboard = useDashboard();
+const first = computed(() => route.path.split('/').filter(Boolean)[0] || '');
+const chain = computed(() =>
+  Object.keys(dashboard.chains).find((name) => name.toLowerCase() === first.value.toLowerCase()),
+);
+if (chain.value && chain.value !== blockchain.chainName) void blockchain.setCurrent(chain.value);
 </script>
 
 <template>
-  <div class="pt-10">
-    <div class="text-center">
-      <div class="text-8xl font-semibold text-main">{{ $t('pages.title_all') }}</div>
-      <div class="text-xl font-bold my-2">{{ $t('pages.tag_all') }}</div>
-      <div class="text-base">
-        {{ $t('pages.description_all') }}
-      </div>
-    </div>
-
-    <!-- 👉 Image -->
-    <div class="misc-avatar w-full text-center">
-      <RouterLink to="/" class="btn no-underline btn-primary mt-4">
-        {{ $t('pages.btn_index') }}
-      </RouterLink>
-      <img :src="misc404" alt="Coming Soon" class="mx-auto h-[400px] mt-10" />
+  <div>
+    <PageHead>
+      <template #default>Not on this lane</template>
+      <template #sub><span class="mono">{{ route.path }}</span></template>
+    </PageHead>
+    <div class="cols">
+      <section class="panel">
+        <Empty icon="mdi:magnify-remove-outline" title="Page not found">
+          It may belong to another lane, or it may not exist yet.
+          <template #action><RouterLink class="btn btn-primary" to="/">Back to the lineage view</RouterLink></template>
+        </Empty>
+      </section>
     </div>
   </div>
 </template>
 
 <route lang="yaml">
 meta:
-  layout: blank
   action: read
   subject: Auth
 </route>

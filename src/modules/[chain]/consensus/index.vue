@@ -1,306 +1,448 @@
 <script lang="ts" setup>
-import fetch from 'cross-fetch';
-import { onMounted, ref, computed, onUnmounted } from 'vue';
-import { useBlockchain, useFormatter, useStakingStore, useBaseStore } from '@/stores';
-import { consensusPubkeyToHexAddress } from '@/libs';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import { useBaseStore, useBlockchain, useStakingStore } from '@/stores';
+import { isCommit } from '@/libs/misc';
+import { byConsensus, consensusAddress, consensusHex } from '@/libs/validators';
+import { useActiveSet } from '@/composables/useActiveSet';
+import { ago, clock, int, pct, shortHash } from '@/libs/format';
+import PageHead from '@/components/PageHead.vue';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import Empty from '@/components/Empty.vue';
 
-const format = useFormatter();
-const chainStore = useBlockchain();
-const stakingStore = useStakingStore();
-const baseStore = useBaseStore();
-const rpcList = ref(chainStore.current?.endpoints?.rpc || [{ address: '', provider: '' }]);
-let rpc = ref('');
-const validators = ref(stakingStore.validators);
+const props = defineProps(['chain']);
 
-let httpstatus = ref(200);
-let httpStatusText = ref('');
-let roundState = ref({} as any);
-let rate = ref('');
-let height = ref('');
-let round = ref('');
-let step = ref('');
-let timer = null as any;
-let loading = false;
-let updatetime = ref(new Date());
-let positions = ref([]);
-let validatorsData = ref([] as any);
-onMounted(async () => {
-  // stakingStore.init();
-  validatorsData.value = await stakingStore.fetchAcitveValdiators();
-  rpc.value = rpcList.value[0].address + '/consensus_state';
-  await fetchPosition();
-  update();
-  clearTime();
-  timer = setInterval(() => {
-    update();
-  }, Math.round(baseStore.blocktime / 2));
-});
+const base = useBaseStore();
+const blockchain = useBlockchain();
+const staking = useStakingStore();
+const { active } = useActiveSet();
+
+/* ---------- the round state, from the lane's RPC node ---------- */
+
+// What an RPC node reports of the height it is working on.
+interface VoteSet {
+  round: number;
+  prevotes: string[];
+  prevotes_bit_array: string;
+  precommits: string[];
+  precommits_bit_array: string;
+}
+interface RoundState {
+  'height/round/step': string;
+  start_time: string;
+  proposal_block_hash: string;
+  proposer?: { address: string; index: number };
+  height_vote_set: VoteSet[];
+}
+interface RpcReply<T> {
+  result?: { round_state?: T };
+  error?: { message?: string };
+}
+// The step numbers a node reports, by name. The names are Tendermint's.
+const STEPS: Record<string, string> = {
+  '1': 'New height',
+  '2': 'New round',
+  '3': 'Propose',
+  '4': 'Prevote',
+  '5': 'Precommit',
+  '6': 'Commit',
+};
+const NIL = 'nil-Vote';
+
+const endpoints = computed(() =>
+  (blockchain.current?.endpoints?.rpc || []).map((item) => item.address).filter((item): item is string => !!item),
+);
+const endpoint = ref('');
+// The node the last request went to.
+const asked = ref('');
+// A node is being asked, is answering, or none of the lane's nodes lets this page read it.
+const state = ref<'reading' | 'live' | 'refused'>('reading');
+const round = ref<RoundState | null>(null);
+const updated = ref('');
+
+let timer: number | undefined;
+let run = 0;
+let failures = 0;
+// When fast reading began, for the round being read.
+let quickSince = 0;
+
+const voted = (list?: string[]) => (list || []).filter((vote) => vote && vote !== NIL).length;
+const hasVotes = (set?: VoteSet | null) => !!set && (voted(set.prevotes) > 0 || voted(set.precommits) > 0);
+
+// The last round read with a vote in it. A node votes for about half a second in every block, so most readings
+// find none; the last one that did is kept, and named by its block.
+const kept = ref<{ state: RoundState; set: VoteSet; at: string } | null>(null);
+
+async function poll() {
+  const mine = ++run;
+  const chain = props.chain;
+  let reply: RpcReply<RoundState> | null = null;
+  // Nothing is asked for while the tab is hidden.
+  if (!document.hidden) {
+    try {
+      asked.value = endpoint.value;
+      const response = await fetch(`${asked.value}/consensus_state`);
+      reply = response.ok ? ((await response.json()) as RpcReply<RoundState>) : null;
+    } catch (error) {
+      // A node that refuses the page, or does not answer, is reported by the state below.
+    }
+  }
+  // Another lane was opened, or the page was left, while the node was being asked.
+  if (mine !== run || chain !== props.chain) return;
+
+  const read = reply?.result?.round_state;
+  if (read) {
+    round.value = read;
+    updated.value = new Date().toISOString();
+    failures = 0;
+    state.value = 'live';
+    const set = setOf(read);
+    const weight = (item: VoteSet) => voted(item.prevotes) * 2 + voted(item.precommits);
+    // The round is kept when it is of a later block than the one kept, or fuller than the one kept of its own.
+    const heightNow = Number(heightOf(read));
+    if (set && hasVotes(set) && (!kept.value || heightNow > Number(heightOf(kept.value.state)) || weight(set) >= weight(kept.value.set))) {
+      kept.value = { state: read, set, at: updated.value };
+    }
+  } else {
+    round.value = null;
+    failures++;
+    // One missed reading may be a block changing under the request. More than that is a node this page cannot read.
+    if (failures > 1) state.value = 'refused';
+    // The lane's next node is asked next time, in a circle, so one that starts answering is picked up.
+    if (endpoints.value.length) endpoint.value = endpoints.value[(endpoints.value.indexOf(endpoint.value) + 1) % endpoints.value.length];
+  }
+  // A node proposes and votes for less than half a second in every block, so the round is read twice a second,
+  // and twice that while it is proposing or voting. Fast reading is capped, so a round that stalls is not hammered.
+  const voting = Number(parts.value[2]) >= 3;
+  quickSince = voting ? quickSince || Date.now() : 0;
+  const quick = voting && Date.now() - quickSince < 8000;
+  timer = window.setTimeout(poll, quick ? 250 : 500);
+}
+
+const heightOf = (item: RoundState) => (item['height/round/step'] || '').split('/')[0] || '';
+// The vote set of the round a state is in.
+const setOf = (item: RoundState) => {
+  const current = Number((item['height/round/step'] || '').split('/')[1] || 0);
+  return item.height_vote_set?.find((set) => set.round === current) || null;
+};
+
+function start() {
+  window.clearTimeout(timer);
+  run++;
+  failures = 0;
+  state.value = 'reading';
+  round.value = null;
+  kept.value = null;
+  shownRound.value = null;
+  quickSince = 0;
+  endpoint.value = endpoints.value[0] || '';
+  if (!endpoint.value) {
+    state.value = 'refused';
+    return;
+  }
+  poll();
+}
+watch(() => props.chain, start);
+onMounted(start);
 onUnmounted(() => {
-  clearTime();
-  loading = false;
+  window.clearTimeout(timer);
+  run++;
 });
 
-function clearTime() {
-  clearInterval(timer);
-  timer = null;
-}
-const newTime = computed(() => {
-  return format.toDay(updatetime.value, 'time');
-});
+/* ---------- who the votes belong to ---------- */
 
-const vals = computed(() => {
-  return validatorsData.value.map((x: any) => {
-    const x2 = x;
-    // @ts-ignore
-    x2.hex = consensusPubkeyToHexAddress(x.consensus_pubkey);
-    return x2;
-  });
-});
-
-function showName(i: number, text: string) {
-  if (text === 'nil-Vote') {
-    // @ts-ignore
-    if (positions.value?.[i]?.address) {
-      const val = vals.value.find(
-        // @ts-ignore
-        (x) => x.hex === positions.value?.[i]?.address
-      );
-      return val?.description?.moniker || i;
+// The addresses of the validator set in the order votes are counted in: by voting power, largest first. The lane's
+// API carries the same order as its RPC nodes.
+const order = ref<string[]>([]);
+watch(
+  () => props.chain,
+  async (chain) => {
+    order.value = [];
+    try {
+      const page = await base.fetchLatestValidators();
+      if (chain === props.chain) order.value = (page?.validators || []).map((item) => item.address);
+    } catch (error) {
+      // Votes stay numbered by position until the API answers.
     }
-    return i;
-  }
-  // const txt = text.substring(text.indexOf(':') + 1, text.indexOf(' '));
-  // const sig = text.split(' ');
-  // // @ts-ignore
-  // const val = validators.value.find((x) => x?.hex?.startsWith(txt));
-  // return `${val?.description?.moniker || txt} - ${sig[2]}`;
-}
-function color(i: number, txt: string) {
-  if (i === roundState.value?.proposer?.index) {
-    return txt === 'nil-Vote' ? 'warning' : 'primary';
-  }
-  return txt === 'nil-Vote' ? 'gray-700' : 'success';
-}
-async function onChange() {
-  if (loading) return;
-  loading = true;
-  httpstatus.value = 200;
-  httpStatusText.value = '';
-  roundState.value = {};
-  clearTime();
-  try {
-    await fetchPosition();
-    update();
-    timer = setInterval(() => {
-      update();
-    }, Math.round(baseStore.blocktime / 2));
-  } finally {
-    loading = false;
-  }
-}
+  },
+  { immediate: true },
+);
+const inOrder = computed(() => order.value.map((address) => byConsensus(staking.validators, address)));
+const proposerOf = (item: RoundState | null) => active.value.find((v) => consensusHex(v) === item?.proposer?.address);
 
-async function fetchPosition() {
-  let dumpurl = rpc.value.replace('consensus_state', 'dump_consensus_state');
-  try {
-    const response = await fetch(dumpurl);
-    if (!response.ok) {
-      throw new Error(`HTTP error: ${response.status}`);
-    }
+/* ---------- the live round ---------- */
 
-    httpstatus.value = response.status;
-    httpStatusText.value = response.statusText;
+const parts = computed(() => (round.value?.['height/round/step'] || '').split('/'));
+const height = computed(() => parts.value[0] || '');
+const currentRound = computed(() => Number(parts.value[1] || 0));
+const step = computed(() => STEPS[parts.value[2]] || (parts.value[2] ? `Step ${parts.value[2]}` : '—'));
+const rounds = computed(() => round.value?.height_vote_set || []);
+// The live round's vote set, or the one chosen among the height's rounds.
+const shownRound = ref<number | null>(null);
+const live = computed(() => rounds.value.find((set) => set.round === (shownRound.value ?? currentRound.value)) || null);
+const onRound = (set: VoteSet) => (shownRound.value ?? currentRound.value) === set.round;
+const prevotePower = computed(() => powerOf(live.value?.prevotes_bit_array));
+const precommitPower = computed(() => powerOf(live.value?.precommits_bit_array));
 
-    const data = await response.json();
-    positions.value = data.result.round_state.validators.validators;
-  } catch (error) {
-    // @ts-ignore
-    httpstatus.value = error?.status || 500;
-    // @ts-ignore
-    httpStatusText.value = error?.message || 'Error';
-  }
+/* ---------- the round on show ---------- */
+
+// The live round while it has a vote in it or another of its rounds was chosen; otherwise the last one kept.
+const showingLive = computed(() => shownRound.value !== null || hasVotes(live.value) || !kept.value);
+const shownState = computed(() => (showingLive.value ? round.value : kept.value?.state) || null);
+const shown = computed(() => (showingLive.value ? live.value : kept.value?.set) || null);
+const shownHeight = computed(() => heightOf(shownState.value || ({} as RoundState)));
+const shownStep = computed(() => {
+  const number = (shownState.value?.['height/round/step'] || '').split('/')[2];
+  return STEPS[number] || (number ? `Step ${number}` : '—');
+});
+
+const rowsOf = (set: VoteSet | null) => {
+  if (!set) return [];
+  const precommits = set.precommits || [];
+  return (set.prevotes || []).map((vote, index) => ({
+    index,
+    validator: inOrder.value[index],
+    prevote: !!vote && vote !== NIL,
+    precommit: !!precommits[index] && precommits[index] !== NIL,
+  }));
+};
+const rows = computed(() => rowsOf(shown.value));
+const shownProposer = computed(() => proposerOf(shownState.value));
+
+// The voting power behind an array of votes, from the count its line ends with: "BA{7:xxxxxxx} 103630936/103630936 = 1.00".
+function powerOf(bitArray?: string): { voted: number; total: number } | null {
+  const match = /(\d+)\/(\d+)/.exec(bitArray || '');
+  return match ? { voted: Number(match[1]), total: Number(match[2]) } : null;
 }
+// That power as a percentage.
+const powerPct = (power: { voted: number; total: number } | null) => (power && power.total ? pct((power.voted / power.total) * 100, 0) : '');
+const shownPrevotePower = computed(() => powerOf(shown.value?.prevotes_bit_array));
+const shownPrecommitPower = computed(() => powerOf(shown.value?.precommits_bit_array));
 
-async function update() {
-  rate.value = '0%';
-  updatetime.value = new Date();
-  if (httpstatus.value === 200) {
-    fetch(rpc.value)
-      .then((data) => {
-        httpstatus.value = data.status;
-        httpStatusText.value = data.statusText;
-        return data.json();
-      })
-      .then((res) => {
-        roundState.value = res.result.round_state;
-        const raw = roundState?.value?.['height/round/step']?.split('/');
-        // eslint-disable-next-line prefer-destructuring
-        height.value = raw[0];
-        // eslint-disable-next-line prefer-destructuring
-        round.value = raw[1];
-        // eslint-disable-next-line prefer-destructuring
-        step.value = raw[2];
+/* ---------- the latest block, for when no node can be read ---------- */
 
-        // find the highest onboard rate
-        roundState.value?.height_vote_set?.forEach((element: any) => {
-          const rates = Number(element.prevotes_bit_array.substring(element.prevotes_bit_array.length - 4));
-          if (rates > 0) {
-            rate.value = `${(rates * 100).toFixed()}%`;
-          }
-        });
-      })
-      .catch((err) => {
-        httpstatus.value = 500;
-        httpStatusText.value = err;
-      });
-  }
-}
+const header = computed(() => base.latest?.block?.header);
+const blockProposer = computed(() => active.value.find((v) => consensusAddress(v) === header.value?.proposer_address));
+const signatures = computed(() => base.latest?.block?.last_commit?.signatures || []);
+const signed = computed(() => signatures.value.filter((s) => isCommit(s.block_id_flag)).length);
+const commitRows = computed(() =>
+  active.value.map((validator) => ({
+    validator,
+    signed: signatures.value.some((s) => s.validator_address === consensusAddress(validator) && isCommit(s.block_id_flag)),
+  })),
+);
+const host = computed(() => asked.value.replace(/^https?:\/\//, ''));
+
+const sub = computed(() => {
+  if (state.value === 'refused') return 'The lane’s RPC nodes are not letting this page read their round state. The latest block’s signatures are shown instead.';
+  return 'The round the lane is in, as its RPC node reports it. Voting lasts about half a second of each block, so the last round read with votes stays on show.';
+});
 </script>
-
-<template>
-  <div>
-    <!--  -->
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow">
-      <div class="form-control">
-        <label class="input-group input-group-md w-full flex">
-          <!-- <input
-            type="text"
-            placeholder="Button on both side"
-            class="input input-bordered input-md w-full"
-            v-model="rpc"
-          /> -->
-          <select v-model="rpc" class="select select-bordered w-full flex-1">
-            <option v-for="(item, index) in rpcList" :key="index">{{ item?.address }}/consensus_state</option>
-          </select>
-          <button class="btn btn-primary" @click="onChange">
-            {{ $t('consensus.monitor') }}
-          </button>
-        </label>
-      </div>
-      <div v-if="httpstatus !== 200" class="text-error mt-1">{{ httpstatus }}: {{ httpStatusText }}</div>
-    </div>
-    <!-- cards -->
-    <div class="mt-4" v-if="roundState['height/round/step']">
-      <div class="grid grid-cols-1 md:!grid-cols-4 auto-cols-auto gap-4 pb-4">
-        <div class="bg-base-100 px-4 py-3 rounded shadow flex justify-between items-center">
-          <div class="text-sm mb-1 flex flex-col truncate">
-            <h4 class="text-lg font-semibold text-main">{{ rate }}</h4>
-            <span class="text-md">{{ $t('consensus.onboard_rate') }}</span>
-          </div>
-          <div class="avatar placeholder">
-            <div class="bg-error/10 rounded-full w-12 h-12">
-              <span class="text-2xl text-error font-semibold">{{ $t('consensus.o') }}</span>
-            </div>
-          </div>
-        </div>
-        <!-- Height -->
-        <div class="bg-base-100 px-4 py-3 rounded shadow flex justify-between items-center">
-          <div class="text-sm mb-1 flex flex-col truncate">
-            <h4 class="text-lg font-semibold text-main">{{ height }}</h4>
-            <span class="text-md">{{ $t('account.height') }}</span>
-          </div>
-          <div class="avatar placeholder">
-            <div class="bg-success/10 rounded-full w-12 h-12">
-              <span class="text-2xl text-success font-semibold">{{ $t('consensus.h') }}</span>
-            </div>
-          </div>
-        </div>
-        <!-- Round -->
-        <div class="bg-base-100 px-4 py-3 rounded shadow flex justify-between items-center">
-          <div class="text-sm mb-1 flex flex-col truncate">
-            <h4 class="text-lg font-semibold text-main">{{ round }}</h4>
-            <span class="text-md">{{ $t('consensus.round') }}</span>
-          </div>
-          <div class="avatar placeholder">
-            <div class="bg-primary/10 rounded-full w-12 h-12">
-              <span class="text-2xl text-primary font-semibold">{{ $t('consensus.r') }}</span>
-            </div>
-          </div>
-        </div>
-        <!-- Step -->
-        <div class="bg-base-100 px-4 py-3 rounded shadow flex justify-between items-center">
-          <div class="text-sm mb-1 flex flex-col truncate">
-            <h4 class="text-lg font-semibold text-main">{{ step }}</h4>
-            <span class="text-md">{{ $t('consensus.step') }}</span>
-          </div>
-          <div class="avatar placeholder">
-            <div class="bg-info/10 rounded-full w-12 h-12">
-              <span class="text-2xl text-info font-semibold">{{ $t('consensus.s') }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-    <!-- update -->
-    <div class="bg-base-100 p-4 rounded shadow" v-if="roundState['height/round/step']">
-      <div class="flex flex-1 flex-col truncate">
-        <h2 class="text-sm card-title text-error mb-6">{{ $t('consensus.updated_at') }} {{ newTime || '' }}</h2>
-        <div v-for="item in roundState.height_vote_set" :key="item.round">
-          <div class="text-xs mb-1">
-            {{ $t('consensus.round') }}: {{ item.round }}
-          </div>
-          <div class="text-xs break-words">{{ item.prevotes_bit_array }}</div>
-
-          <div class="flex flex-rows flex-wrap py-6">
-            <div
-              class="w-48 rounded-3xl h-5 text-sm px-2 leading-5"
-              v-for="(pre, i) in item.prevotes"
-              :key="i"
-              size="sm"
-              style="margin: 2px"
-            >
-              <span class="flex flex-rows justify-between">
-                <span class="truncate">{{ showName(Number(i), 'nil-Vote') }} </span>
-                <span>
-                  <span
-                    class="tooltip"
-                    :data-tip="pre"
-                    :class="{
-                      'bg-success': String(pre).toLowerCase() !== 'nil-vote',
-                      'bg-error': String(pre).toLowerCase() === 'nil-vote',
-                    }"
-                    >&nbsp;</span
-                  >
-                  <span
-                    class="tooltip ml-1"
-                    :data-tip="item.precommits[i]"
-                    :class="{
-                      'bg-success': String(item.precommits[i]).toLowerCase() !== 'nil-vote',
-                      'bg-error': String(item.precommits[i]).toLowerCase() === 'nil-vote',
-                    }"
-                    >&nbsp;</span
-                  >
-                </span>
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="divider"></div>
-    </div>
-
-    <!-- alert-info -->
-    <div class="text-info bg-info/10 rounded shadow mt-4 alert-info">
-      <div class="drop-shadow-md px-4 pt-2 pb-2" style="box-shadow: rgba(0, 207, 232, 0.4) 0px 6px 15px -7px">
-        <h2 class="text-base font-semibold">{{ $t('consensus.tips') }}</h2>
-      </div>
-      <div class="px-4 py-4">
-        <ul style="list-style-type: disc" class="pl-8">
-          <li>
-            {{ $t('consensus.tips_description_1') }}
-          </li>
-          <li>
-            {{ $t('consensus.tips_description_2') }}
-          </li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</template>
 
 <route>
   {
     meta: {
-      i18n: 'consensus',
+      i18n: 'consensus'
     }
   }
 </route>
+
+<template>
+  <div>
+    <PageHead page="Consensus" :sub="sub">
+      <template #actions>
+        <span class="status" :class="state === 'live' ? 't-live' : state === 'refused' ? 'status--danger' : 'status--idle'">
+          <span class="led" :class="{ 'led--danger': state === 'refused', 'led--idle': state === 'reading' }"></span>
+          {{ state === 'live' ? 'Live' : state === 'reading' ? 'Reading' : 'No answer' }}
+        </span>
+        <button v-if="state === 'refused'" type="button" class="btn" @click="start"><Icon icon="mdi:refresh" class="text-base" />Try again</button>
+      </template>
+    </PageHead>
+
+    <div v-if="state === 'refused'" class="banner" role="status">
+      <span class="led led--danger"></span>
+      <div class="banner-body">
+        <strong>The lane’s RPC nodes do not answer this page.</strong>
+        <p>
+          The last one asked was <span class="mono">{{ host }}</span>. An RPC node lets a browser read it only when its
+          <code>cors_allowed_origins</code> holds this site. Until the lane’s nodes do, this page can show the latest block’s
+          signatures, which come from the lane’s API, and not the round being worked.
+        </p>
+      </div>
+    </div>
+
+    <template v-if="state !== 'refused' && round">
+      <dl class="readout">
+        <div>
+          <dt>Height / round</dt>
+          <dd class="lead">#{{ int(height) }} / {{ int(currentRound) }}</dd>
+        </div>
+        <div>
+          <dt>Step</dt>
+          <dd>{{ step }}</dd>
+        </div>
+        <div>
+          <dt>Proposer</dt>
+          <dd>
+            <RouterLink v-if="proposerOf(round)" :to="`/${chain}/staking/${proposerOf(round)?.operator_address}`">{{ proposerOf(round)?.description?.moniker }}</RouterLink>
+            <span v-else class="dim">Not chosen yet</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Prevotes</dt>
+          <dd>
+            {{ int(voted(live?.prevotes)) }}<small> of {{ int(live?.prevotes?.length) }}</small>
+            <small v-if="prevotePower"> · {{ powerPct(prevotePower) }} of power</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Precommits</dt>
+          <dd>
+            {{ int(voted(live?.precommits)) }}<small> of {{ int(live?.precommits?.length) }}</small>
+            <small v-if="precommitPower"> · {{ powerPct(precommitPower) }} of power</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Read</dt>
+          <dd>{{ ago(updated) }}<small> · {{ int(rounds.length) }} round{{ rounds.length === 1 ? '' : 's' }}</small></dd>
+        </div>
+      </dl>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Round {{ int(shown?.round) }}</h2>
+            <span class="meta mono">
+              Block #{{ int(shownHeight) }} · {{ host }}
+              <template v-if="!showingLive"> · as read {{ ago(kept?.at) }}</template>
+            </span>
+          </div>
+          <dl class="kv panel-b">
+            <dt>Step</dt>
+            <dd>{{ shownStep }}</dd>
+            <dt>Started</dt>
+            <dd v-if="shownState">{{ clock(shownState.start_time) }}<span class="dim"> · {{ ago(shownState.start_time) }}</span></dd>
+            <dd v-else class="dim">—</dd>
+            <dt>Prevotes</dt>
+            <dd>
+              <span class="bits" role="img" :aria-label="`${voted(shown?.prevotes)} of ${shown?.prevotes?.length} validators prevoted`">
+                <i v-for="(vote, i) in shown?.prevotes" :key="i" :class="{ 'is-set': vote && vote !== NIL }"></i>
+              </span>
+              <span class="num">{{ int(voted(shown?.prevotes)) }} of {{ int(shown?.prevotes?.length) }}</span>
+              <span v-if="shownPrevotePower" class="dim"> · {{ powerPct(shownPrevotePower) }} of power</span>
+            </dd>
+            <dt>Precommits</dt>
+            <dd>
+              <span class="bits" role="img" :aria-label="`${voted(shown?.precommits)} of ${shown?.precommits?.length} validators precommitted`">
+                <i v-for="(vote, i) in shown?.precommits" :key="i" :class="{ 'is-set': vote && vote !== NIL }"></i>
+              </span>
+              <span class="num">{{ int(voted(shown?.precommits)) }} of {{ int(shown?.precommits?.length) }}</span>
+              <span v-if="shownPrecommitPower" class="dim"> · {{ powerPct(shownPrecommitPower) }} of power</span>
+            </dd>
+            <dt>Proposal</dt>
+            <dd>
+              <span v-if="shownState?.proposal_block_hash" class="hash"><span>{{ shownState.proposal_block_hash }}</span></span>
+              <span v-else class="dim">No block proposed in this round</span>
+            </dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Votes by validator</h2>
+            <div v-if="showingLive && rounds.length > 1" class="seg" role="group" aria-label="Round">
+              <button v-for="set in rounds" :key="set.round" type="button" :aria-pressed="onRound(set)" @click="shownRound = set.round">
+                Round {{ int(set.round) }}<span class="count">{{ voted(set.prevotes) }}</span>
+              </button>
+            </div>
+            <span v-else class="meta">{{ showingLive ? 'Live' : 'Last round with votes' }}</span>
+          </div>
+          <ul v-if="rows.length" class="list">
+            <li v-for="row in rows" :key="row.index" class="li">
+              <ValidatorWho
+                v-if="row.validator"
+                :validator="row.validator"
+                :sub="row.validator.operator_address === shownProposer?.operator_address ? 'Proposer' : ''"
+              />
+              <span v-else class="who">
+                <span class="mg">{{ row.index + 1 }}</span>
+                <span class="who-text"><span class="who-name dim">Validator #{{ row.index + 1 }}</span></span>
+              </span>
+              <span class="li-side">
+                <span class="status" :class="row.prevote ? 't-live' : 'status--idle'"><span class="led" :class="{ 'led--idle': !row.prevote }"></span>Prevote</span>
+                <span class="status" :class="row.precommit ? 't-live' : 'status--idle'"><span class="led" :class="{ 'led--idle': !row.precommit }"></span>Precommit</span>
+              </span>
+            </li>
+          </ul>
+          <Empty v-else icon="mdi:vote-outline" title="No votes read yet">
+            The node has not reported a vote for this block. Voting lasts about half a second of each block, and the page
+            keeps the last round it read with one.
+          </Empty>
+          <div class="panel-f">
+            <span>Each validator answers a round with a prevote and then a precommit. More than two thirds of the voting power precommitting one block commits it.</span>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <template v-else-if="state === 'refused' && header">
+      <dl class="readout">
+        <div>
+          <dt>Latest block</dt>
+          <dd class="lead">#{{ int(header.height) }}</dd>
+        </div>
+        <div>
+          <dt>Proposer</dt>
+          <dd>
+            <RouterLink v-if="blockProposer" :to="`/${chain}/staking/${blockProposer.operator_address}`">{{ blockProposer.description?.moniker }}</RouterLink>
+            <span v-else class="dim">—</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Signatures</dt>
+          <dd>{{ int(signed) }}<small> of {{ int(signatures.length) }}</small></dd>
+        </div>
+        <div>
+          <dt>Block time</dt>
+          <dd>{{ ago(header.time) }}</dd>
+        </div>
+      </dl>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>Latest block</h2><span class="meta">From the lane’s API</span></div>
+          <dl class="kv panel-b">
+            <dt>Height</dt>
+            <dd><RouterLink class="id" :to="`/${chain}/block/${header.height}`">#{{ int(header.height) }}</RouterLink></dd>
+            <dt>Time</dt>
+            <dd>{{ clock(header.time) }}<span class="dim"> · {{ ago(header.time) }}</span></dd>
+            <dt>Proposer</dt>
+            <dd>{{ blockProposer?.description?.moniker || shortHash(header.proposer_address) }}</dd>
+            <dt>Block</dt>
+            <dd><span class="hash"><span>{{ base.latest?.block_id?.hash }}</span></span></dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Signatures by validator</h2><span class="meta">{{ signed }} of {{ signatures.length }} signed</span></div>
+          <ul v-if="commitRows.length" class="list">
+            <li v-for="row in commitRows" :key="row.validator.operator_address" class="li">
+              <ValidatorWho :validator="row.validator" />
+              <span class="li-side">
+                <span v-if="row.signed" class="status t-live"><span class="led"></span>Signed</span>
+                <span v-else class="status status--danger"><span class="led led--danger"></span>Missed</span>
+              </span>
+            </li>
+          </ul>
+          <Empty v-else icon="mdi:vote-outline" title="No validator set returned">
+            {{ signed }} of {{ signatures.length }} signatures are on the block. The lane’s API has not said which validator each belongs to.
+          </Empty>
+        </section>
+      </div>
+    </template>
+
+    <div v-else class="cols">
+      <section class="panel"><Empty icon="mdi:cube-outline" title="Waiting for the lane’s latest block…" /></section>
+    </div>
+  </div>
+</template>

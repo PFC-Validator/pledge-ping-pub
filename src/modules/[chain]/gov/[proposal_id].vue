@@ -1,402 +1,420 @@
-<script lang="ts" setup>
-import { computed } from '@vue/reactivity';
-import { MdEditor } from 'md-editor-v3';
-import ObjectElement from '@/components/dynamic/ObjectElement.vue';
-import { useBaseStore, useBlockchain, useFormatter, useGovStore, useStakingStore, useTxDialog } from '@/stores';
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { MdPreview } from 'md-editor-v3';
+import 'md-editor-v3/lib/preview.css';
+import { Icon } from '@iconify/vue';
+import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore } from '@/stores';
+import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, verdictOf, type Message } from '@/libs/gov';
+import { duration } from '@/libs/lanes';
+import { byOperator } from '@/libs/validators';
+import { ago, clock, int, pct, percent, short } from '@/libs/format';
 import { PageRequest, type GovProposal, type GovVote, type PaginatedProposalDeposit, type Pagination } from '@/types';
-import { ref, reactive } from 'vue';
-import Countdown from '@/components/Countdown.vue';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
-import { fromBech32, toHex } from '@cosmjs/encoding';
+import TallyBar from '@/components/TallyBar.vue';
+import ConnectButton from '@/components/ConnectButton.vue';
 
 const props = defineProps(['proposal_id', 'chain']);
-const proposal = ref({} as GovProposal);
+
+const gov = useGovStore();
+const staking = useStakingStore();
 const format = useFormatter();
-const store = useGovStore();
-const dialog = useTxDialog();
-const stakingStore = useStakingStore();
-const chainStore = useBlockchain();
+const base = useBaseStore();
+const wallet = useWalletStore();
 
-store.fetchProposal(props.proposal_id).then((res) => {
-  let proposalDetail = reactive(res.proposal);
-  // when status under the voting, final_tally_result are no data, should request fetchTally
-  if (res.proposal?.status === 'PROPOSAL_STATUS_VOTING_PERIOD') {
-    store.fetchTally(props.proposal_id).then((tallRes) => {
-      proposalDetail.final_tally_result = tallRes?.tally;
-    });
-  }
-  proposal.value = proposalDetail;
-  // load origin params if the proposal is param change
-  if (proposalDetail.content?.changes) {
-    proposalDetail.content?.changes.forEach((item) => {
-      chainStore.rpc.getParams(item.subspace, item.key).then((res) => {
-        if (proposal.value.content && res.param) {
-          if (proposal.value.content.current) {
-            proposal.value.content.current.push(res.param);
-          } else {
-            proposal.value.content.current = [res.param];
-          }
-        }
-      });
-    });
-  }
+const proposal = ref<GovProposal | null>(null);
+// The lane's API did not return it.
+const missing = ref(false);
+const deposits = ref<PaginatedProposalDeposit | null>(null);
+const votes = ref<GovVote[]>([]);
+const voteTotal = ref<string | undefined>();
+// The connected address's vote: undefined until it is known, null when it has not voted.
+const myVote = ref<GovVote | null | undefined>(undefined);
 
-  const msgType = proposalDetail.content?.['@type'] || '';
-  if (msgType.endsWith('MsgUpdateParams')) {
-    if (msgType.indexOf('staking') > -1) {
-      chainStore.rpc.getStakingParams().then((res) => {
-        addCurrentParams(res);
+/* ---------- what is derived from the proposal ---------- */
+
+const STATUS: Record<string, string> = {
+  PROPOSAL_STATUS_VOTING_PERIOD: 'Voting',
+  PROPOSAL_STATUS_PASSED: 'Passed',
+  PROPOSAL_STATUS_REJECTED: 'Rejected',
+  PROPOSAL_STATUS_DEPOSIT_PERIOD: 'In deposit',
+  PROPOSAL_STATUS_FAILED: 'Failed',
+};
+const voting = computed(() => proposal.value?.status === 'PROPOSAL_STATUS_VOTING_PERIOD');
+const passed = computed(() => proposal.value?.status === 'PROPOSAL_STATUS_PASSED');
+const rejected = computed(() => proposal.value?.status === 'PROPOSAL_STATUS_REJECTED');
+const statusLabel = computed(() => STATUS[proposal.value?.status || ''] || proposal.value?.status || 'Proposal');
+
+const thresholds = computed(() => ({
+  quorum: Number(gov.params.tally?.quorum || 0),
+  threshold: Number(gov.params.tally?.threshold || 0),
+  veto: Number(gov.params.tally?.veto_threshold || 0),
+}));
+const tally = computed(() => proposal.value?.final_tally_result as Record<string, string> | undefined);
+const shares = computed(() => sharesOf(tally.value));
+const voted = computed(() => {
+  const s = shares.value;
+  return s.yes + s.no + s.abstain + s.veto > 0;
+});
+const turnout = computed(() => turnoutOf(tally.value, staking.pool?.bonded_tokens));
+// The tokens cast in all, named as the lane names its staking token.
+const cast = computed(() => {
+  const counts = countsOf(tally.value);
+  const total = counts.yes + counts.no + counts.abstain + counts.veto;
+  const denom = staking.params.bond_denom;
+  return total && denom ? format.formatToken({ amount: String(Math.round(total)), denom }, true, '0,0.[0]a').toUpperCase() : '';
+});
+// A vote carrying more than the lane has bonded today was cast against a larger stake: no share of today's
+// stake can be given for it, so the amount alone is shown.
+const beyond = computed(() => turnout.value !== null && turnout.value > 100);
+const verdict = computed(() =>
+  thresholds.value.quorum ? verdictOf(tally.value, staking.pool?.bonded_tokens, thresholds.value, voting.value) : null,
+);
+const options = computed(() => [
+  { name: 'Yes', key: 'y', share: shares.value.yes },
+  { name: 'No', key: 'n', share: shares.value.no },
+  { name: 'Abstain', key: 'a', share: shares.value.abstain },
+  { name: 'No with veto', key: 'v', share: shares.value.veto },
+]);
+
+const summary = computed(() =>
+  format.multiLine(proposal.value?.summary || proposal.value?.content?.description || ''),
+);
+const deposit = computed(() =>
+  proposal.value?.total_deposit ? format.formatTokens(proposal.value.total_deposit, false, '0,0') : '',
+);
+// This chain's API names two fields the type does not carry.
+const extra = computed(() => proposal.value as (GovProposal & { expedited?: boolean; proposer?: string }) | null);
+const expedited = computed(() => !!extra.value?.expedited);
+const proposer = computed(() => extra.value?.proposer || '');
+
+/* ---------- messages ---------- */
+
+// The fields that say what a message does: its addresses, amounts and targets, but not its type or anything long.
+function linesOf(message: Message): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  for (const [key, value] of Object.entries(message)) {
+    if (key === '@type') continue;
+    if (Array.isArray(value) && value.length && typeof value[0] === 'object' && 'denom' in (value[0] as object)) {
+      out.push({ label: key, value: format.formatTokens(value as { denom: string; amount: string }[]) });
+    } else if (key === 'plan' && value && typeof value === 'object') {
+      const plan = value as { name?: string; height?: string; time?: string };
+      out.push({
+        label: 'upgrade plan',
+        value: `${plan.name || ''} at height ${plan.height ? int(plan.height) : '—'}${plan.time ? `, or at ${clock(plan.time)}` : ''}`,
       });
-    } else if (msgType.indexOf('gov') > -1) {
-      chainStore.rpc.getGovParamsVoting().then((res) => {
-        addCurrentParams(res);
-      });
-    } else if (msgType.indexOf('distribution') > -1) {
-      chainStore.rpc.getDistributionParams().then((res) => {
-        addCurrentParams(res);
-      });
-    } else if (msgType.indexOf('slashing') > -1) {
-      chainStore.rpc.getSlashingParams().then((res) => {
-        addCurrentParams(res);
-      });
+    } else if (Array.isArray(value)) {
+      if (value.length) out.push({ label: key, value: `${value.length} ${key}` });
+    } else if ((typeof value === 'string' || typeof value === 'number') && String(value)) {
+      out.push({ label: key, value: String(value) });
     }
   }
-});
-
-function addCurrentParams(res: any) {
-  if (proposal.value.content && res.params) {
-    proposal.value.content.params = [proposal.value.content?.params];
-    proposal.value.content.current = [res.params];
-  }
-}
-const color = computed(() => {
-  if (proposal.value.status === 'PROPOSAL_STATUS_PASSED') {
-    return 'success';
-  } else if (proposal.value.status === 'PROPOSAL_STATUS_REJECTED') {
-    return 'error';
-  }
-  return '';
-});
-const status = computed(() => {
-  if (proposal.value.status) {
-    return proposal.value.status.replace('PROPOSAL_STATUS_', '');
-  }
-  return '';
-});
-
-const deposit = ref({} as PaginatedProposalDeposit);
-store.fetchProposalDeposits(props.proposal_id).then((x) => (deposit.value = x));
-
-const votes = ref({} as GovVote[]);
-const pageRequest = ref(new PageRequest());
-const pageResponse = ref({} as Pagination);
-
-store.fetchProposalVotes(props.proposal_id).then((x) => {
-  votes.value = x.votes;
-  pageResponse.value = x.pagination;
-});
-
-function shortTime(v: string) {
-  if (v) {
-    return format.toDay(v, 'from');
-  }
-  return '';
+  return out.slice(0, 4);
 }
 
-const votingCountdown = computed((): number => {
-  const now = new Date();
-  const end = new Date(proposal.value.voting_end_time);
-  return end.getTime() - now.getTime();
+// A software upgrade the proposal schedules, for the timeline.
+const plan = computed(() => {
+  for (const message of messagesOf(proposal.value || undefined)) {
+    const candidate = message.plan as { name?: string; height?: string; time?: string } | undefined;
+    if (candidate) return candidate;
+  }
+  return null;
+});
+const planAhead = computed(() => {
+  const height = Number(plan.value?.height || 0);
+  const head = Number(base.latest?.block?.header?.height || 0);
+  return height > head && base.blocktime > 0 ? duration((height - head) * base.blocktime) : '';
 });
 
-const upgradeCountdown = computed((): number => {
-  const height = Number(proposal.value.content?.plan?.height || 0);
-  if (height > 0) {
-    const base = useBaseStore();
-    const current = Number(base.latest?.block?.header?.height || 0);
-    return (
-      (height - current) * Number((base.blocktime / 1000).toFixed()) * 1000
-    );
-  }
-  const now = new Date();
-  const end = new Date(proposal.value.content?.plan?.time || '');
-  return end.getTime() - now.getTime();
-});
+/* ---------- timeline ---------- */
 
-const total = computed(() => {
-  const tally = proposal.value.final_tally_result;
-  let sum = 0;
-  if (tally) {
-    sum += Number(tally.abstain || 0);
-    sum += Number(tally.yes || 0);
-    sum += Number(tally.no || 0);
-    sum += Number(tally.no_with_veto || 0);
-  }
-  return sum;
-});
-
-const turnout = computed(() => {
-  if (total.value > 0) {
-    const bonded = stakingStore.pool?.bonded_tokens || '1';
-    return format.percent(total.value / Number(bonded));
-  }
-  return 0;
-});
-
-const yes = computed(() => {
-  if (total.value > 0) {
-    const yes = proposal.value?.final_tally_result?.yes || 0;
-    return format.percent(Number(yes) / total.value);
-  }
-  return 0;
-});
-
-const no = computed(() => {
-  if (total.value > 0) {
-    const value = proposal.value?.final_tally_result?.no || 0;
-    return format.percent(Number(value) / total.value);
-  }
-  return 0;
-});
-
-const veto = computed(() => {
-  if (total.value > 0) {
-    const value = proposal.value?.final_tally_result?.no_with_veto || 0;
-    return format.percent(Number(value) / total.value);
-  }
-  return 0;
-});
-
-const abstain = computed(() => {
-  if (total.value > 0) {
-    const value = proposal.value?.final_tally_result?.abstain || 0;
-    return format.percent(Number(value) / total.value);
-  }
-  return 0;
-});
-const processList = computed(() => {
-  return [
-    { name: 'Turnout', value: turnout.value, class: 'bg-info' },
-    { name: 'Yes', value: yes.value, class: 'bg-success' },
-    { name: 'No', value: no.value, class: 'bg-error' },
-    { name: 'No With Veto', value: veto.value, class: 'bg-red-800' },
-    { name: 'Abstain', value: abstain.value, class: 'bg-warning' },
+const timeline = computed(() => {
+  const p = proposal.value;
+  if (!p) return [];
+  const steps = [
+    { title: 'Submitted', sub: clock(p.submit_time), state: 'is-done' },
+    { title: 'Voting opened', sub: clock(p.voting_start_time), state: 'is-done' },
   ];
+  steps.push({
+    title: voting.value ? 'Voting ends' : 'Voting ended',
+    sub: `${clock(p.voting_end_time)}${voting.value ? ` · in ${ago(p.voting_end_time).replace(/^in /, '')}` : ''}`,
+    state: voting.value ? 'is-now' : 'is-done',
+  });
+  if (plan.value?.height) {
+    steps.push({
+      title: `Upgrade: ${plan.value.name || 'scheduled'}`,
+      sub: plan.value.time ? clock(plan.value.time) : `at height ${int(plan.value.height)}${planAhead.value ? ` · about ${planAhead.value} after the latest block` : ''}`,
+      state: plan.value.time || Number(plan.value.height) <= Number(base.latest?.block?.header?.height || 0) ? 'is-done' : 'is-next',
+    });
+  }
+  return steps;
 });
 
-function showValidatorName(voter: string) {
+/* ---------- votes ---------- */
+
+const optionOf = (vote: GovVote) =>
+  vote.options?.length
+    ? vote.options.map((x) => `${x.option.replace('VOTE_OPTION_', '').replace(/_/g, ' ')} ${pct(Number(x.weight) * 100, 1)}`).join(', ')
+    : String(vote.option || '').replace('VOTE_OPTION_', '').replace(/_/g, ' ');
+
+const votePage = new PageRequest();
+function loadVotes(page: number) {
+  const mine = run;
+  const id = props.proposal_id;
+  votePage.setPage(page);
+  gov
+    .fetchProposalVotes(id, votePage)
+    .then((x) => {
+      if (mine !== run) return;
+      votes.value = x.votes || [];
+      voteTotal.value = x.pagination?.total;
+    })
+    .catch(() => {
+      // Without the list the panel says the votes were not returned.
+    });
+}
+
+async function loadMyVote() {
+  const mine = run;
+  const id = props.proposal_id;
+  const voter = wallet.currentAddress;
+  myVote.value = undefined;
+  if (!voter) return;
   try {
-    const { data } = fromBech32(voter);
-    const hex = toHex(data);
-    const v = stakingStore.validators.find((x) => toHex(fromBech32(x.operator_address).data) === hex);
-    return v ? v.description.moniker : voter;
-  } catch (e) {
-    return voter;
+    const res = await gov.fetchProposalVotesVoter(id, voter);
+    if (mine === run) myVote.value = res?.vote || null;
+  } catch (error) {
+    // The API answers an address that has not voted with an error.
+    if (mine === run) myVote.value = null;
   }
 }
+watch(() => wallet.currentAddress, loadMyVote);
 
-function pageload(p: number) {
-  pageRequest.value.setPage(p);
-  store.fetchProposalVotes(props.proposal_id, pageRequest.value).then((x) => {
-    votes.value = x.votes;
-    pageResponse.value = x.pagination;
-  });
+/* ---------- loading ---------- */
+
+// Everything on this page is read for one proposal. Opening another while this one is still loading abandons the
+// earlier read.
+let run = 0;
+function load() {
+  const mine = ++run;
+  const id = props.proposal_id;
+  proposal.value = null;
+  missing.value = false;
+  deposits.value = null;
+  votes.value = [];
+  voteTotal.value = undefined;
+  if (!id) return;
+
+  gov
+    .fetchProposal(id)
+    .then(async (res) => {
+      if (mine !== run) return;
+      const detail = { ...res.proposal };
+      // A proposal in voting carries no tally of its own. Its running tally is a document of its own.
+      if (detail.status === 'PROPOSAL_STATUS_VOTING_PERIOD') {
+        try {
+          if (mine === run) detail.final_tally_result = (await gov.fetchTally(id))?.tally;
+        } catch (error) {
+          // Shown without its tally.
+        }
+      }
+      if (mine === run) proposal.value = detail;
+    })
+    .catch(() => {
+      if (mine === run) missing.value = true;
+    });
+
+  gov
+    .fetchProposalDeposits(id)
+    .then((x) => {
+      if (mine === run) deposits.value = x;
+    })
+    .catch(() => {
+      // The deposit is then left out.
+    });
+
+  loadVotes(1);
+  loadMyVote();
 }
 
-function metaItem(metadata: string | undefined): { title: string; summary: string } {
-  if (!metadata) {
-    return { title: '', summary: '' };
-  } else if (metadata.startsWith('{') && metadata.endsWith('}')) {
-    return JSON.parse(metadata);
-  }
-  return { title: metadata, summary: '' };
-}
+watch(() => props.proposal_id, load, { immediate: true });
+watch(() => props.chain, load);
+
+const voters = computed(() => deposits.value?.deposits?.length);
 </script>
+
 
 <template>
   <div>
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2
-        class="card-title flex flex-col md:!justify-between md:!flex-row mb-2"
-      >
-        <p class="truncate w-full">
-          {{ proposal_id }}. {{ proposal.title }}
-        </p>
-        <div
-          class="badge badge-ghost"
-          :class="color === 'success' ? 'text-yes' : color === 'error' ? 'text-no' : 'text-info'"
-        >
-          {{ status }}
-        </div>
-      </h2>
-      <div class="">
-        <ObjectElement :value="proposal.content" />
-      </div>
-      <div v-if="proposal.summary">
-        <MdEditor
-          :model-value="
-            format.multiLine(
-              proposal.summary
-            )
-          "
-          previewOnly
-          class="md-editor-recover"
-        ></MdEditor>
-      </div>
+    <PageHead>
+      <template #default>
+        <span class="status" :class="{ 'status--danger': rejected, 'status--idle': !voting && !passed && !rejected }">
+          <span class="led" :class="{ 'led--danger': rejected, 'led--idle': !voting && !passed && !rejected }"></span>
+          {{ proposal ? statusLabel : 'Proposal' }}
+        </span>
+        <span class="dim">#{{ proposal_id }}</span>
+      </template>
+      <template #sub>{{ proposal?.title || proposal?.content?.title || 'Proposal' }}</template>
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/gov`">
+          <Icon icon="mdi:arrow-left" class="text-base" />All proposals
+        </RouterLink>
+      </template>
+    </PageHead>
+
+    <div v-if="missing" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:ballot-recount-outline" title="Proposal not returned">
+          This lane’s API did not return proposal #{{ proposal_id }}. It may belong to another lane, or the lane may not be
+          answering.
+          <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/gov`">All proposals</RouterLink></template>
+        </Empty>
+      </section>
     </div>
-    <!-- grid lg:!!grid-cols-3 auto-rows-max-->
-    <!-- flex-col lg:!!flex-row flex -->
-    <div class="gap-4 mb-4 grid lg:!!grid-cols-3 auto-rows-max">
-      <!-- flex-1 -->
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow">
-        <h2 class="card-title mb-1">{{ $t('gov.tally') }}</h2>
-        <div class="mb-1" v-for="(item, index) of processList" :key="index">
-          <label class="block text-sm mb-1">{{ item.name }}</label>
-          <div class="h-5 w-full relative">
-            <div class="absolute inset-x-0 inset-y-0 w-full opacity-10 rounded-sm" :class="`${item.class}`"></div>
-            <div
-              class="absolute inset-x-0 inset-y-0 rounded-sm"
-              :class="`${item.class}`"
-              :style="`width: ${item.value === '-' || item.value === 'NaN%' ? '0%' : item.value}`"
-            ></div>
-            <p
-              class="absolute inset-x-0 inset-y-0 text-center text-sm text-base-content flex items-center justify-center"
-            >
-              {{ item.value }}
+
+    <div v-else-if="proposal" class="cols cols-split">
+      <div class="vstack">
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Summary</h2>
+            <span class="chip">{{ typeOf(proposal) || 'Proposal' }}</span>
+          </div>
+          <div class="panel-b">
+            <MdPreview v-if="summary" :model-value="summary" :theme="base.theme || 'dark'" class="markdown" />
+            <p v-else class="muted">The proposal carries no summary on this lane.</p>
+            <dl class="kv" style="margin-top: 12px">
+              <dt>Submitted</dt>
+              <dd>{{ clock(proposal.submit_time) }}</dd>
+              <dt>Deposit</dt>
+              <dd>{{ deposit || '—' }}<span v-if="voters" class="dim"> · from {{ voters }} depositor{{ voters === 1 ? '' : 's' }}</span></dd>
+              <dt>Proposer</dt>
+              <dd>
+                <RouterLink v-if="proposer" class="id" :to="`/${chain}/account/${proposer}`">{{ proposer }}</RouterLink>
+                <span v-else class="dim">Not returned</span>
+              </dd>
+              <dt>Vote</dt>
+              <dd>{{ expedited ? 'Expedited' : 'Regular' }}<template v-if="thresholds.threshold"> · passes above {{ percent(thresholds.threshold) }} yes</template></dd>
+            </dl>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Messages</h2><span class="meta">{{ messagesOf(proposal).length }}</span></div>
+          <ul v-if="messagesOf(proposal).length" class="list">
+            <li v-for="(message, i) in messagesOf(proposal)" :key="i" class="li">
+              <span class="li-main">
+                <span class="li-title"><span class="chip">{{ message['@type'].split('.').pop()?.replace(/^Msg/, '') }}</span></span>
+                <span v-for="line in linesOf(message)" :key="line.label" class="li-sub li-sub--wrap">
+                  <span class="dim">{{ line.label }}:</span> <span class="mono">{{ line.value }}</span>
+                </span>
+              </span>
+            </li>
+          </ul>
+          <Empty v-else icon="mdi:code-braces" title="No messages carried" />
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><h2>Timeline</h2></div>
+          <div class="panel-b">
+            <div class="tline">
+              <div v-for="step in timeline" :key="step.title" class="tstep" :class="step.state">
+                <span class="tstep-dot"></span>
+                <div>
+                  <div class="tstep-title">{{ step.title }}</div>
+                  <div class="tstep-sub">{{ step.sub }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="vstack">
+        <section class="panel">
+          <div class="panel-h"><h2>Tally</h2><span class="meta">{{ voting ? 'running' : 'final' }}</span></div>
+          <template v-if="voted">
+            <ul class="list list--bleed-c panel-b--flush" style="padding: 14px 0 4px">
+              <li v-for="option in options" :key="option.name" class="li">
+                <span class="li-main">
+                  <span class="li-title">{{ option.name }}</span>
+                  <span class="bar bar--full"><i :class="option.key" :style="{ width: `${option.share}%` }"></i></span>
+                </span>
+                <span class="li-side num">{{ pct(option.share) }}</span>
+              </li>
+            </ul>
+            <div class="panel-b" style="padding-top: 0">
+              <dl class="kv">
+                <dt>Turnout</dt>
+                <dd>
+                  <template v-if="turnout === null">—</template>
+                  <template v-else-if="beyond">{{ cast || '—' }}<span class="dim"> voted in all</span></template>
+                  <template v-else>{{ pct(turnout) }}<span v-if="thresholds.quorum" class="dim"> of bonded · quorum {{ percent(thresholds.quorum) }}</span></template>
+                </dd>
+              </dl>
+              <p class="note">
+                <template v-if="thresholds.veto">Passes above {{ percent(thresholds.threshold) }} yes and at or below {{ percent(thresholds.veto) }} veto, once {{ percent(thresholds.quorum) }} of the bonded tokens has voted. </template>
+                <template v-if="beyond">More was cast than the lane has bonded today: the vote was taken against a larger stake, so no share of today’s stake is given. </template>
+                <template v-if="verdict"><span :class="{ 't-live': verdict.includes('meets every threshold') || verdict.includes('passes the vote'), 't-danger': verdict.includes('fails') || verdict.includes('fell short') }">{{ verdict }}</span></template>
+              </p>
+            </div>
+          </template>
+          <Empty v-else icon="mdi:vote-outline" :title="voting ? 'No votes cast yet' : 'No tally carried'">
+            <template v-if="voting">Nobody has voted on this proposal so far.</template>
+            <template v-else>This lane carries the proposal without a tally of its votes.</template>
+          </Empty>
+        </section>
+
+        <section v-if="voting" class="panel">
+          <div class="panel-h"><h2>Your vote</h2></div>
+          <div v-if="wallet.currentAddress && myVote" class="panel-b">
+            <p>
+              This address voted <span class="chip chip--live">{{ optionOf(myVote) }}</span>
             </p>
+            <p class="note">Votes are cast from a wallet. This explorer reads them and asks for no signature.</p>
           </div>
-        </div>
-        <div class="mt-6 grid grid-cols-2">
-          <label
-            for="vote"
-            class="btn btn-primary float-right btn-sm mx-1"
-            @click="dialog.open('vote', { proposal_id })"
-            >{{ $t('gov.btn_vote') }}</label
-          >
-          <label
-            for="deposit"
-            class="btn btn-primary float-right btn-sm mx-1"
-            @click="dialog.open('deposit', { proposal_id })"
-            >{{ $t('gov.btn_deposit') }}</label
-          >
-        </div>
-      </div>
+          <div v-else-if="wallet.currentAddress" class="panel-b">
+            <Empty icon="mdi:vote-outline" :title="myVote === null ? 'Not voted from this address' : 'Reading the vote…'" />
+          </div>
+          <div v-else class="panel-b">
+            <Empty icon="mdi:wallet-outline" title="Connect Keplr to see your vote">
+              The vote of your address on this proposal is read from this lane.
+              <template #action><ConnectButton /></template>
+            </Empty>
+          </div>
+        </section>
 
-      <div class="bg-base-100 px-4 pt-3 pb-5 rounded shadow lg:!!col-span-2">
-        <h2 class="card-title">{{ $t('gov.timeline') }}</h2>
-
-        <div class="px-1">
-          <div class="flex items-center mb-4 mt-2">
-            <div class="w-2 h-2 rounded-full bg-error mr-3"></div>
-            <div class="text-base flex-1 text-main">
-              {{ $t('gov.submit_at') }}:
-              {{ format.toDay(proposal.submit_time) }}
-            </div>
-            <div class="text-sm">{{ shortTime(proposal.submit_time) }}</div>
+        <section class="panel">
+          <div class="panel-h"><h2>Votes</h2><span class="meta">{{ int(voteTotal) }}</span></div>
+          <Empty v-if="!votes.length" icon="mdi:vote-outline" title="No votes returned">
+            {{ voteTotal ? 'This page of the list is empty.' : 'The lane’s API has returned no vote for this proposal.' }}
+          </Empty>
+          <div v-else class="tscroll">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">Voter</th>
+                  <th scope="col">Option</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="vote in votes" :key="vote.voter">
+                  <td>
+                    <RouterLink v-if="byOperator(staking.validators, vote.voter)" class="id" :to="`/${chain}/staking/${vote.voter}`">{{ byOperator(staking.validators, vote.voter)?.description?.moniker }}</RouterLink>
+                    <RouterLink v-else class="id" :to="`/${chain}/account/${vote.voter}`" :title="vote.voter">{{ short(vote.voter) }}</RouterLink>
+                  </td>
+                  <td class="num">{{ optionOf(vote) }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div class="flex items-center mb-4">
-            <div class="w-2 h-2 rounded-full bg-primary mr-3"></div>
-            <div class="text-base flex-1 text-main">
-              {{ $t('gov.deposited_at') }}:
-              {{
-                format.toDay(
-                  proposal.status === 'PROPOSAL_STATUS_DEPOSIT_PERIOD'
-                    ? proposal.deposit_end_time
-                    : proposal.voting_start_time
-                )
-              }}
-            </div>
-            <div class="text-sm">
-              {{
-                shortTime(
-                  proposal.status === 'PROPOSAL_STATUS_DEPOSIT_PERIOD'
-                    ? proposal.deposit_end_time
-                    : proposal.voting_start_time
-                )
-              }}
-            </div>
-          </div>
-          <div class="mb-4">
-            <div class="flex items-center">
-              <div class="w-2 h-2 rounded-full bg-yes mr-3"></div>
-              <div class="text-base flex-1 text-main">
-                {{ $t('gov.vote_start_from') }}
-                {{ format.toDay(proposal.voting_start_time) }}
-              </div>
-              <div class="text-sm">
-                {{ shortTime(proposal.voting_start_time) }}
-              </div>
-            </div>
-            <div class="pl-5 text-sm mt-2">
-              <Countdown :time="votingCountdown" />
-            </div>
-          </div>
-          <div>
-            <div class="flex items-center mb-1">
-              <div class="w-2 h-2 rounded-full bg-success mr-3"></div>
-              <div class="text-base flex-1 text-main">
-                {{ $t('gov.vote_end') }}
-                {{ format.toDay(proposal.voting_end_time) }}
-              </div>
-              <div class="text-sm">
-                {{ shortTime(proposal.voting_end_time) }}
-              </div>
-            </div>
-            <div class="pl-5 text-sm">
-              {{ $t('gov.current_status') }}:
-              {{ $t(`gov.proposal_statuses.${proposal.status}`) }}
-            </div>
-          </div>
-
-          <div class="mt-4" v-if="proposal?.content?.['@type']?.endsWith('SoftwareUpgradeProposal')">
-            <div class="flex items-center">
-              <div class="w-2 h-2 rounded-full bg-warning mr-3"></div>
-              <div class="text-base flex-1 text-main">
-                {{ $t('gov.upgrade_plan') }}:
-                <span v-if="Number(proposal.content?.plan?.height || '0') > 0"> (EST)</span>
-                <span v-else>{{ format.toDay(proposal.content?.plan?.time) }}</span>
-              </div>
-              <div class="text-sm">
-                {{ shortTime(proposal.voting_end_time) }}
-              </div>
-            </div>
-            <div class="pl-5 text-sm mt-2">
-              <Countdown :time="upgradeCountdown" />
-            </div>
-          </div>
-        </div>
+          <PaginationBar :total="voteTotal" :limit="votePage.limit" :callback="loadVotes" />
+        </section>
       </div>
     </div>
 
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title">{{ $t('gov.votes') }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table w-full table-zebra">
-          <tbody>
-            <tr v-for="(item, index) of votes" :key="index">
-              <td class="py-2 text-sm">{{ showValidatorName(item.voter) }}</td>
-              <td
-                v-if="item.option && item.option !== 'VOTE_OPTION_UNSPECIFIED'"
-                class="py-2 text-sm"
-                :class="{
-                  'text-yes': item.option === 'VOTE_OPTION_YES',
-                  'text-base-content/60': item.option === 'VOTE_OPTION_ABSTAIN',
-                }"
-              >
-                {{ String(item.option).replace('VOTE_OPTION_', '') }}
-              </td>
-              <td v-if="item.options" class="py-2 text-sm">
-                {{
-                  item.options
-                    .map((x) => `${x.option.replace('VOTE_OPTION_', '')}:${format.percent(x.weight)}`)
-                    .join(', ')
-                }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <PaginationBar :limit="pageRequest.limit" :total="pageResponse.total" :callback="pageload" />
-      </div>
+    <div v-else class="cols">
+      <section class="panel"><Empty icon="mdi:ballot-recount-outline" title="Reading the proposal…" /></section>
     </div>
   </div>
 </template>

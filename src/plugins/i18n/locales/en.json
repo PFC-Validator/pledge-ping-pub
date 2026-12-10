@@ -1,7 +1,9 @@
 {
   "module": {
+    "overview": "Overview",
     "dashboard": "Dashboard",
     "blocks": "Blocks",
+    "treasury": "Treasury",
     "staking": "Staking",
     "governance": "Governance",
     "parameters": "Parameters",

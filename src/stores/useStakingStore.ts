@@ -8,13 +8,13 @@ import {
   consensusPubkeyToHexAddress,
   pubKeyToValcons,
   valconsToBase64,
+  decodeAddress,
 } from '@/libs';
 import {
   toHex,
   fromBase64,
   toBase64,
   fromHex,
-  fromBech32,
 } from '@cosmjs/encoding';
 import { useBaseStore } from './useBaseStore';
 
@@ -60,12 +60,17 @@ export const useStakingStore = defineStore('stakingStore', {
       return get(`https://keybase.io/_/api/1.0/user/lookup.json?key_suffix=${identity}&fields=pictures`);
     },
     async fetchParams() {
-      const response = await this.blockchain.rpc?.getStakingParams();
+      const client = this.blockchain.rpc;
+      const response = await client?.getStakingParams();
+      // The lane, or its endpoint, was changed while these were being read: what answered is another's.
+      if (client !== this.blockchain.rpc) return this.params;
       if (response?.params) this.params = response.params;
       return this.params;
     },
     async fetchPool() {
-      const response = await this.blockchain.rpc?.getStakingPool();
+      const client = this.blockchain.rpc;
+      const response = await client?.getStakingPool();
+      if (client !== this.blockchain.rpc) return;
       if (response) {
         this.pool = response.pool;
       }
@@ -78,6 +83,21 @@ export const useStakingStore = defineStore('stakingStore', {
     },
     async fetchUnbondingValdiators() {
       return this.fetchValidators('BOND_STATUS_UNBONDING');
+    },
+    // Blocks each validator missed in the slashing window, by the address it signs with. The slashing module
+    // names a validator by a bech32 consensus address, which is kept as the base64 form a block carries.
+    async fetchMissedBlocks(): Promise<Record<string, number>> {
+      const res = await this.blockchain.rpc?.getSlashingSigningInfos();
+      const missed: Record<string, number> = {};
+      (res?.info || []).forEach((info) => {
+        try {
+          const key = info.address.includes('=') ? info.address : valconsToBase64(info.address);
+          missed[key] = Number(info.missed_blocks_counter || 0);
+        } catch (error) {
+          // An address that does not decode belongs to no validator shown here.
+        }
+      });
+      return missed;
     },
     async fetchValidator(validatorAddr: string) {
       return this.blockchain.rpc.getStakingValidator(validatorAddr);
@@ -142,15 +162,17 @@ export const useStakingStore = defineStore('stakingStore', {
     async fetchAllKeyRotation(chain_id: string) {
       let vs = [];
       for (const val of this.validators) {
-        const { prefix } = fromBech32(val.operator_address);
+        const { prefix } = decodeAddress(val.operator_address);
         const cons = pubKeyToValcons(val.consensus_pubkey, prefix.replace('valoper', 'valcons'));
         vs.push(cons);
       }
     },
     async fetchValidators(status: string, limit = 300) {
-      return this.blockchain.rpc?.getStakingValidators(status, limit).then((res) => {
+      const client = this.blockchain.rpc;
+      return client?.getStakingValidators(status, limit).then((res) => {
         const vals = res.validators.sort((a, b) => Number(b.delegator_shares) - Number(a.delegator_shares));
-        if (status === 'BOND_STATUS_BONDED') {
+        // The lane, or its endpoint, was changed while the list was being read: what answered is another's.
+        if (status === 'BOND_STATUS_BONDED' && client === this.blockchain.rpc) {
           this.validators = vals;
         }
         return vals;

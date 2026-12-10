@@ -2,6 +2,7 @@
   "module": {
     "dashboard": "Panel de control",
     "blocks": "Bloques",
+    "treasury": "Tesorería",
     "staking": "Staking",
     "governance": "Gobernanza",
     "parameters": "Parámetros",

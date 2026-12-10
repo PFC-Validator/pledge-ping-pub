@@ -1,426 +1,185 @@
 <script lang="ts" setup>
-import { useBaseStore, useBlockchain, useFormatter, useMintStore, useStakingStore, useTxDialog } from '@/stores';
-import { computed } from '@vue/reactivity';
-import { onMounted, ref } from 'vue';
-import { Icon } from '@iconify/vue';
-import type { Key, SlashingParam, Validator } from '@/types';
-import { formatSeconds } from '@/libs/utils';
-import { diff } from 'semver';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useBaseStore, useBlockchain, useFormatter, useMintStore, useStakingStore, useWalletStore } from '@/stores';
+import { int, percent, span } from '@/libs/format';
+import { consensusAddress } from '@/libs/validators';
+import { useActiveSet } from '@/composables/useActiveSet';
+import PageHead from '@/components/PageHead.vue';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import Empty from '@/components/Empty.vue';
+import type { SlashingParam, Validator } from '@/types';
+
+const props = defineProps(['chain']);
 
 const staking = useStakingStore();
 const base = useBaseStore();
+const blockchain = useBlockchain();
 const format = useFormatter();
-const dialog = useTxDialog();
-const chainStore = useBlockchain();
 const mintStore = useMintStore();
+const wallet = useWalletStore();
+const { active } = useActiveSet();
 
-const cache = JSON.parse(localStorage.getItem('avatars') || '{}');
-const avatars = ref(cache || {});
-const latest = ref({} as Record<string, number>);
-const yesterday = ref({} as Record<string, number>);
-const tab = ref('active');
-const unbondList = ref([] as Validator[]);
-const slashing = ref({} as SlashingParam);
+const tab = ref<'active' | 'unbonding' | 'unbonded'>('active');
+const unbonding = ref<Validator[]>([]);
+const unbonded = ref<Validator[]>([]);
+const slashing = ref<SlashingParam>({} as SlashingParam);
+// Blocks each validator missed in the slashing window, by the address each signs with.
+const missed = ref<Record<string, number>>({});
+// Voting power now and a day ago, by consensus key.
+const latest = ref<Record<string, number>>({});
+const yesterday = ref<Record<string, number>>({});
 
-onMounted(() => {
+/* ---------- the active set ---------- */
+
+const power = computed(() => staking.totalPower);
+const window = computed(() => Number(slashing.value.signed_blocks_window || 0));
+
+// The share of the voting power a validator holds, as a rate.
+const shareOf = (v: Validator) => (power.value ? Number(v.delegator_shares) / power.value : 0);
+
+const missedBlocks = (v: Validator) => {
+  const count = missed.value[consensusAddress(v)];
+  return count === undefined ? null : count;
+};
+// Blocks signed in the slashing window, as a rate. Null until both the window and the count are known.
+const uptimeOf = (v: Validator): number | null => {
+  const count = missedBlocks(v);
+  return window.value && count !== null ? (window.value - count) / window.value : null;
+};
+
+// The staking token as the pages name it: uluna reads LUNA.
+const symbol = computed(() => staking.params.bond_denom?.replace(/^u/, '').toUpperCase() || '');
+const hasTokens = (v: Validator) => Number(v.tokens || 0) > 0;
+const tokensOf = (v: Validator) =>
+  format.formatToken({ amount: Number(v.tokens || 0).toString(), denom: staking.params.bond_denom }, false, '0,0');
+const setLabel = { active: 'Active', unbonding: 'Unbonding', unbonded: 'Unbonded' };
+
+const stakedWith = (v: Validator) =>
+  wallet.delegations.find((x) => x.delegation.validator_address === v.operator_address)?.balance;
+
+/* ---------- change over the day ---------- */
+
+// A day in blocks, counted from the time between the two most recent ones.
+const dayInBlocks = computed(() => {
+  const [a, b] = base.recents.slice(-2);
+  if (!a?.block?.header || !b?.block?.header) return 0;
+  const ms = Date.parse(b.block.header.time) - Date.parse(a.block.header.time);
+  const blocks = Number(b.block.header.height) - Number(a.block.header.height);
+  return ms > 0 && blocks > 0 ? Math.round((86400 * 1000 * blocks) / ms) : 0;
+});
+
+// The voting power at a height, by consensus key. The API pages it a hundred validators at a time.
+async function powerAt(height: string) {
+  const out: Record<string, number> = {};
+  for (let offset = 0; ; offset += 100) {
+    const page = height ? await base.fetchValidatorByHeight(Number(height), offset) : await base.fetchLatestValidators(offset);
+    (page?.validators || []).forEach((v) => {
+      out[v.pub_key.key] = Number(v.voting_power);
+    });
+    if ((page?.validators || []).length < 100) break;
+  }
+  return out;
+}
+
+// The change of the day for a validator, in tokens: its change in voting power, scaled to what a unit of power
+// is worth to it. Zero until both readings are in.
+const change24 = (v: Validator): number => {
+  const key = v.consensus_pubkey?.key;
+  const now = latest.value[key];
+  if (!now || yesterday.value[key] === undefined) return 0;
+  const tokens = format.tokenAmountNumber({ amount: String(Number(v.tokens || 0)), denom: staking.params.bond_denom });
+  return (now - yesterday.value[key]) * (tokens / now);
+};
+
+async function loadChange() {
+  if (!base.latest?.block?.header?.height) return;
+  const blocks = dayInBlocks.value;
+  const height = String(Math.max(Number(base.latest.block.header.height) - blocks, 1));
+  const [before, now] = await Promise.all([powerAt(height), powerAt('')]);
+  yesterday.value = before;
+  latest.value = now;
+}
+
+// The change is read once two blocks have been seen, which is the earliest a day can be counted in blocks, and
+// again when the lane changes.
+let loadedFor = '';
+watch(
+  () => [props.chain, base.recents.length] as const,
+  ([chain, size]) => {
+    if (size >= 2 && loadedFor !== chain) {
+      loadedFor = chain;
+      loadChange();
+    }
+  },
+);
+
+/* ---------- what the shell does not load ---------- */
+
+async function load() {
+  const chain = props.chain;
+  unbonding.value = [];
+  unbonded.value = [];
+  missed.value = {};
+  latest.value = {};
+  yesterday.value = {};
+  slashing.value = {} as SlashingParam;
+  loadedFor = '';
+  const rpc = blockchain.rpc;
+  if (!rpc) return;
+
+  rpc.getSlashingParams().then((res) => {
+    if (props.chain === chain) slashing.value = res.params;
+  });
   staking.fetchUnbondingValdiators().then((res) => {
-    unbondList.value = res.concat(unbondList.value);
+    if (props.chain === chain) unbonding.value = res || [];
   });
   staking.fetchInacitveValdiators().then((res) => {
-    unbondList.value = unbondList.value.concat(res);
+    if (props.chain === chain) unbonded.value = res || [];
   });
-  chainStore.rpc.getSlashingParams().then((res) => {
-    slashing.value = res.params;
+  staking.fetchMissedBlocks().then((out) => {
+    if (props.chain === chain) missed.value = out;
   });
-});
-
-async function fetchChange(blockWindow: number = 14400) {
-  let page = 0;
-
-  let height = Number(base.latest?.block?.header?.height || 0);
-  if (height > blockWindow) {
-    height -= blockWindow;
-  } else {
-    height = 1;
-  }
-  // voting power in 24h ago
-  while (page < staking.validators.length && height > 0) {
-    await base.fetchValidatorByHeight(height, page).then((x) => {
-      x.validators.forEach((v) => {
-        yesterday.value[v.pub_key.key] = Number(v.voting_power);
-      });
-    });
-    page += 100;
-  }
-
-  page = 0;
-  // voting power for now
-  while (page < staking.validators.length) {
-    await base.fetchLatestValidators(page).then((x) => {
-      x.validators.forEach((v) => {
-        latest.value[v.pub_key.key] = Number(v.voting_power);
-      });
-    });
-    page += 100;
-  }
 }
 
-const changes = computed(() => {
-  const changes = {} as Record<string, number>;
-  Object.keys(latest.value).forEach((k) => {
-    const l = latest.value[k] || 0;
-    const y = yesterday.value[k] || 0;
-    changes[k] = l - y;
-  });
-  return changes;
+onMounted(load);
+watch(() => props.chain, load);
+
+/* ---------- the list ---------- */
+
+const rows = computed(() => {
+  if (tab.value === 'active') return active.value;
+  return tab.value === 'unbonding' ? unbonding.value : unbonded.value;
 });
 
-const change24 = (entry: { consensus_pubkey: Key; tokens: string }) => {
-  const txt = entry.consensus_pubkey.key;
-  // const n: number = latest.value[txt];
-  // const o: number = yesterday.value[txt];
-  // // console.log( txt, n, o)
-  // return n > 0 && o > 0 ? n - o : 0;
+const counts = computed(() => ({
+  active: active.value.length,
+  unbonding: unbonding.value.length,
+  unbonded: unbonded.value.length,
+}));
 
-  const latestValue = latest.value[txt];
-  if (!latestValue) {
-    return 0;
+const bonded = computed(() =>
+  staking.pool?.bonded_tokens
+    ? format.formatToken({ amount: staking.pool.bonded_tokens, denom: staking.params.bond_denom }, false, '0,0')
+    : '',
+);
+
+// The readout's line on the lane, from what it carries. Nothing is claimed that the API has not said.
+const sub = computed(() => {
+  const parts: string[] = [];
+  if (active.value.length) {
+    parts.push(
+      `${active.value.length} validator${active.value.length === 1 ? '' : 's'} hold${active.value.length === 1 ? 's' : ''} the active set on this lane.`,
+    );
   }
-
-  const displayTokens = format.tokenAmountNumber({
-    amount: parseInt(entry.tokens, 10).toString(),
-    denom: staking.params.bond_denom,
-  });
-  const coefficient = displayTokens / latestValue;
-  return changes.value[txt] * coefficient;
-};
-
-const change24Text = (entry: { consensus_pubkey: Key; tokens: string }) => {
-  if (!entry) return '';
-  const v = change24(entry);
-  return v && v !== 0 ? format.showChanges(v) : '';
-};
-
-const change24Color = (entry: { consensus_pubkey: Key; tokens: string }) => {
-  if (!entry) return '';
-  const v = change24(entry);
-  if (v > 0) return 'text-success';
-  if (v < 0) return 'text-error';
-};
-
-const calculateRank = function (position: number) {
-  let sum = 0;
-  for (let i = 0; i < position; i++) {
-    sum += Number(staking.validators[i]?.delegator_shares);
+  if (staking.params.min_commission_rate) {
+    parts.push(`Commission cannot go below ${percent(staking.params.min_commission_rate)}.`);
   }
-  const percent = sum / staking.totalPower;
-
-  switch (true) {
-    case tab.value === 'active' && percent < 0.33:
-      return 'error';
-    case tab.value === 'active' && percent < 0.67:
-      return 'warning';
-    default:
-      return 'primary';
-  }
-};
-
-function isFeatured(endpoints: string[], who?: { website?: string; moniker: string }) {
-  if (!endpoints || !who) return false;
-  return (
-    endpoints.findIndex(
-      (x) =>
-        (who.website && who.website?.substring(0, who.website?.lastIndexOf('.')).endsWith(x)) ||
-        who?.moniker?.toLowerCase().search(x.toLowerCase()) > -1
-    ) > -1
-  );
-}
-
-const list = computed(() => {
-  if (tab.value === 'active') {
-    return staking.validators.map((x, i) => ({ v: x, rank: calculateRank(i), logo: logo(x.description.identity) }));
-  } else if (tab.value === 'featured') {
-    const endpoint = chainStore.current?.endpoints?.rest?.map((x) => x.provider);
-    if (endpoint) {
-      endpoint.push('ping');
-      return staking.validators
-        .filter((x) => isFeatured(endpoint.filter(Boolean) as string[], x.description))
-        .map((x, i) => ({ v: x, rank: 'primary', logo: logo(x.description.identity) }));
-    }
-    return [];
-  }
-  return unbondList.value.map((x, i) => ({ v: x, rank: 'primary', logo: logo(x.description.identity) }));
+  return parts.join(' ');
 });
 
-const fetchAvatar = (identity: string) => {
-  // fetch avatar from keybase
-  return new Promise<void>((resolve) => {
-    staking
-      .keybase(identity)
-      .then((d) => {
-        if (Array.isArray(d.them) && d.them.length > 0) {
-          const uri = String(d.them[0]?.pictures?.primary?.url).replace(
-            'https://s3.amazonaws.com/keybase_processed_uploads/',
-            ''
-          );
-
-          avatars.value[identity] = uri;
-          resolve();
-        } else throw new Error(`failed to fetch avatar for ${identity}`);
-      })
-      .catch((error) => {
-        // console.error(error); // uncomment this if you want the user to see which avatars failed to load.
-        resolve();
-      });
-  });
-};
-
-const loadAvatar = (identity: string) => {
-  // fetches avatar from keybase and stores it in localStorage
-  fetchAvatar(identity).then(() => {
-    localStorage.setItem('avatars', JSON.stringify(avatars.value));
-  });
-};
-
-const loadAvatars = () => {
-  // fetches all avatars from keybase and stores it in localStorage
-  const promises = staking.validators.map((validator) => {
-    const identity = validator.description?.identity;
-
-    // Here we also check whether we haven't already fetched the avatar
-    if (identity && !avatars.value[identity]) {
-      return fetchAvatar(identity);
-    } else {
-      return Promise.resolve();
-    }
-  });
-
-  Promise.all(promises).then(() => localStorage.setItem('avatars', JSON.stringify(avatars.value)));
-};
-
-const logo = (identity?: string) => {
-  if (!identity || !avatars.value[identity]) return '';
-  const url = avatars.value[identity] || '';
-  return url.startsWith('http') ? url : `https://s3.amazonaws.com/keybase_processed_uploads/${url}`;
-};
-
-const loaded = ref(false);
-base.$subscribe((_, s) => {
-  if (s.recents.length >= 2 && loaded.value === false) {
-    loaded.value = true;
-    const diff_time = Date.parse(s.recents[1].block.header.time) - Date.parse(s.recents[0].block.header.time);
-    const diff_height = Number(s.recents[1].block.header.height) - Number(s.recents[0].block.header.height);
-    const block_window = Number(Number((86400 * 1000 * diff_height) / diff_time).toFixed(0));
-    fetchChange(block_window);
-  }
-});
-
-loadAvatars();
+// Unbonding time as a number and a unit, for the readout.
+const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
 </script>
-<template>
-  <div>
-    <div class="bg-base-100 rounded-lg grid sm:grid-cols-1 md:grid-cols-4 p-4">
-      <div class="flex">
-        <span>
-          <div class="relative w-9 h-9 rounded overflow-hidden flex items-center justify-center mr-2">
-            <Icon class="text-success" icon="mdi:trending-up" size="32" />
-            <div class="absolute top-0 left-0 bottom-0 right-0 opacity-20 bg-success"></div>
-          </div>
-        </span>
-        <span>
-          <div class="font-bold">{{ format.percent(mintStore.inflation) }}</div>
-          <div class="text-xs">{{ $t('staking.inflation') }}</div>
-        </span>
-      </div>
-      <div class="flex">
-        <span>
-          <div class="relative w-9 h-9 rounded overflow-hidden flex items-center justify-center mr-2">
-            <Icon class="text-primary" icon="mdi:lock-open-outline" size="32" />
-            <div class="absolute top-0 left-0 bottom-0 right-0 opacity-20 bg-primary"></div>
-          </div>
-        </span>
-        <span>
-          <div class="font-bold">{{ formatSeconds(staking.params?.unbonding_time) }}</div>
-          <div class="text-xs">{{ $t('staking.unbonding_time') }}</div>
-        </span>
-      </div>
-      <div class="flex">
-        <span>
-          <div class="relative w-9 h-9 rounded overflow-hidden flex items-center justify-center mr-2">
-            <Icon class="text-error" icon="mdi:alert-octagon-outline" size="32" />
-            <div class="absolute top-0 left-0 bottom-0 right-0 opacity-20 bg-error"></div>
-          </div>
-        </span>
-        <span>
-          <div class="font-bold">{{ format.percent(slashing.slash_fraction_double_sign) }}</div>
-          <div class="text-xs">{{ $t('staking.double_sign_slashing') }}</div>
-        </span>
-      </div>
-      <div class="flex">
-        <span>
-          <div class="relative w-9 h-9 rounded overflow-hidden flex items-center justify-center mr-2">
-            <Icon class="text-error" icon="mdi:pause" size="32" />
-            <div class="absolute top-0 left-0 bottom-0 right-0 opacity-20 bg-error"></div>
-          </div>
-        </span>
-        <span>
-          <div class="font-bold">{{ format.percent(slashing.slash_fraction_downtime) }}</div>
-          <div class="text-xs">{{ $t('staking.downtime_slashing') }}</div>
-        </span>
-      </div>
-    </div>
-
-    <div>
-      <div class="flex items-center justify-between py-1">
-        <div class="tabs tabs-boxed bg-transparent">
-          <a class="tab text-gray-400" :class="{ 'tab-active': tab === 'featured' }" @click="tab = 'featured'">{{
-            $t('staking.popular')
-          }}</a>
-          <a class="tab text-gray-400" :class="{ 'tab-active': tab === 'active' }" @click="tab = 'active'">{{
-            $t('staking.active')
-          }}</a>
-          <a class="tab text-gray-400" :class="{ 'tab-active': tab === 'inactive' }" @click="tab = 'inactive'">{{
-            $t('staking.inactive')
-          }}</a>
-        </div>
-
-        <div class="text-lg font-semibold">{{ list.length }}/{{ staking.params.max_validators }}</div>
-      </div>
-
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow">
-        <div class="overflow-x-auto">
-          <table class="table staking-table w-full">
-            <thead class="bg-base-200">
-              <tr>
-                <th scope="col" class="uppercase" style="width: 3rem; position: relative">
-                  {{ $t('staking.rank') }}
-                </th>
-                <th scope="col" class="uppercase">{{ $t('staking.validator') }}</th>
-                <th scope="col" class="text-right uppercase">{{ $t('staking.voting_power') }}</th>
-                <th scope="col" class="text-right uppercase">{{ $t('staking.24h_changes') }}</th>
-                <th scope="col" class="text-right uppercase">{{ $t('staking.commission') }}</th>
-                <th scope="col" class="text-center uppercase">{{ $t('staking.actions') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="({ v, rank, logo }, i) in list"
-                :key="v.operator_address"
-                class="hover:bg-gray-100 dark:hover:bg-[#384059]"
-              >
-                <!-- 👉 rank -->
-                <td>
-                  <div class="text-xs truncate relative px-2 py-1 rounded-full w-fit" :class="`text-${rank}`">
-                    <span class="inset-x-0 inset-y-0 opacity-10 absolute" :class="`bg-${rank}`"></span>
-                    {{ i + 1 }}
-                  </div>
-                </td>
-                <!-- 👉 Validator -->
-                <td>
-                  <div class="flex items-center overflow-hidden" style="max-width: 300px">
-                    <div class="avatar mr-4 relative w-8 h-8 rounded-full">
-                      <div class="w-8 h-8 rounded-full bg-gray-400 absolute opacity-10"></div>
-                      <div class="w-8 h-8 rounded-full">
-                        <img
-                          v-if="logo"
-                          :src="logo"
-                          class="object-contain"
-                          @error="
-                            (e) => {
-                              const identity = v.description?.identity;
-                              if (identity) loadAvatar(identity);
-                            }
-                          "
-                        />
-                        <Icon v-else class="text-3xl" :icon="`mdi-help-circle-outline`" />
-                      </div>
-                    </div>
-
-                    <div class="flex flex-col">
-                      <span class="text-sm text-primary whitespace-nowrap overflow-hidden">
-                        <RouterLink
-                          :to="{
-                            name: 'chain-staking-validator',
-                            params: {
-                              validator: v.operator_address,
-                            },
-                          }"
-                          class="font-weight-medium"
-                        >
-                          {{ v.description?.moniker }}
-                        </RouterLink>
-                      </span>
-                      <span class="text-xs">{{ v.description?.website || v.description?.identity || '-' }}</span>
-                    </div>
-                  </div>
-                </td>
-
-                <!-- 👉 Voting Power -->
-                <td class="text-right">
-                  <div class="flex flex-col">
-                    <h6 class="text-sm font-weight-medium whitespace-nowrap">
-                      {{
-                        format.formatToken(
-                          {
-                            amount: parseInt(v.tokens).toString(),
-                            denom: staking.params.bond_denom,
-                          },
-                          true,
-                          '0,0'
-                        )
-                      }}
-                    </h6>
-                    <span class="text-xs">{{ format.calculatePercent(v.delegator_shares, staking.totalPower) }}</span>
-                  </div>
-                </td>
-                <!-- 👉 24h Changes -->
-                <td class="text-right text-xs" :class="change24Color(v)">
-                  {{ change24Text(v) }}
-                </td>
-                <!-- 👉 commission -->
-                <td class="text-right text-xs">
-                  {{ format.formatCommissionRate(v.commission?.commission_rates?.rate) }}
-                </td>
-                <!-- 👉 Action -->
-                <td class="text-center">
-                  <div v-if="v.jailed" class="badge badge-error gap-2 text-white">
-                    {{ $t('staking.jailed') }}
-                  </div>
-                  <label
-                    v-else
-                    for="delegate"
-                    class="btn btn-xs btn-primary rounded-sm capitalize"
-                    @click="
-                      dialog.open('delegate', {
-                        validator_address: v.operator_address,
-                      })
-                    "
-                    >{{ $t('account.btn_delegate') }}</label
-                  >
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="divider"></div>
-        <div class="flex flex-row items-center">
-          <div class="text-xs truncate relative py-2 px-4 rounded-md w-fit text-error mr-2">
-            <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-error"></span>
-            {{ $t('staking.top') }} 33%
-          </div>
-          <div class="text-xs truncate relative py-2 px-4 rounded-md w-fit text-warning">
-            <span class="inset-x-0 inset-y-0 opacity-10 absolute bg-warning"></span>
-            {{ $t('staking.top') }} 67%
-          </div>
-          <div class="text-xs hidden md:!block pl-2">
-            {{ $t('staking.description') }}
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</template>
 
 <route>
   {
@@ -431,9 +190,129 @@ loadAvatars();
   }
 </route>
 
-<style>
-.staking-table.table :where(th, td) {
-  padding: 8px 5px;
-  background: transparent;
-}
-</style>
+<template>
+  <div>
+    <PageHead page="Staking" :sub="sub" />
+
+    <dl class="readout">
+      <div>
+        <dt>Inflation</dt>
+        <dd>{{ percent(mintStore.inflation) }}</dd>
+      </div>
+      <div>
+        <dt>Unbonding</dt>
+        <dd>{{ unbondingSpan.value }}<small v-if="unbondingSpan.unit"> {{ unbondingSpan.unit }}</small></dd>
+      </div>
+      <div>
+        <dt>Max validators</dt>
+        <dd>{{ int(staking.params.max_validators) }}</dd>
+      </div>
+      <div>
+        <dt>Min commission</dt>
+        <dd>{{ percent(staking.params.min_commission_rate) }}</dd>
+      </div>
+      <div>
+        <dt>Double sign slash</dt>
+        <dd>{{ percent(slashing.slash_fraction_double_sign) }}</dd>
+      </div>
+      <div>
+        <dt>Downtime slash</dt>
+        <dd>{{ percent(slashing.slash_fraction_downtime) }}</dd>
+      </div>
+    </dl>
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>Validators</h2>
+          <div class="seg" role="group" aria-label="Validator set">
+            <button type="button" :aria-pressed="tab === 'active'" @click="tab = 'active'">
+              Active<span class="count">{{ counts.active }}</span>
+            </button>
+            <button type="button" :aria-pressed="tab === 'unbonding'" @click="tab = 'unbonding'">
+              Unbonding<span class="count">{{ counts.unbonding }}</span>
+            </button>
+            <button type="button" :aria-pressed="tab === 'unbonded'" @click="tab = 'unbonded'">
+              Unbonded<span class="count">{{ counts.unbonded }}</span>
+            </button>
+          </div>
+        </div>
+
+        <Empty
+          v-if="!rows.length"
+          :icon="tab === 'active' ? 'mdi:account-supervisor-circle' : 'mdi:account-clock-outline'"
+          :title="tab === 'active' ? 'No validators returned' : `No ${tab} validators`"
+        >
+          <template v-if="tab === 'active'">
+            This lane's API has not returned the active set. Its figures may be stale or missing until it answers.
+          </template>
+          <template v-else>Every validator on this lane is in another set.</template>
+        </Empty>
+
+        <div v-else class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Validator</th>
+                <th scope="col" class="r">Voting power</th>
+                <th scope="col">Share</th>
+                <th scope="col" class="r">24h change</th>
+                <th scope="col" class="r">Commission</th>
+                <th v-if="tab === 'active'" scope="col">Uptime</th>
+                <th v-else scope="col">Status</th>
+                <th v-if="wallet.currentAddress" scope="col" class="r">My stake</th>
+                <th scope="col" class="r"><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(v, i) in rows" :key="v.operator_address">
+                <td class="num dim">{{ tab === 'active' ? i + 1 : '–' }}</td>
+                <td><ValidatorWho :validator="v" /></td>
+                <td class="r num">
+                  <span v-if="hasTokens(v)">{{ tokensOf(v) }} <span class="dim">{{ symbol }}</span></span>
+                  <span v-else class="dim">–</span>
+                </td>
+                <td>
+                  <span v-if="tab === 'active'" class="cellbar">
+                    <span class="bar"><i :style="{ width: `${Math.min(shareOf(v) * 100, 100)}%` }"></i></span>
+                    <span class="num">{{ percent(shareOf(v)) }}</span>
+                  </span>
+                  <span v-else class="dim">–</span>
+                </td>
+                <td class="r num" :class="change24(v) > 0 ? 't-live' : change24(v) < 0 ? 't-danger' : 'dim'">
+                  {{ tab === 'active' && change24(v) ? format.numberAndSign(change24(v), '+0,0') : tab === 'active' ? '' : '–' }}
+                </td>
+                <td class="r num">{{ tab === 'active' ? percent(v.commission?.commission_rates?.rate) : '–' }}</td>
+                <td v-if="tab === 'active'" class="num">
+                  <span v-if="uptimeOf(v) === null">—</span>
+                  <template v-else>
+                    <span :class="{ 't-warn': missedBlocks(v) }">{{ percent(uptimeOf(v) as number) }}</span>
+                    <span v-if="missedBlocks(v)" class="dim"> · {{ missedBlocks(v) }} missed</span>
+                  </template>
+                </td>
+                <td v-else>
+                  <span class="chip" :class="{ 'chip--danger': v.jailed }">{{ v.jailed ? 'Jailed' : setLabel[tab] }}</span>
+                </td>
+                <td v-if="wallet.currentAddress" class="r num" :class="{ dim: !stakedWith(v) }">
+                  {{ stakedWith(v) ? format.formatToken(stakedWith(v)) : 'None' }}
+                </td>
+                <td class="r">
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/staking/${v.operator_address}`">Details</RouterLink>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="tab === 'active'" class="panel-f">
+          <span>Showing {{ rows.length }} of {{ staking.params.max_validators || rows.length }} active validators<template v-if="bonded"> · bonded {{ bonded }} {{ symbol }}</template></span>
+          <span class="dim">Uptime is the share of the last {{ int(window) }} blocks a validator signed.</span>
+        </div>
+        <div v-else class="panel-f">
+          <span>{{ rows.length }} {{ tab }} validator{{ rows.length === 1 ? '' : 's' }} on this lane</span>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>

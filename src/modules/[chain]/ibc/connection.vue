@@ -1,99 +1,185 @@
 <script lang="ts" setup>
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useBlockchain } from '@/stores';
-import { PageRequest, type Connection, type Pagination } from '@/types';
-import { onMounted } from 'vue';
-import { ref } from 'vue';
-
-import { useIBCModule } from './connStore';
+import { int } from '@/libs/format';
+import { PageRequest, type Channel, type Connection, type Pagination } from '@/types';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
+import PaginationBar from '@/components/PaginationBar.vue';
 
 const props = defineProps(['chain']);
+
 const chainStore = useBlockchain();
-const ibcStore = useIBCModule();
-const list = ref([] as Connection[]);
-const pageRequest = ref(new PageRequest());
-const pageResponse = ref({} as Pagination);
-const tab = ref('registry');
+const route = useRoute();
 
-onMounted(() => {
-  pageload(1);
-  ibcStore.load();
-});
+// A connection opened from here has a page of its own, shown in place of the lists.
+const detail = computed(() => !!route.params.connection_id);
 
-function pageload(p: number) {
-  pageRequest.value.setPage(p);
-  chainStore.rpc.getIBCConnections(pageRequest.value).then((x) => {
-    list.value = x.connections;
-    pageResponse.value = x.pagination;
-    if (x.pagination.total && Number(x.pagination.total) > 0) {
-      ibcStore.showConnection(list.value[0].id);
+// The two lists the lane keeps of its IBC traffic: its connections, and the channels that run over them.
+type View = 'connections' | 'channels';
+const view = ref<View>('connections');
+const reading = ref(true);
+const connections = ref<Connection[]>([]);
+const channels = ref<Channel[]>([]);
+const page = ref<Pagination | undefined>();
+const pageRequest = new PageRequest();
+
+const rows = computed(() => (view.value === 'connections' ? connections.value : channels.value));
+
+async function pageload(p: number) {
+  const which = view.value;
+  const chain = props.chain;
+  pageRequest.setPage(p);
+  reading.value = true;
+  // Another list, or another lane, opened while this one was being read, leaves it unread.
+  const gone = () => chain !== props.chain || which !== view.value;
+  try {
+    if (which === 'connections') {
+      const res = await chainStore.rpc.getIBCConnections(pageRequest);
+      if (gone()) return;
+      connections.value = res.connections || [];
+      page.value = res.pagination;
+    } else {
+      const res = await chainStore.rpc.getIBCChannels(pageRequest);
+      if (gone()) return;
+      channels.value = res.channels || [];
+      page.value = res.pagination;
     }
-  });
+  } catch (error) {
+    if (!gone()) {
+      if (which === 'connections') connections.value = [];
+      else channels.value = [];
+    }
+  } finally {
+    if (chain === props.chain && which === view.value) reading.value = false;
+  }
 }
+onMounted(() => {
+  if (!detail.value) pageload(1);
+});
+watch(
+  () => props.chain,
+  () => {
+    // Nothing of the lane opened before is left under this one while its lists are being read.
+    connections.value = [];
+    channels.value = [];
+    page.value = undefined;
+    if (!detail.value) pageload(1);
+  },
+);
+
+const show = (which: View) => {
+  if (which === view.value) return;
+  view.value = which;
+  pageload(1);
+};
+
+// A state as a chip: open, being opened, or closed.
+const kind = (state?: string) => (state?.includes('OPEN') && !state?.includes('TRY') ? '' : state?.includes('CLOSED') ? 'chip--danger' : 'chip--warn');
+const plain = (state?: string) => state?.replace('STATE_', '') || '—';
+const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
 </script>
+
+<route>
+  {
+    meta: {
+      i18n: 'ibc',
+      order: 9
+    }
+  }
+</route>
+
 <template>
   <div>
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow">
-      <div class="flex flex-wrap gap-4 items-center">
-        <h2 class="card-title py-4">{{ $t('ibc.title') }}</h2>
-        <div class="tabs tabs-boxed">
-          <a
-            class="tab"
-            :class="{ 'tab-active': tab === 'registry' }"
-            @click="tab = 'registry'"
-            >{{ $t('ibc.registry') }}</a
-          >
-          <a
-            class="tab"
-            :class="{ 'tab-active': tab === 'favorite' }"
-            @click="tab = 'favorite'"
-            >{{ $t('module.favorite') }}</a
-          >
-        </div>
-      </div>
-      <div>
-        <div v-show="tab === 'registry'" class="flex flex-wrap gap-1 p-4">
-          <span
-            v-for="(s, i) in ibcStore.info"
-            class="btn btn-xs btn-link mr-1"
-            @click="ibcStore.fetchConnection(i)"
-            >{{
-              s.chain_1.chain_name === ibcStore.chainName
-                ? s.chain_2.chain_name
-                : s.chain_1.chain_name
-            }}
-            &#x21cc;
-            {{
-              s.chain_1.chain_name === ibcStore.chainName
-                ? s.chain_1.chain_name
-                : s.chain_2.chain_name
-            }}</span
-          >
-        </div>
-        <div v-show="tab === 'favorite'" class="flex flex-wrap gap-1 p-4">
-          <div class="join border border-primary">
-            <button class="join-item px-2">
-              {{ $t('ibc.connection_id') }}:
-            </button>
-            <input
-              v-model="ibcStore.connectionId"
-              type="number"
-              class="input input-bordered w-40 join-item"
-              min="0"
-              :max="pageResponse.total || 0"
-              :placeholder="`0~${pageResponse.total}`"
-            />
-            <button
-              class="join-item btn btn-primary"
-              @click="ibcStore.showConnection()"
-            >
-              {{ $t('ibc.btn_apply') }}
-            </button>
+    <PageHead
+      v-if="!detail"
+      page="IBC"
+      sub="Connections and channels are part of the state each lane carried forward from the fork."
+    />
+
+    <div v-if="!detail" class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>{{ view === 'connections' ? 'Connections' : 'Channels' }}</h2>
+          <div class="seg" role="group" aria-label="IBC lists">
+            <button type="button" :aria-pressed="view === 'connections'" @click="show('connections')">Connections</button>
+            <button type="button" :aria-pressed="view === 'channels'" @click="show('channels')">Channels</button>
           </div>
         </div>
-      </div>
-      <div class="overflow-auto mt-5">
-        <router-view :key="$route.fullPath"></router-view>
-      </div>
+
+        <Empty
+          v-if="!reading && !rows.length"
+          icon="mdi:link-variant"
+          :title="view === 'connections' ? 'Connections not returned' : 'Channels not returned'"
+        >
+          This lane’s API has not returned its {{ view }}. Nothing here is live until it answers.
+        </Empty>
+
+        <div v-else-if="rows.length && view === 'connections'" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Connection</th>
+                <th scope="col">Client</th>
+                <th scope="col">State</th>
+                <th scope="col">Counterparty</th>
+                <th scope="col" class="r">Delay</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="connection in connections" :key="connection.id">
+                <td>
+                  <RouterLink class="id" :to="`/${chain}/ibc/connection/${connection.id}`">{{ connection.id }}</RouterLink>
+                </td>
+                <td class="mono">{{ connection.client_id }}</td>
+                <td><span class="chip" :class="kind(connection.state)">{{ plain(connection.state) }}</span></td>
+                <td class="mono">
+                  {{ connection.counterparty?.client_id }} · <span class="dim">{{ connection.counterparty?.connection_id || '—' }}</span>
+                </td>
+                <td class="r num">{{ int(connection.delay_period) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-else-if="rows.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Channel</th>
+                <th scope="col">State</th>
+                <th scope="col">Connection</th>
+                <th scope="col">Port</th>
+                <th scope="col">Counterparty</th>
+                <th scope="col">Ordering</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="channel in channels" :key="`${channel.port_id}/${channel.channel_id}`">
+                <td><span class="id">{{ channel.channel_id }}</span></td>
+                <td><span class="chip" :class="kind(channel.state)">{{ plain(channel.state) }}</span></td>
+                <td>
+                  <RouterLink v-if="connectionOf(channel)" class="id" :to="`/${chain}/ibc/connection/${connectionOf(channel)}`">{{ channel.connection_hops?.join(', ') }}</RouterLink>
+                  <span v-else class="dim">—</span>
+                </td>
+                <td><span class="mono hash"><span>{{ channel.port_id }}</span></span></td>
+                <td class="mono">{{ channel.counterparty?.port_id }} · {{ channel.counterparty?.channel_id || '—' }}</td>
+                <td class="muted">{{ channel.ordering?.replace('ORDER_', '').toLowerCase() }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="page?.total && Number(page.total) > pageRequest.limit" class="panel-f">
+          <span>
+            Page {{ (pageRequest.offset || 0) / pageRequest.limit + 1 }}<span class="dim"> · {{ int(page.total) }} {{ view }} in all</span>
+          </span>
+          <PaginationBar :total="page.total" :limit="pageRequest.limit" :callback="pageload" />
+        </div>
+      </section>
     </div>
+
+    <RouterView />
   </div>
 </template>

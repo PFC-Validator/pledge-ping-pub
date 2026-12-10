@@ -1,0 +1,202 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { Icon } from '@iconify/vue';
+import { useBlockchain, useWalletStore } from '@/stores';
+import { useKeplr } from '@/stores/useKeplr';
+import { useLanes } from '@/stores/useLanes';
+import { useNotice } from '@/stores/useNotice';
+import { useLaneContext } from '@/composables/useLaneContext';
+import { usePopover } from '@/composables/usePopover';
+import { laneName } from '@/libs/lanes';
+
+const blockchain = useBlockchain();
+const walletStore = useWalletStore();
+const keplrStore = useKeplr();
+const notice = useNotice();
+const { home, lane } = useLaneContext();
+const lanes = useLanes();
+
+const anchor = ref<HTMLElement | null>(null);
+const { open, panel, place, close, toggle } = usePopover(anchor);
+
+const address = computed(() => walletStore.currentAddress || '');
+const short = computed(() => (address.value ? `${address.value.slice(0, 9)}…${address.value.slice(-4)}` : ''));
+// A staged lane has no network to offer yet.
+const staged = computed(() => !!lane.value?.staged && lanes.readings[blockchain.chainName]?.failed !== false);
+// Below the width at which the bar has no room for it, the address gives way to the wallet icon; the bar can be
+// resized across that line, so it is read again when the window changes.
+const narrowQuery = window.matchMedia('(max-width: 800px)');
+const narrow = ref(narrowQuery.matches);
+function readNarrow(event: MediaQueryListEvent) {
+  narrow.value = event.matches;
+}
+onMounted(() => narrowQuery.addEventListener('change', readNarrow));
+onUnmounted(() => narrowQuery.removeEventListener('change', readNarrow));
+
+// The lane of the page, by its whole name.
+const pageLane = computed(() => (lane.value ? laneName(lane.value) : blockchain.current?.prettyName || 'this lane'));
+// Keplr's entry is another lane's than the page. It is said here too, because the bar stays while the banner
+// that says it scrolls away.
+const offLane = computed(() => !home.value && keplrStore.holdsThisLane === 'no');
+const offLaneTitle = computed(() => (keplrStore.heldLane ? `Pledge ${keplrStore.heldLane.version}` : 'another entry'));
+
+async function connect() {
+  close();
+  // All lanes share one chain-id, so Keplr connects to one lane at a time.
+  if (home.value) {
+    notice.show('Open a lane first. Keplr connects to one lane at a time.', 'info');
+    return;
+  }
+  const outcome = await keplrStore.connect();
+  if (!outcome.ok && outcome.message) notice.show(outcome.message, 'warn');
+}
+
+// Offers the lane of the page to Keplr, because the user asked. It becomes Keplr's entry only if Keplr holds none:
+// Keplr keeps an entry it has, whichever lane added it, and asks the user before adding one.
+async function add() {
+  close();
+  const outcome = await keplrStore.addLane(blockchain.current);
+  if (!outcome.ok) {
+    if (outcome.message) notice.show(outcome.message, 'warn');
+    return;
+  }
+  notice.show(`Keplr now holds ${pageLane.value}.`);
+}
+
+// Asks Keplr which lane its entry came from, because the user asked. Keplr may ask the user to unlock it first.
+async function check() {
+  close();
+  const outcome = await keplrStore.checkLane();
+  if (!outcome.ok && outcome.message) notice.show(outcome.message, 'warn');
+}
+
+function disconnect() {
+  close();
+  walletStore.disconnect();
+}
+
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(address.value);
+    notice.show('Address copied.');
+  } catch (error) {
+    notice.show('The browser did not allow the address to be copied.', 'warn');
+  }
+}
+</script>
+
+<template>
+  <span
+    v-if="offLane"
+    class="oceanbtn oceanbtn--off"
+    :title="`Keplr is on ${keplrStore.heldTitle}. This page is ${pageLane}.`"
+  >
+    <Icon icon="mdi:wallet-outline" class="text-base" />
+    <span class="bt">Keplr on {{ offLaneTitle }}</span>
+  </span>
+
+  <button
+    v-if="!address"
+    type="button"
+    class="oceanbtn oceanbtn--sea"
+    :disabled="keplrStore.busy || staged"
+    :title="staged ? 'Public launch pending' : undefined"
+    @click="connect"
+  >
+    <Icon icon="mdi:wallet-outline" class="text-base" />
+    <span class="bt">{{ keplrStore.busy ? 'Waiting for Keplr' : staged ? 'Launch pending' : 'Connect Keplr' }}</span>
+  </button>
+
+  <template v-else>
+    <button
+      ref="anchor"
+      type="button"
+      class="oceanbtn oceanbtn--account"
+      :class="{ 'oceanbtn--icon': narrow, 'oceanbtn--offlane': offLane }"
+      :aria-label="narrow ? short : 'Keplr account'"
+      :aria-expanded="open"
+      @click="toggle"
+    >
+      <Icon v-if="narrow" icon="mdi:wallet-outline" class="text-base" />
+      <span
+        class="led"
+        :class="keplrStore.holdsThisLane === 'no' ? 'led--warn' : 'led--live'"
+      ></span>
+      <span v-if="!narrow" class="mono">{{ short }}</span>
+    </button>
+
+    <div v-if="open" ref="panel" class="pop" :style="place">
+      <div class="pop-h">
+        <div class="pop-title">Keplr</div>
+        <div class="pop-sub mono break-all">{{ address }}</div>
+      </div>
+
+      <!-- The lineage page has no lane of its own: its lane cards say where Keplr is. -->
+      <div v-if="offLane" class="pop-note">
+        <span class="n">!</span>
+        <span>
+          Keplr is on {{ keplrStore.heldTitle }}; this page is {{ pageLane }}. Balances here are read from this
+          lane either way, so they can differ from what Keplr shows.
+        </span>
+      </div>
+      <div v-else-if="home && keplrStore.holdsThisLane === 'no'" class="pop-note">
+        <span class="n">!</span>
+        <span v-if="keplrStore.heldLane">
+          Keplr is on {{ keplrStore.heldTitle }}. This page marks that lane, and says how to change it.
+        </span>
+        <span v-else>
+          Keplr’s entry is named {{ keplrStore.heldTitle }}, which is not a lane name. No lane is marked for it.
+        </span>
+      </div>
+      <div v-else-if="keplrStore.heldName === ''" class="pop-note pop-note--info">
+        <span class="n">i</span>
+        <span>Keplr holds no entry for this chain-id. Connecting adds the lane of this page.</span>
+      </div>
+      <div v-else-if="!keplrStore.asked" class="pop-note pop-note--info">
+        <span class="n">i</span>
+        <span>Keplr has not been asked which lane its entry came from in this browser.</span>
+      </div>
+
+      <div class="pop-list">
+        <button type="button" class="pop-row" @click="copy">
+          <Icon icon="mdi:content-copy" class="text-base dim" />
+          <span>Copy address</span>
+        </button>
+        <RouterLink
+          class="pop-row"
+          :to="`/${blockchain.chainName}/account/${address}`"
+          @click="close"
+        >
+          <Icon icon="mdi:account-outline" class="text-base dim" />
+          <span>Account</span>
+        </RouterLink>
+      </div>
+      <div class="pop-list pop-list--div">
+        <!-- Keplr is asked only because the user asked: it may ask to be unlocked. -->
+        <button v-if="!keplrStore.asked" type="button" class="pop-row" :disabled="keplrStore.busy" @click="check">
+          <Icon icon="mdi:refresh" class="text-base dim" />
+          <span>{{ keplrStore.busy ? 'Waiting for Keplr' : 'Check which lane Keplr is on' }}</span>
+        </button>
+        <!-- A lane is offered, and becomes Keplr's entry only when Keplr holds none for the chain-id. -->
+        <button
+          v-else-if="offLane || keplrStore.heldName === ''"
+          type="button"
+          class="pop-row"
+          :disabled="keplrStore.busy"
+          @click="add"
+        >
+          <Icon icon="mdi:plus-circle-outline" class="text-base dim" />
+          <span>{{ keplrStore.busy ? 'Waiting for Keplr' : 'Add this lane to Keplr' }}</span>
+        </button>
+        <button v-else type="button" class="pop-row" :disabled="keplrStore.busy" @click="connect">
+          <Icon icon="mdi:refresh" class="text-base dim" />
+          <span>{{ keplrStore.busy ? 'Waiting for Keplr' : 'Read the address again' }}</span>
+        </button>
+        <button type="button" class="pop-row" @click="disconnect">
+          <Icon icon="mdi:logout" class="text-base dim" />
+          <span>Disconnect</span>
+        </button>
+      </div>
+    </div>
+  </template>
+</template>

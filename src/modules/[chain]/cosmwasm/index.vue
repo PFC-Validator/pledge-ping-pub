@@ -1,109 +1,173 @@
 <script lang="ts" setup>
-import { useBlockchain, useFormatter, useTxDialog } from '@/stores';
+import { computed, onMounted, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import { useRouter } from 'vue-router';
+import { int, short } from '@/libs/format';
 import { useWasmStore } from './WasmStore';
-import { onMounted, ref } from 'vue';
 import type { PaginabledCodeInfos } from './types';
-import { PageRequest } from '@/types';
-import PaginationBar from '@/components/PaginationBar.vue';
-import router from '@/router';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
 
 const props = defineProps(['chain']);
 
-const codes = ref({} as PaginabledCodeInfos);
-
-const pageRequest = ref(new PageRequest());
+const router = useRouter();
 const wasmStore = useWasmStore();
-const dialog = useTxDialog();
-const creator = ref('');
-const field = ref('contract');
-const history = ref([]);
+const codes = ref<PaginabledCodeInfos | null>(null);
+const reading = ref(true);
+// The key each page of code is asked with, from the first onwards, and which page is on show. The API counts
+// nothing, so a page is known to be the last only when it comes back without a key to the next.
+const keys = ref<string[]>(['']);
+const page = ref(0);
+const nextKey = computed(() => codes.value?.pagination?.next_key || '');
 
-function pageload(pageNum: number) {
-  pageRequest.value.setPage(pageNum);
-  wasmStore.wasmClient.getWasmCodeList(pageRequest.value).then((x) => {
-    codes.value = x;
-  });
+async function pageload(p: number) {
+  reading.value = true;
+  const chain = props.chain;
+  try {
+    const res = await wasmStore.wasmClient.getWasmCodeList(keys.value[p]);
+    if (chain !== props.chain) return;
+    codes.value = res;
+    page.value = p;
+  } catch (error) {
+    if (chain === props.chain) codes.value = null;
+  } finally {
+    if (chain === props.chain) reading.value = false;
+  }
 }
-pageload(1);
+onMounted(() => pageload(0));
+watch(
+  () => props.chain,
+  () => {
+    // Nothing of the lane opened before is left under this one while its code is being read.
+    codes.value = null;
+    page.value = 0;
+    keys.value = [''];
+    pageload(0);
+  },
+);
+// Forward is a page whose key was kept when it was first reached; back is one already loaded.
+function turn(to: number) {
+  if (to < 0) return;
+  if (to > page.value && !nextKey.value) return;
+  if (keys.value.length <= to) keys.value = [...keys.value.slice(0, page.value + 1), nextKey.value];
+  pageload(to);
+}
 
-onMounted(() => {
-  const historyStore = JSON.parse(localStorage.getItem('contract_history') || '{}');
-  history.value = historyStore[props.chain] || [];
+const rows = computed(() => codes.value?.code_infos || []);
+// Who may instantiate a contract from a piece of code.
+const permission = (code: (typeof rows.value)[number]) => {
+  const rule = code.instantiate_permission;
+  if (!rule?.permission || rule.permission === 'Everybody') return 'Everybody';
+  const who = [rule.address, ...(rule.addresses || [])].filter(Boolean);
+  return rule.permission === 'Nobody' ? 'Nobody' : `${rule.permission}${who.length ? ` · ${who.map(short).join(', ')}` : ''}`;
+};
+
+// A contract by its address, or every contract whose code an account uploaded.
+const field = ref<'contract' | 'creator'>('contract');
+const address = ref('');
+function find() {
+  const target = address.value.trim();
+  if (!target) return;
+  router.push(
+    field.value === 'creator'
+      ? `/${props.chain}/cosmwasm/${target}/contracts`
+      : `/${props.chain}/cosmwasm/0/transactions?contract=${target}`,
+  );
+}
+
+// Contracts opened on this lane before, kept by the browser.
+const recent = computed<string[]>(() => {
+  try {
+    const history = JSON.parse(localStorage.getItem('contract_history') || '{}');
+    return Array.isArray(history[props.chain]) ? history[props.chain].slice().reverse() : [];
+  } catch (error) {
+    return [];
+  }
 });
-
-function myContracts() {
-  if (field.value === 'contract') router.push(`/${props.chain}/cosmwasm/0/transactions?contract=${creator.value}`);
-  else if (field.value === 'creator') router.push(`/${props.chain}/cosmwasm/${creator.value}/contracts`);
-}
-const togo = ref('');
-function gotoHistory() {
-  router.push(`/${props.chain}/cosmwasm/0/transactions?contract=${togo.value}`);
-}
 </script>
-<template>
-  <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-    <h2 class="card-title truncate w-full mb-4">{{ $t('cosmwasm.title') }}</h2>
-    <div class="grid grid-flow-col auto-cols-max gap-4 overflow-hidden">
-      <div class="join w-full border border-primary">
-        <select v-model="field" class="select select-primary">
-          <option value="contract">Contract</option>
-          <option value="creator">Creator</option>
-        </select>
-        <input v-model="creator" type="text" class="input input-bordered w-full join-item" placeholder="address" />
-        <button class="join-item btn btn-primary" @click="myContracts()">{{ $t('cosmwasm.btn_query') }}</button>
-      </div>
-      <div>
-        <select v-model="togo" class="select select-primary" @change="gotoHistory()">
-          <option value="">History</option>
-          <option v-for="(v, index) in history" :key="index" :value="v">...{{ String(v).substring(45) }}</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="overflow-x-auto">
-      <table class="table table-compact w-full mt-4 text-sm">
-        <thead class="bg-base-200">
-          <tr>
-            <th>{{ $t('cosmwasm.code_id') }}</th>
-            <th>{{ $t('cosmwasm.code_hash') }}</th>
-            <th>{{ $t('cosmwasm.creator') }}</th>
-            <th>{{ $t('cosmwasm.permissions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(v, index) in codes.code_infos" :key="index">
-            <td>{{ v.code_id }}</td>
-            <td>
-              <RouterLink
-                :to="`/${props.chain}/cosmwasm/${v.code_id}/contracts`"
-                class="truncate max-w-[200px] block text-primary"
-                :title="v.data_hash"
-              >
-                {{ v.data_hash }}
-              </RouterLink>
-            </td>
-            <td>{{ v.creator }}</td>
-            <td>
-              {{ v.instantiate_permission?.permission }}
-              <span>{{ v.instantiate_permission?.address }} {{ v.instantiate_permission?.addresses.join(', ') }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="flex justify-between">
-        <PaginationBar :limit="pageRequest.limit" :total="codes.pagination?.total" :callback="pageload" />
-        <label for="wasm_store_code" class="btn btn-primary my-5" @click="dialog.open('wasm_store_code', {})">{{
-          $t('cosmwasm.btn_up_sc')
-        }}</label>
-      </div>
-    </div>
-  </div>
-</template>
 
 <route>
     {
-      meta: {
+    meta: {
         i18n: 'cosmwasm'
-      }
     }
-</route>
+    }
+  </route>
+
+<template>
+  <div>
+    <PageHead page="CosmWasm" sub="Code stored on the lane. Permissions and contract state are carried from the fork." />
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h"><h2>Code</h2><span class="meta">{{ rows.length ? `page ${page + 1} · ${rows.length} codes` : '' }}</span></div>
+        <Empty v-if="!reading && !rows.length" icon="mdi:code-braces" title="No code returned">
+          This lane’s API has not returned the code it stores. Nothing here is live until it answers.
+        </Empty>
+        <div v-else-if="rows.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col" class="r">Code ID</th>
+                <th scope="col">Data hash</th>
+                <th scope="col">Creator</th>
+                <th scope="col">Instantiate permission</th>
+                <th scope="col" class="r"><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="code in rows" :key="code.code_id">
+                <td class="r"><RouterLink class="id" :to="`/${chain}/cosmwasm/${code.code_id}/contracts`">{{ int(code.code_id) }}</RouterLink></td>
+                <td><span class="mono hash" :title="code.data_hash"><span>{{ code.data_hash }}</span></span></td>
+                <td>
+                  <RouterLink class="id" :to="`/${chain}/account/${code.creator}`" :title="code.creator">{{ short(code.creator) }}</RouterLink>
+                </td>
+                <td>{{ permission(code) }}</td>
+                <td class="r">
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/${code.code_id}/contracts`">Open</RouterLink>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="rows.length && (page > 0 || nextKey)" class="panel-f">
+          <span>Page {{ int(page + 1) }}<template v-if="!nextKey"> · the last</template></span>
+          <span class="inline-flex gap-1">
+            <button type="button" class="btn btn-sm" :disabled="page === 0 || reading" @click="turn(page - 1)">
+              <Icon icon="mdi:chevron-left" class="text-base" />Previous
+            </button>
+            <button type="button" class="btn btn-sm" :disabled="!nextKey || reading" @click="turn(page + 1)">
+              Next<Icon icon="mdi:chevron-right" class="text-base" />
+            </button>
+          </span>
+        </div>
+      </section>
+    </div>
+
+    <div class="cols cols-2">
+      <section class="panel">
+        <div class="panel-h"><h2>Find contracts</h2></div>
+        <form class="panel-b find" @submit.prevent="find">
+          <div class="seg" role="group" aria-label="Find by">
+            <button type="button" :aria-pressed="field === 'contract'" @click="field = 'contract'">One contract</button>
+            <button type="button" :aria-pressed="field === 'creator'" @click="field = 'creator'">By uploader</button>
+          </div>
+          <input v-model="address" class="input mono" placeholder="Contract address, or the account that uploaded the code" aria-label="Address" />
+          <button type="submit" class="btn btn-primary" :disabled="!address.trim()"><Icon icon="mdi:magnify" class="text-base" />Find</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h"><h2>Recent contracts</h2><span class="meta">on this lane, kept by this browser</span></div>
+        <Empty v-if="!recent.length" icon="mdi:history" title="None opened yet" />
+        <ul v-else class="list">
+          <li v-for="item in recent" :key="item" class="li">
+            <span class="li-main">
+              <RouterLink class="li-title mono" :to="`/${chain}/cosmwasm/0/transactions?contract=${item}`">{{ item }}</RouterLink>
+            </span>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</template>

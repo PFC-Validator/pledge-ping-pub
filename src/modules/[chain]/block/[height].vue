@@ -1,182 +1,252 @@
-<script lang="ts" setup>
-import { onMounted, ref } from 'vue';
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-import TxsElement from '@/components/dynamic/TxsElement.vue';
-import DynamicComponent from '@/components/dynamic/DynamicComponent.vue';
-import Loading from '@/components/Loading.vue';
-import { computed } from '@vue/reactivity';
-import { onBeforeRouteUpdate } from 'vue-router';
-import { useBaseStore, useFormatter } from '@/stores';
+import { decodeTxRaw } from '@cosmjs/proto-signing';
+import { fromBase64 } from '@cosmjs/encoding';
+import { useBaseStore } from '@/stores';
+import { hashTx, isCommit } from '@/libs/misc';
+import { rowOfDecoded } from '@/libs/tx';
+import { duration } from '@/libs/lanes';
+import { consensusAddress } from '@/libs/validators';
+import { useActiveSet } from '@/composables/useActiveSet';
+import { useCopy } from '@/composables/useCopy';
+import { ago, clock, int } from '@/libs/format';
+import ValidatorWho from '@/components/ValidatorWho.vue';
 import type { Block } from '@/types';
-import Countdown from '@/components/Countdown.vue';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
+import TxTable from '@/components/TxTable.vue';
 
 const props = defineProps(['height', 'chain']);
 
 const store = useBaseStore();
-const format = useFormatter();
-const current = ref({} as Block);
-const target = ref(Number(props.height || 0));
-const loading = ref(true);
+const copy = useCopy();
+const { active } = useActiveSet();
 
-const height = computed(() => {
-  return Number(current.value.block?.header?.height || props.height || 0);
-});
+const current = ref<Block | null>(null);
+// A block is being read, has been read, is still to come, or was not returned by the lane.
+const state = ref<'loading' | 'ready' | 'future' | 'missing'>('loading');
+const jump = ref('');
+const target = computed(() => Number(props.height || 0));
+const head = computed(() => Number(store.latest?.block?.header?.height || 0));
 
-const isFutureBlock = computed(() => {
-  const latest = store.latest?.block?.header.height;
-  if (!latest) return false;
-  return target.value > Number(latest);
-});
-
-const remainingBlocks = computed(() => {
-  const latest = store.latest?.block?.header.height;
-  return latest ? Number(target.value) - Number(latest) : 0;
-});
-
-const estimateTime = computed(() => {
-  const seconds = Number((remainingBlocks.value * store.blocktime).toFixed(2));
-  return seconds;
-});
-
-const estimateDate = computed(() => {
-  return new Date(new Date().getTime() + estimateTime.value);
-});
-
-const edit = ref(false);
-const newHeight = ref(props.height);
-function updateTarget() {
-  target.value = Number(newHeight.value);
-  loadBlock(target.value);
-}
-
-async function loadBlock(h: number | string) {
-  loading.value = true;
-  try {
-    if (!store.latest?.block?.header?.height) {
-      await store.fetchLatest();
-    }
-    const latest = store.latest?.block?.header?.height;
-    if (latest && Number(h) <= Number(latest)) {
-      current.value = await store.fetchBlock(h);
-    } else {
-      current.value = {} as Block;
-    }
-  } finally {
-    loading.value = false;
+async function load() {
+  const height = target.value;
+  const chain = props.chain;
+  current.value = null;
+  jump.value = '';
+  if (!Number.isInteger(height) || height <= 0) {
+    state.value = 'missing';
+    return;
+  }
+  state.value = 'loading';
+  if (!head.value) await store.fetchLatest();
+  // Another height, or another lane, was opened while this one was being read.
+  if (height !== target.value || chain !== props.chain) return;
+  // A block above the lane's head has not been produced yet.
+  if (head.value && height > head.value) {
+    state.value = 'future';
+    return;
+  }
+  const block = await store.fetchBlock(height);
+  if (height !== target.value || chain !== props.chain) return;
+  if (block?.block?.header?.height) {
+    current.value = block;
+    state.value = 'ready';
+  } else {
+    state.value = 'missing';
   }
 }
+// The same height on another lane is another page: the block is read again for it.
+watch(() => [props.height, props.chain], load, { immediate: true });
 
-onMounted(() => {
-  loadBlock(target.value);
+/* ---------- the block ---------- */
+
+const header = computed(() => current.value?.block?.header);
+const proposer = computed(() =>
+  active.value.find((v) => consensusAddress(v) === header.value?.proposer_address),
+);
+const signatures = computed(() => current.value?.block?.last_commit?.signatures || []);
+const signed = computed(() => signatures.value.filter((s) => isCommit(s.block_id_flag)).length);
+
+// Each validator of the active set, and whether it signed this block.
+const set = computed(() => {
+  const list = signatures.value;
+  return active.value.map((v) => {
+    const signature = list.find((s) => s.validator_address === consensusAddress(v));
+    return { validator: v, signed: !!signature && isCommit(signature.block_id_flag) };
+  });
 });
 
-onBeforeRouteUpdate(async (to, from, next) => {
-  if (from.path !== to.path) {
-    target.value = Number(to.params.height);
-    current.value = {} as Block;
-    loadBlock(target.value);
-  }
-  next();
-});
+const hashes = computed(() => [
+  { label: 'Block ID', value: current.value?.block_id?.hash || '' },
+  { label: 'App hash', value: header.value?.app_hash || '' },
+  { label: 'Data hash', value: header.value?.data_hash || '' },
+  { label: 'Evidence hash', value: header.value?.evidence_hash || '' },
+  { label: 'Last commit', value: header.value?.last_commit_hash || '' },
+  { label: 'Previous block', value: header.value?.last_block_id?.hash || '' },
+]);
+
+// The transactions the block carries, decoded out of it.
+const txRows = computed(() =>
+  (current.value?.block?.data?.txs || [])
+    .map((tx) => {
+      try {
+        const raw = fromBase64(tx);
+        return rowOfDecoded(String(header.value?.height), hashTx(raw), decodeTxRaw(raw));
+      } catch (error) {
+        // A transaction that does not decode cannot be listed; its row is left out.
+        return null;
+      }
+    })
+    .filter((row): row is NonNullable<typeof row> => !!row),
+);
+
+/* ---------- a block still to come ---------- */
+
+const remaining = computed(() => Math.max(target.value - head.value, 0));
+// The mean time between blocks, once the app has seen two of them.
+const seconds = computed(() =>
+  Number(store.earliest?.block?.header?.height) !== head.value ? store.blocktime / 1000 : 0,
+);
+const eta = computed(() => (seconds.value ? duration(remaining.value * seconds.value * 1000) : ''));
+const etaClock = computed(() => (seconds.value ? clock(Date.now() + remaining.value * seconds.value * 1000) : ''));
+
+function goTo() {
+  const height = Number(jump.value);
+  if (Number.isInteger(height) && height > 0) window.location.assign(`/${props.chain}/block/${height}`);
+}
 </script>
+
 <template>
   <div>
-    <Loading v-if="loading" />
-    <div v-else-if="isFutureBlock" class="text-center">
-      <div v-if="remainingBlocks > 0">
-        <div class="text-primary font-bold text-lg my-10">#{{ target }}</div>
-        <Countdown :time="estimateTime" css="md:!text-5xl font-sans md:mx-5" />
-        <div class="my-5">
-          {{ $t('block.estimated_time') }}:
-          <span class="text-xl font-bold">{{ format.toLocaleDate(estimateDate) }}</span>
-        </div>
-        <div class="pt-10 flex justify-center">
-          <table class="table w-max rounded-lg bg-base-100">
-            <tbody>
-              <tr class="hover cursor-pointer" @click="edit = !edit">
-                <td>{{ $t('block.countdown_for_block') }}:</td>
-                <td class="text-right">
-                  <span class="md:!ml-40">{{ target }}</span>
-                </td>
-              </tr>
-              <tr v-if="edit">
-                <td colspan="2" class="text-center">
-                  <h3 class="text-lg font-bold">{{ $t('block.countdown_for_block_input') }}</h3>
-                  <div class="py-4">
-                    <div class="join">
-                      <input class="input input-bordered join-item" v-model="newHeight" type="number" />
-                      <button class="btn btn-primary join-item" @click="updateTarget()">
-                        {{ $t('block.btn_update') }}
-                      </button>
-                    </div>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td>{{ $t('block.current_height') }}:</td>
-                <td class="text-right">
-                  #{{ store.latest?.block?.header.height }}
-                </td>
-              </tr>
-              <tr>
-                <td>{{ $t('block.remaining_blocks') }}:</td>
-                <td class="text-right">{{ remainingBlocks }}</td>
-              </tr>
-              <tr>
-                <td>{{ $t('block.average_block_time') }}:</td>
-                <td class="text-right">
-                  {{ (store.blocktime / 1000).toFixed(1) }}s
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+    <PageHead>
+      <template #default>Block <span class="mono">#{{ int(target) }}</span></template>
+      <template #sub>
+        <template v-if="state === 'ready'">{{ String(target) === String(head) ? 'The latest block' : 'A block' }} on this lane.</template>
+        <template v-else-if="state === 'future'">This block has not been produced yet.</template>
+      </template>
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/block`"><Icon icon="mdi:arrow-left" class="text-base" />All blocks</RouterLink>
+        <RouterLink v-if="state === 'ready' && target > 1" class="btn btn-circle" :to="`/${chain}/block/${target - 1}`" title="Previous block" aria-label="Previous block">
+          <Icon icon="mdi:chevron-left" class="text-lg" />
+        </RouterLink>
+        <RouterLink v-if="state === 'ready' && target < head" class="btn btn-circle" :to="`/${chain}/block/${target + 1}`" title="Next block" aria-label="Next block">
+          <Icon icon="mdi:chevron-right" class="text-lg" />
+        </RouterLink>
+      </template>
+    </PageHead>
+
+    <div v-if="state === 'loading'" class="cols">
+      <section class="panel"><Empty icon="mdi:cube-outline" title="Reading the block…" /></section>
     </div>
-    <div v-else>
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <h2 class="card-title flex flex-row justify-between">
-          <p class="">#{{ current.block?.header?.height }}</p>
-          <div class="flex" v-if="props.height">
-            <RouterLink
-              :to="`/${store.blockchain.chainName}/block/${height - 1}`"
-              class="btn btn-primary btn-sm p-1 text-2xl mr-2"
-            >
-              <Icon icon="mdi-arrow-left" class="w-full h-full" />
-            </RouterLink>
-            <RouterLink
-              :to="`/${store.blockchain.chainName}/block/${height + 1}`"
-              class="btn btn-primary btn-sm p-1 text-2xl"
-            >
-              <Icon icon="mdi-arrow-right" class="w-full h-full" />
-            </RouterLink>
-          </div>
-        </h2>
+
+    <template v-else-if="state === 'ready' && header">
+      <dl class="readout">
         <div>
-          <DynamicComponent :value="current.block_id" />
+          <dt>Time</dt>
+          <dd>{{ ago(header.time) }}</dd>
         </div>
+        <div>
+          <dt>Proposer</dt>
+          <dd>
+            <RouterLink v-if="proposer" :to="`/${chain}/staking/${proposer.operator_address}`">{{ proposer.description?.moniker }}</RouterLink>
+            <span v-else class="mono">{{ header.proposer_address }}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Transactions</dt>
+          <dd>{{ int(txRows.length) }}</dd>
+        </div>
+        <div>
+          <dt>Signatures</dt>
+          <dd>{{ signed }}<small> of {{ signatures.length || '—' }}</small></dd>
+        </div>
+        <div>
+          <dt>Chain ID</dt>
+          <dd>{{ header.chain_id }}</dd>
+        </div>
+      </dl>
+
+      <div class="cols cols-2">
+        <section class="panel">
+          <div class="panel-h"><h2>Hashes</h2><span class="meta">{{ clock(header.time) }}</span></div>
+          <dl class="kv panel-b">
+            <template v-for="item in hashes" :key="item.label">
+              <dt>{{ item.label }}</dt>
+              <dd class="hash">
+                <span class="mono">{{ item.value || '—' }}</span>
+                <button v-if="item.value" type="button" class="copy" :title="`Copy ${item.label.toLowerCase()}`" :aria-label="`Copy ${item.label.toLowerCase()}`" @click="copy(item.value)">
+                  <Icon icon="mdi:content-copy" class="text-sm" />
+                </button>
+              </dd>
+            </template>
+            <dt>Commit</dt>
+            <dd>round {{ int(current?.block?.last_commit?.round ?? 0) }} · for block {{ int(current?.block?.last_commit?.height) }}</dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h">
+            <h2>Signatures</h2>
+            <span class="meta">{{ signed }} of {{ signatures.length }} signed</span>
+          </div>
+          <ul v-if="set.length" class="list">
+            <li v-for="item in set" :key="item.validator.operator_address" class="li">
+              <ValidatorWho :validator="item.validator" :sub="item.validator.operator_address === proposer?.operator_address ? 'Proposer' : ''" />
+              <span class="li-side">
+                <span v-if="item.signed" class="status t-live"><span class="led"></span>Signed</span>
+                <span v-else class="status status--danger"><span class="led led--danger"></span>Missed</span>
+              </span>
+            </li>
+          </ul>
+          <Empty v-else icon="mdi:check-decagram-outline" title="Validator set not returned">
+            {{ signed }} of {{ signatures.length }} signatures are on this block. The lane’s API has not returned which
+            validator each belongs to.
+          </Empty>
+        </section>
       </div>
 
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <h2 class="card-title flex flex-row justify-between">
-          {{ $t('block.block_header') }}
-        </h2>
-        <DynamicComponent :value="current.block?.header" />
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Transactions</h2><span class="meta">{{ txRows.length }} in this block</span></div>
+          <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" title="No transactions in this block">
+            Most blocks on a rehearsal lane are empty.
+          </Empty>
+          <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
+        </section>
       </div>
+    </template>
 
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-        <h2 class="card-title flex flex-row justify-between">
-          {{ $t('account.transactions') }}
-        </h2>
-        <TxsElement :value="current.block?.data?.txs" />
-      </div>
+    <div v-else-if="state === 'future'" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:cube-outline" :title="`Block #${int(target)} has not been produced yet`">
+          <template v-if="seconds">
+            At {{ seconds.toFixed(1) }} seconds per block it is about {{ eta || 'now' }} away, around {{ etaClock }}. This lane is at
+            <RouterLink class="id" :to="`/${chain}/block/${head}`">#{{ int(head) }}</RouterLink
+            >, {{ int(remaining) }} blocks behind.
+          </template>
+          <template v-else>This lane is at #{{ int(head) }}, {{ int(remaining) }} blocks behind.</template>
+          <template #action>
+            <RouterLink class="btn btn-primary" :to="`/${chain}/block/${head}`">Open the latest block</RouterLink>
+          </template>
+        </Empty>
+      </section>
+    </div>
 
-      <div class="bg-base-100 px-4 pt-3 pb-4 rounded shadow">
-        <h2 class="card-title flex flex-row justify-between">
-          {{ $t('block.last_commit') }}
-        </h2>
-        <DynamicComponent :value="current.block?.last_commit" />
-      </div>
+    <div v-else class="cols">
+      <section class="panel">
+        <Empty icon="mdi:cube-off-outline" :title="`Block #${int(target)} not returned`">
+          This lane’s API did not return this block. Its node may no longer hold blocks this old, or the height may be
+          mistyped.
+          <template #action>
+            <form class="jump" @submit.prevent="goTo">
+              <input v-model="jump" class="input" type="number" min="1" inputmode="numeric" placeholder="Block height" aria-label="Block height" />
+              <button type="submit" class="btn">Open block</button>
+            </form>
+          </template>
+        </Empty>
+      </section>
     </div>
   </div>
 </template>

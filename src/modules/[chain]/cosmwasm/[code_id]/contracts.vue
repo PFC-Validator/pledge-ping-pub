@@ -1,104 +1,138 @@
 <script lang="ts" setup>
-import { useWasmStore } from '../WasmStore';
-import { ref } from 'vue';
-import type { ContractInfo, PaginabledContracts } from '../types';
-import DynamicComponent from '@/components/dynamic/DynamicComponent.vue';
-import PaginationBar from '@/components/PaginationBar.vue';
+import { computed, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import { useCopy } from '@/composables/useCopy';
+import { int } from '@/libs/format';
 import { PageRequest } from '@/types';
-import { useTxDialog } from '@/stores';
+import { useWasmStore } from '../WasmStore';
+import type { ContractInfo, PaginabledContracts } from '../types';
+import PageHead from '@/components/PageHead.vue';
+import Empty from '@/components/Empty.vue';
 
 const props = defineProps(['code_id', 'chain']);
 
-const pageRequest = ref(new PageRequest());
-const response = ref({} as PaginabledContracts);
-
-const info = ref({} as ContractInfo);
-const dialog = useTxDialog();
-const infoDialog = ref(false);
 const wasmStore = useWasmStore();
-function loadContract(pageNum: number) {
-  const pr = new PageRequest();
-  pr.setPage(pageNum);
-  if (String(props.code_id).search(/^[\d]+$/) > -1) {
-    // query with code id
-    wasmStore.wasmClient.getWasmCodeContracts(props.code_id, pr).then((x) => {
-      response.value = x;
-    });
-  } else {
-    // query by creator
-    wasmStore.wasmClient.getWasmContractsByCreator(props.code_id, pr).then((x) => {
-      response.value = {
-        contracts: x.contract_addresses,
-        pagination: x.pagination,
-      };
-    });
+const copy = useCopy();
+const response = ref<PaginabledContracts | null>(null);
+const reading = ref(true);
+const pageRequest = new PageRequest();
+// The contract whose information is open.
+const selected = ref('');
+const info = ref<ContractInfo | null>(null);
+
+// The path names a code by its number, or an account as the uploader of the code its contracts run.
+const byCode = computed(() => /^\d+$/.test(String(props.code_id)));
+const contracts = computed(() => response.value?.contracts || response.value?.contract_addresses || []);
+
+let run = 0;
+async function pageload(p: number) {
+  const mine = ++run;
+  pageRequest.setPage(p);
+  reading.value = true;
+  selected.value = '';
+  info.value = null;
+  const key = `${props.chain}/${props.code_id}`;
+  try {
+    const res = byCode.value
+      ? await wasmStore.wasmClient.getWasmCodeContracts(props.code_id, pageRequest)
+      : await wasmStore.wasmClient.getWasmContractsByCreator(props.code_id, pageRequest);
+    if (mine !== run || key !== `${props.chain}/${props.code_id}`) return;
+    response.value = res as PaginabledContracts;
+  } catch (error) {
+    if (mine === run) response.value = null;
+  } finally {
+    if (mine === run) reading.value = false;
   }
 }
-loadContract(1);
+watch(
+  () => [props.chain, props.code_id],
+  () => {
+    // Nothing of the lane opened before is left under this one while its contracts are being read.
+    response.value = null;
+    pageload(1);
+  },
+  { immediate: true },
+);
 
-function showInfo(address: string) {
-  wasmStore.wasmClient.getWasmContracts(address).then((x) => {
-    info.value = x.contract_info;
-  });
+async function showInfo(address: string) {
+  selected.value = address;
+  info.value = null;
+  const mine = ++run;
+  try {
+    const res = await wasmStore.wasmClient.getWasmContracts(address);
+    if (mine === run) info.value = res.contract_info;
+  } catch (error) {
+    // The panel then says the information was not returned.
+  }
 }
 </script>
+
 <template>
   <div>
-    <div class="bg-base-100 px-4 pt-3 pb-4 rounded mb-4 shadow">
-      <h2 class="card-title truncate w-full">{{ $t('cosmwasm.contract_list_code') }}: {{ props.code_id }}</h2>
-      <div class="overflow-x-auto">
-        <table class="table table-compact w-full mt-4">
-          <thead class="bg-base-200">
-            <tr>
-              <th style="position: relative; z-index: 2">
-                {{ $t('cosmwasm.contract_list') }}
-              </th>
-              <th>{{ $t('account.action') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(v, index) in response.contracts" :key="index" class="hover">
-              <td>{{ v }}</td>
-              <td>
-                <label @click="showInfo(v)" for="modal-contract-detail" class="btn btn-primary btn-xs text-xs mr-2">{{
-                  $t('cosmwasm.btn_contract')
-                }}</label>
-                <RouterLink :to="`transactions?contract=${v}`" class="btn btn-primary btn-xs text-xs">
-                  {{ $t('cosmwasm.btn_details') }}
-                </RouterLink>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="flex justify-between">
-          <PaginationBar :limit="pageRequest.limit" :total="response.pagination?.total" :callback="loadContract" />
-          <label
-            for="wasm_instantiate_contract"
-            class="btn btn-primary my-5"
-            @click="
-              dialog.open('wasm_instantiate_contract', {
-                codeId: props.code_id,
-              })
-            "
-            >{{ $t('cosmwasm.instantiate_contract') }}</label
-          >
+    <PageHead page="CosmWasm" :sub="byCode ? `Contracts instantiated from code #${code_id} on this lane.` : `Contracts whose code ${code_id} uploaded on this lane.`">
+      <template #actions>
+        <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
+      </template>
+    </PageHead>
+
+    <div v-if="selected" class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>Contract</h2>
+          <span class="meta">
+            <span class="hash">
+              <span class="mono">{{ selected }}</span>
+              <button type="button" class="copy" title="Copy contract address" aria-label="Copy contract address" @click="copy(selected)"><Icon icon="mdi:content-copy" class="text-sm" /></button>
+            </span>
+          </span>
         </div>
-      </div>
+        <Empty v-if="!info" icon="mdi:file-document-outline" title="Information not returned" />
+        <dl v-else class="kv panel-b">
+          <dt>Code</dt>
+          <dd class="mono">{{ int(info.code_id) }}</dd>
+          <dt>Creator</dt>
+          <dd><RouterLink class="id" :to="`/${chain}/account/${info.creator}`">{{ info.creator }}</RouterLink></dd>
+          <dt>Admin</dt>
+          <dd><span v-if="info.admin" class="mono">{{ info.admin }}</span><span v-else class="dim">None</span></dd>
+          <dt>Label</dt>
+          <dd>{{ info.label || '—' }}</dd>
+          <dt>Instantiated at</dt>
+          <dd>block <RouterLink class="id" :to="`/${chain}/block/${info.created?.block_height}`">{{ int(info.created?.block_height) }}</RouterLink></dd>
+          <dt>IBC port</dt>
+          <dd><span v-if="info.ibc_port_id" class="mono">{{ info.ibc_port_id }}</span><span v-else class="dim">None</span></dd>
+        </dl>
+      </section>
     </div>
 
-    <input type="checkbox" id="modal-contract-detail" class="modal-toggle" />
-    <label for="modal-contract-detail" class="modal cursor-pointer">
-      <label class="modal-box !w-11/12 !max-w-5xl relative p-2" for="">
-        <div>
-          <div class="flex items-center justify-between px-3 pt-2">
-            <div class="text-lg">{{ $t('cosmwasm.contract_detail') }}</div>
-            <label @click="infoDialog = false" for="modal-contract-detail" class="btn btn-sm btn-circle">✕</label>
-          </div>
-          <div>
-            <DynamicComponent :value="info" />
-          </div>
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h"><h2>Contracts</h2><span class="meta">{{ contracts.length ? `${contracts.length} on this lane` : '' }}</span></div>
+        <Empty v-if="!reading && !contracts.length" icon="mdi:file-document-multiple-outline" title="No contract returned">
+          <template v-if="byCode">No contract on this lane was instantiated from code #{{ code_id }}.</template>
+          <template v-else>No contract on this lane runs code that {{ code_id }} uploaded.</template>
+        </Empty>
+        <div v-else-if="contracts.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">Contract</th>
+                <th scope="col" class="r">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="address in contracts" :key="address">
+                <td>
+                  <RouterLink class="id" :to="`/${chain}/account/${address}`">{{ address }}</RouterLink>
+                </td>
+                <td class="r">
+                  <button type="button" class="btn btn-sm" @click="showInfo(address)">Info</button>
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/0/transactions?contract=${address}`">Transactions</RouterLink>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-      </label>
-    </label>
+      </section>
+    </div>
   </div>
 </template>

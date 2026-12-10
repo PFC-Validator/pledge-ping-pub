@@ -1,284 +1,348 @@
 <script lang="ts" setup>
-import { ref, onMounted, computed, watchEffect } from 'vue';
-import { fromHex, toBase64 } from '@cosmjs/encoding';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-import { useFormatter, useStakingStore, useBaseStore, useBlockchain, useDashboard } from '@/stores';
-import UptimeBar from '@/components/UptimeBar.vue';
-import type { Block, Commit } from '@/types';
-import { consensusPubkeyToHexAddress, valconsToBase64 } from '@/libs';
-import type { SigningInfo } from '@/types/slashing';
+import { useBlockchain, useDashboard } from '@/stores';
 import { CosmosRestClient } from '@/libs/client';
+import { valconsToBase64 } from '@/libs/address';
+import { consensusAddress } from '@/libs/validators';
+import { chainTitle, laneOf } from '@/libs/lanes';
+import { clock, int, percent } from '@/libs/format';
+import PageHead from '@/components/PageHead.vue';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import Empty from '@/components/Empty.vue';
+import type { SigningInfo, Validator } from '@/types';
 
 const props = defineProps(['chain']);
 
-const stakingStore = useStakingStore();
-const format = useFormatter();
-const chainStore = useBlockchain();
+const blockchain = useBlockchain();
 const dashboard = useDashboard();
-// storage local favorite validator ids
-const local = ref(
-  JSON.parse(localStorage.getItem('uptime-validators') || '{}') as Record<string, { name: string; address: string }[]>
-);
-const signingInfo = ref({} as Record<string, SigningInfo[]>);
-const selected = ref([] as string[]);
-const selectChain = ref(chainStore.chainName);
-const validators = ref(stakingStore.validators);
-const keyword = ref('');
 
-function loadSigningInfo(chainName: string) {
-  const chain = dashboard.chains[chainName];
-  if (chain && chain.endpoints.rest) {
-    const client = CosmosRestClient.newDefault(chain.endpoints.rest[0].address);
-    client.getSlashingSigningInfos().then((resp) => {
-      signingInfo.value[chainName] = resp.info;
-    });
-  }
-}
-if (local.value)
-  Object.keys(local.value).map((chainName) => {
-    loadSigningInfo(chainName);
+const STORE = 'uptime-validators';
+
+// What is watched, by lane, kept in this browser. Each entry is a validator's operator address. An earlier
+// version of this page kept each entry as an object with the address under `address`; both are read.
+const watched = ref<Record<string, string[]>>(readStored());
+function readStored(): Record<string, string[]> {
+  const stored = JSON.parse(localStorage.getItem(STORE) || '{}') as Record<string, (string | { address?: string })[] | undefined>;
+  const out: Record<string, string[]> = {};
+  Object.entries(stored).forEach(([chain, items]) => {
+    const addresses = (Array.isArray(items) ? items : []).map((item) => (typeof item === 'string' ? item : item?.address));
+    const operators = addresses.filter((address): address is string => !!address && address.includes('valoper'));
+    if (operators.length) out[chain] = [...new Set(operators)];
   });
-
-function initial() {
-  const vals = local.value[selectChain.value];
-  if (vals) {
-    selected.value = vals.map((x) => x.address);
-  }
+  return out;
+}
+function save() {
+  localStorage.setItem(STORE, JSON.stringify(watched.value));
 }
 
-const filterValidators = computed(() => {
-  if (keyword.value) {
-    return validators.value.filter((x) => x.description.moniker.indexOf(keyword.value) > -1);
+const lanes = computed(() => Object.keys(dashboard.chains).filter((name) => laneOf(name)));
+const isWatched = (chain: string, address: string) => (watched.value[chain] || []).includes(address);
+
+interface Watched {
+  chain: string;
+  address: string;
+  validator?: Validator;
+  missed?: number;
+  // Blocks signed in the lane's slashing window, as a rate.
+  uptime: number | null;
+  until: number;
+  tombstoned: boolean;
+  // The lane did not answer, so nothing could be read for the row.
+  unread: boolean;
+}
+const rows = ref<Watched[]>([]);
+const reading = ref(false);
+
+// Reads the open lane through the endpoint the shell has chosen for it, and any other through its own endpoints
+// in turn.
+async function read<T>(chain: string, request: (client: CosmosRestClient) => Promise<T>): Promise<T | null> {
+  if (chain === blockchain.chainName && blockchain.rpc) return request(blockchain.rpc).catch(() => null);
+  for (const endpoint of dashboard.chains[chain]?.endpoints?.rest || []) {
+    try {
+      return await request(CosmosRestClient.newDefault(endpoint.address));
+    } catch (error) {
+      // The lane's next endpoint is tried.
+    }
   }
-  return validators.value;
+  return null;
+}
+
+// When a validator's jailing ends. An address that was never jailed carries a time before 1970: the start of that
+// year, or of year one.
+function jailedUntil(info?: SigningInfo): number {
+  const time = Date.parse(info?.jailed_until || '');
+  return Number.isFinite(time) && time > 0 ? time : 0;
+}
+
+let run = 0;
+async function load() {
+  const mine = ++run;
+  const list = Object.entries(watched.value).flatMap(([chain, addresses]) => addresses.map((address) => ({ chain, address })));
+  rows.value = list.map((item) => ({ ...item, uptime: null, until: 0, tombstoned: false, unread: false }));
+  if (!list.length) return;
+  reading.value = true;
+  await Promise.all(
+    Object.entries(watched.value).map(async ([chain, addresses]) => {
+      const [params, infos, ...validators] = await Promise.all([
+        read(chain, (client) => client.getSlashingParams()),
+        read(chain, (client) => client.getSlashingSigningInfos()),
+        ...addresses.map((address) => read(chain, (client) => client.getStakingValidator(address).then((x) => x.validator))),
+      ]);
+      if (mine !== run) return;
+      const window = Number(params?.params?.signed_blocks_window || 0);
+      addresses.forEach((address, i) => {
+        const validator = validators[i] || undefined;
+        const key = validator ? consensusAddress(validator) : '';
+        const info = key
+          ? (infos?.info || []).find((item) => {
+              try {
+                return valconsToBase64(item.address) === key;
+              } catch (error) {
+                // An address that does not decode is no validator's.
+                return false;
+              }
+            })
+          : undefined;
+        const missed = info ? Number(info.missed_blocks_counter || 0) : 0;
+        rows.value = rows.value.map((row) =>
+          row.chain === chain && row.address === address
+            ? {
+                ...row,
+                validator,
+                missed: info ? missed : undefined,
+                uptime: info && window ? (window - missed) / window : null,
+                until: jailedUntil(info),
+                tombstoned: !!info?.tombstoned,
+                unread: !validator,
+              }
+            : row,
+        );
+      });
+    }),
+  );
+  if (mine !== run) return;
+  reading.value = false;
+}
+
+watch(watched, load, { immediate: true });
+const timer = window.setInterval(load, 60000);
+onUnmounted(() => {
+  run++;
+  window.clearInterval(timer);
 });
 
-const list = computed(() => {
-  const list = [] as any[];
-  if (local.value)
-    Object.keys(local.value).map((chainName) => {
-      const vals = local.value[chainName];
-      const info = signingInfo.value[chainName];
-      if (vals && info) {
-        vals.forEach((v) => {
-          const sigingInfo = info.find((x) => valconsToBase64(x.address) === v.address);
-          list.push({
-            chainName,
-            v,
-            sigingInfo,
-          });
-        });
-      }
-    });
-  return list;
+/* ---------- adding ---------- */
+
+const adding = ref(false);
+const lane = ref(props.chain);
+const keyword = ref('');
+// What is ticked, by lane. Ticks survive choosing another lane in the dialog.
+const picked = ref<Record<string, string[]>>({});
+const candidates = ref<Validator[]>([]);
+const finding = ref(false);
+const pickedCount = computed(() => Object.values(picked.value).reduce((sum, list) => sum + list.length, 0));
+const ticked = computed({
+  get: () => picked.value[lane.value] || [],
+  set: (list: string[]) => {
+    picked.value = { ...picked.value, [lane.value]: list };
+  },
 });
+
+const shown = computed(() => {
+  const term = keyword.value.trim().toLowerCase();
+  return candidates.value.filter((v) => !term || (v.description?.moniker || '').toLowerCase().includes(term));
+});
+
+function open() {
+  picked.value = {};
+  keyword.value = '';
+  adding.value = true;
+  find(lane.value);
+}
+
+// The bonded validators of a lane, once at a time: a lane chosen while another is being read is read itself.
+let findingRun = 0;
+async function find(chain: string) {
+  const mine = ++findingRun;
+  candidates.value = [];
+  finding.value = true;
+  const found = await read(chain, (client) => client.getStakingValidators('BOND_STATUS_BONDED'));
+  if (mine !== findingRun || chain !== lane.value) return;
+  candidates.value = found?.validators || [];
+  finding.value = false;
+}
+
+function choose(chain: string) {
+  if (chain === lane.value) return;
+  lane.value = chain;
+  keyword.value = '';
+  find(chain);
+}
 
 function add() {
-  if (!signingInfo.value[selectChain.value]) {
-    loadSigningInfo(selectChain.value);
-  }
-  const newList = [] as { name: string; address: string }[];
-  selected.value.forEach((x) => {
-    const validator = validators.value.find((v) => consensusPubkeyToHexAddress(v.consensus_pubkey) === x);
-    if (validator)
-      newList.push({
-        name: validator.description.moniker || x,
-        address: x,
-      });
+  const next = { ...watched.value };
+  Object.entries(picked.value).forEach(([chain, addresses]) => {
+    const kept = (next[chain] || []).filter((address) => !addresses.includes(address));
+    next[chain] = [...kept, ...addresses];
   });
-  if (!local.value) local.value = {};
-  local.value[selectChain.value] = newList;
-
-  localStorage.setItem('uptime-validators', JSON.stringify(local.value));
+  watched.value = next;
+  save();
+  adding.value = false;
 }
 
-function changeChain() {
-  validators.value = [];
-  const endpoint = dashboard.chains[selectChain.value].endpoints.rest?.at(0)?.address;
-  if (!endpoint) return;
-
-  const client = CosmosRestClient.newDefault(endpoint);
-  client.getStakingValidators('BOND_STATUS_BONDED').then((x) => {
-    validators.value = x.validators;
-  });
-
-  const vals = local.value[selectChain.value];
-  if (vals) {
-    selected.value = vals.map((x) => x.address);
-  } else {
-    selected.value = [];
-  }
+function remove(chain: string, address: string) {
+  const rest = (watched.value[chain] || []).filter((item) => item !== address);
+  const next = { ...watched.value };
+  if (rest.length) next[chain] = rest;
+  else delete next[chain];
+  watched.value = next;
+  save();
 }
 
-function color(v: string) {
-  if (v) {
-    const n = Number(v);
-    if (n < 10) return ' badge-success';
-    if (n > 1000) return ' badge-error';
-    if (n > 0) return ' badge-warning';
-  }
-}
+/* ---------- the rows as they read ---------- */
+
+const statusOf = (row: Watched) => {
+  if (row.tombstoned) return { text: 'Tombstoned', kind: 'chip--danger' };
+  if (row.until > Date.now()) return { text: 'Jailed', kind: 'chip--danger' };
+  const state = row.validator?.status;
+  if (state === 'BOND_STATUS_BONDED') return { text: 'Active', kind: 'chip--live' };
+  if (state === 'BOND_STATUS_UNBONDING') return { text: 'Unbonding', kind: 'chip--warn' };
+  if (state === 'BOND_STATUS_UNBONDED') return { text: 'Unbonded', kind: '' };
+  return { text: 'Not returned', kind: '' };
+};
+
+const laneCount = computed(() => Object.keys(watched.value).length);
+const missedTotal = computed(() => rows.value.reduce((sum, row) => sum + (row.missed || 0), 0));
+const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() || row.validator?.jailed).length);
 </script>
 
 <template>
   <div>
-    <div class="overflow-x-auto w-full">
-      <div
-        class="lg:!flex lg:!items-center lg:!justify-between bg-base-100 p-5"
-      >
-        <div class="min-w-0 flex-1">
-          <h2 class="text-2xl font-bold leading-7 sm:!truncate sm:!text-3xl sm:!tracking-tight">
-            {{ $t('uptime.my_validators') }}
-          </h2>
-          <div class="mt-1 flex flex-col sm:!mt-0 sm:!flex-row sm:!flex-wrap sm:!space-x-6">
-            <div class="mt-2 flex items-center text-sm text-base-content/70">
-              <svg
-                class="mr-1.5 h-5 w-5 flex-shrink-0 text-base-content/60"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path
-                  fill-rule="evenodd"
-                  d="M6 3.75A2.75 2.75 0 018.75 1h2.5A2.75 2.75 0 0114 3.75v.443c.572.055 1.14.122 1.706.2C17.053 4.582 18 5.75 18 7.07v3.469c0 1.126-.694 2.191-1.83 2.54-1.952.599-4.024.921-6.17.921s-4.219-.322-6.17-.921C2.694 12.73 2 11.665 2 10.539V7.07c0-1.321.947-2.489 2.294-2.676A41.047 41.047 0 016 4.193V3.75zm6.5 0v.325a41.622 41.622 0 00-5 0V3.75c0-.69.56-1.25 1.25-1.25h2.5c.69 0 1.25.56 1.25 1.25zM10 10a1 1 0 00-1 1v.01a1 1 0 001 1h.01a1 1 0 001-1V11a1 1 0 00-1-1H10z"
-                  clip-rule="evenodd"
-                />
-                <path
-                  d="M3 15.055v-.684c.126.053.255.1.39.142 2.092.642 4.313.987 6.61.987 2.297 0 4.518-.345 6.61-.987.135-.041.264-.089.39-.142v.684c0 1.347-.985 2.53-2.363 2.686a41.454 41.454 0 01-9.274 0C3.985 17.585 3 16.402 3 15.055z"
-                />
-              </svg>
-              {{ $t('uptime.add_validators_monitor') }}
-            </div>
-          </div>
-        </div>
-        <div class="mt-5 flex lg:!ml-4 lg:!mt-0"></div>
+    <PageHead sub="Validators from any lane, watched in one list. The list is kept in this browser, not on the chain.">
+      <template #default>My validators</template>
+      <template #actions>
+        <button type="button" class="btn btn-primary" @click="open"><Icon icon="mdi:plus" class="text-base" />Add validators</button>
+      </template>
+    </PageHead>
+
+    <dl class="readout">
+      <div>
+        <dt>Watching</dt>
+        <dd class="lead">{{ int(rows.length) }}<small> validator{{ rows.length === 1 ? '' : 's' }}</small></dd>
       </div>
-      <table class="table table-compact w-full">
-        <thead>
-          <tr>
-            <th>{{ $t('uptime.no') }}</th>
-            <th>Blockchain</th>
-            <th>{{ $t('account.validator') }}</th>
-            <th>{{ $t('uptime.signed_blocks') }}</th>
-            <th>{{ $t('uptime.last_jailed_time') }}</th>
-            <th>{{ $t('uptime.tombstoned') }}</th>
-            <th>{{ $t('uptime.missing_blocks') }}</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(v, i) in list" class="hover">
-            <td>{{ i + 1 }}</td>
-            <td class="capitalize">{{ v.chainName }}</td>
-            <td>{{ v.v.name }}</td>
-            <td>
-              <span v-if="v.sigingInfo">{{
-                Number(v.sigingInfo.index_offset) - Number(v.sigingInfo.start_height)
-              }}</span>
-            </td>
-            <td>
-              <span v-if="v.sigingInfo">{{
-                Number(v.sigingInfo.index_offset) -
-                Number(v.sigingInfo.start_height)
-              }}</span>
-            </td>
-            <td>
-              <div
-                v-if="
-                  v.sigingInfo && !v.sigingInfo?.jailed_until.startsWith('1970')
-                "
-                class="text-xs flex flex-wrap"
-              >
-                <div class="mt-1">
-                  {{ format.toLocaleDate(v.sigingInfo?.jailed_until) }}
-                </div>
-                <div class="badge">
-                  {{ format.toDay(v.sigingInfo.jailed_until, 'from') }}
-                </div>
-              </div>
-            </td>
-            <td class="capitalize">{{ v.sigingInfo?.tombstoned }}</td>
-            <td>
-              <span v-if="v.sigingInfo" class="badge" :class="color(v.sigingInfo?.missed_blocks_counter)">{{
-                v.sigingInfo?.missed_blocks_counter
-              }}</span>
-            </td>
-            <td class="">
-              <RouterLink :to="`/${v.chainName}/uptime/#blocks`" class="btn btn-xs btn-primary">{{
-                $t('module.blocks')
-              }}</RouterLink>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+      <div>
+        <dt>Lanes</dt>
+        <dd>{{ int(laneCount) }}</dd>
+      </div>
+      <div>
+        <dt>Missed in window</dt>
+        <dd>{{ reading && !rows.some((row) => row.missed !== undefined) ? '—' : int(missedTotal) }}</dd>
+      </div>
+      <div>
+        <dt>Jailed</dt>
+        <dd>{{ int(jailed) }}</dd>
+      </div>
+    </dl>
 
-    <div class="text-center">
-      <label for="add-validator" class="btn btn-primary mt-5">{{
-        $t('uptime.add_validators')
-      }}</label>
-    </div>
-
-    <!-- Put this part before </body> tag -->
-    <input
-      type="checkbox"
-      id="add-validator"
-      class="modal-toggle"
-      @change="initial"
-    />
-    <div class="modal">
-      <div class="modal-box relative">
-        <label
-          for="add-validator"
-          class="btn btn-sm btn-circle absolute right-2 top-2"
-          >✕</label
-        >
-        <h3 class="text-lg font-bold">{{ $t('uptime.add_validators') }}</h3>
-        <div class="form-control my-5 border-2">
-          <div class="input-group input-group-md">
-            <select v-model="selectChain" class="select select-bordered capitalize" @change="changeChain">
-              <option v-for="v in dashboard.chains" :value="v.chainName">
-                {{ v.chainName }}
-              </option>
-            </select>
-            <input v-model="keyword" type="text" class="input w-full" placeholder="keywords to filter validator" />
-          </div>
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-h">
+          <h2>Watched</h2>
+          <span class="meta">{{ reading ? 'Reading each lane…' : 'Read from each lane’s slashing module' }}</span>
         </div>
-        <div class="py-4 max-h-60 overflow-y-auto">
-          <table class="table table-compact w-full hover">
+        <Empty v-if="!rows.length" icon="mdi:star-outline" title="No validators watched yet">
+          Add validators from any lane and their signing is kept in one list here.
+          <template #action>
+            <button type="button" class="btn" @click="open"><Icon icon="mdi:plus" class="text-base" />Add validators</button>
+          </template>
+        </Empty>
+        <div v-else class="tscroll">
+          <table class="tbl">
             <thead>
               <tr>
-                <th>{{ $t('account.validator') }}</th>
-                <th></th>
+                <th scope="col">Lane</th>
+                <th scope="col">Validator</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="r">Missed</th>
+                <th scope="col" class="r">Window</th>
+                <th scope="col" class="r"><span class="sr-only">Stop watching</span></th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(v, i) in filterValidators">
+              <tr v-for="row in rows" :key="`${row.chain}-${row.address}`">
                 <td>
-                  <label :for="v.operator_address"
-                    ><div class="w-full">{{ i + 1 }}. {{ v.description.moniker }}</div></label
-                  >
+                  <RouterLink class="id" :to="`/${row.chain}/uptime`">{{ chainTitle(dashboard.chains[row.chain]) }}</RouterLink>
                 </td>
                 <td>
-                  <input
-                    :id="v.operator_address"
-                    v-model="selected"
-                    class="checkbox"
-                    type="checkbox"
-                    :value="consensusPubkeyToHexAddress(v.consensus_pubkey)"
-                  />
+                  <ValidatorWho v-if="row.validator" :validator="row.validator" :to="row.chain === chain ? undefined : ''" />
+                  <span v-else class="mono">{{ row.address }}</span>
+                </td>
+                <td><span class="chip" :class="statusOf(row).kind">{{ statusOf(row).text }}</span></td>
+                <td class="r num" :class="{ 't-warn': row.missed, dim: !row.missed }">{{ row.missed === undefined ? '—' : int(row.missed) }}</td>
+                <td class="r num">
+                  <span v-if="row.uptime === null" class="dim">{{ row.unread ? 'Not answering' : '—' }}</span>
+                  <template v-else>
+                    {{ percent(row.uptime) }}
+                    <span v-if="row.until" class="dim"> · jailed until {{ clock(row.until) }}</span>
+                  </template>
+                </td>
+                <td class="r">
+                  <button type="button" class="btn btn-sm" :aria-label="`Stop watching ${row.validator?.description?.moniker || row.address}`" @click="remove(row.chain, row.address)">
+                    Remove
+                  </button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="modal-action">
-          <label class="btn btn-primary" @click="add">{{
-            $t('uptime.add')
-          }}</label>
+        <div class="panel-f">
+          <span>
+            <template v-if="missedTotal || jailed">{{ missedTotal }} missed in the lanes’ windows · {{ jailed }} jailed. </template>Open a lane to see its validators block by block.
+          </span>
+          <button type="button" class="linklike" @click="load">Read again</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal" :class="{ 'modal-open': adding }" role="dialog" aria-modal="true" aria-labelledby="watch-title">
+      <div class="modal-box">
+        <div class="flex w-full flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <h2 id="watch-title" class="text-base font-semibold">Add validators</h2>
+          <button type="button" class="btn btn-circle btn-sm" aria-label="Close" @click="adding = false">
+            <Icon icon="mdi:close" class="text-base" />
+          </button>
+        </div>
+        <div class="seg self-start" role="group" aria-label="Lane">
+          <button v-for="name in lanes" :key="name" type="button" :aria-pressed="lane === name" @click="choose(name)">
+            {{ chainTitle(dashboard.chains[name]) }}
+          </button>
+        </div>
+        <input v-model="keyword" class="input input-sm w-full" type="search" placeholder="Filter validators" aria-label="Filter validators" />
+        <div class="max-h-72 overflow-y-auto">
+          <Empty v-if="!finding && !shown.length" icon="mdi:account-supervisor-circle" title="No validators returned">
+            {{ chainTitle(dashboard.chains[lane]) }} did not return its active set{{ keyword ? ` for “${keyword}”` : '' }}.
+          </Empty>
+          <ul v-else class="list">
+            <li v-for="v in shown" :key="v.operator_address" class="li">
+              <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                <input v-model="ticked" type="checkbox" class="checkbox" :value="v.operator_address" />
+                <ValidatorWho :validator="v" :to="''" />
+              </label>
+              <span v-if="isWatched(lane, v.operator_address)" class="li-side dim">Watched</span>
+            </li>
+          </ul>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn" @click="adding = false">Cancel</button>
+          <button type="button" class="btn btn-primary" :disabled="!pickedCount" @click="add">
+            {{ pickedCount ? `Add ${pickedCount}` : 'Add' }}
+          </button>
+        </div>
         </div>
       </div>
+      <button type="button" class="modal-backdrop" aria-label="Close" @click="adding = false"></button>
     </div>
-    <div class="h-6"></div>
   </div>
 </template>

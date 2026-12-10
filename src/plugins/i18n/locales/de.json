@@ -2,6 +2,7 @@
   "module": {
     "dashboard": "Dashboard",
     "blocks": "Blöcke",
+    "treasury": "Treasury",
     "staking": "Staking",
     "governance": "Governance",
     "parameters": "Parameter",

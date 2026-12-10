@@ -11,7 +11,7 @@ import {
   registryVersionProfile,
   withCustomRequest,
 } from './api/registry';
-import { PageRequest, type Coin } from '@/types';
+import { PageRequest, type Channel, type Coin } from '@/types';
 import semver from 'semver';
 
 export class BaseRestClient<R extends AbstractRegistry> {
@@ -351,8 +351,26 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> {
       connection_id,
     });
   }
-  async getIBCChannels() {
-    return this.request(this.registry.ibc_core_channel_channels, {});
+  // The channels that hop over one connection. The lane's API does not list a connection's channels itself, so
+  // every channel is paged through and the ones over this connection are kept.
+  async getIBCChannelsOf(connection_id: string) {
+    const channels: Channel[] = [];
+    let key = '';
+    for (let page = 0; page < 100; page++) {
+      const query = `?pagination.limit=100&pagination.count_total=false${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`;
+      const res = await this.request(this.registry.ibc_core_channel_channels, {}, query);
+      (res.channels || []).forEach((channel) => {
+        if (channel.connection_hops?.includes(connection_id)) channels.push(channel);
+      });
+      key = res.pagination?.next_key || '';
+      if (!key) break;
+    }
+    return { channels };
+  }
+  async getIBCChannels(page?: PageRequest) {
+    if (!page) page = new PageRequest();
+    const query = `?${page.toQueryString()}`;
+    return this.request(this.registry.ibc_core_channel_channels, {}, query);
   }
   async getIBCChannelAcknowledgements(channel_id: string, port_id: string) {
     return this.request(this.registry.ibc_core_channel_channels_acknowledgements, { channel_id, port_id });

@@ -1,0 +1,200 @@
+import { amount, pct } from '@/libs/format';
+
+// What a denomination is, and what sits behind a pool token. A token is known by its "ref": a bank denomination,
+// or, for a token that lives in a contract, the contract's address.
+export type TokenKind = 'native' | 'ibc' | 'issued' | 'contract' | 'pool';
+export interface Token {
+  ref: string;
+  kind: TokenKind;
+  symbol: string;
+  name?: string;
+  decimals: number;
+  // Whether the decimals were read, from the lane or from the lists below, or only assumed to be none.
+  exact: boolean;
+  logo?: string;
+  // An IBC token's path, as the lane recorded it: "transfer/channel-0/uatom", and the channel it came through.
+  path?: string;
+  channel?: string;
+}
+export interface PoolAsset {
+  token: Token;
+  decimals: number;
+  // What the pool itself holds, in base units; left out when the lane did not say.
+  reserve?: bigint;
+}
+export interface Pool {
+  // The pair contract, which holds the pool's assets.
+  address: string;
+  lp: string;
+  protocol: string;
+  kind: string;
+  assets: PoolAsset[];
+  lpDecimals: number;
+  // Every pool token there is, in base units.
+  supply?: bigint;
+}
+
+/* ---------- reading a denomination ---------- */
+
+// The pair contract behind a pool token, by its denomination "factory/<contract>/uLP"; empty for any other token.
+export function pairOf(denom: string): string {
+  const match = /^factory\/([^/]+)\/u?lp$/i.exec(denom);
+  return match ? match[1] : '';
+}
+
+// Tokens the Terra ecosystem sends over IBC, by the name each is sent under: how it is counted, and, where a
+// public logo exists, where that is. A token missing here is named from its path and counted as the lane says.
+export const ARRIVED: Record<string, { symbol: string; decimals: number; logo?: string }> = {
+  uatom: { symbol: 'ATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/cosmoshub/images/atom.svg' },
+  uosmo: { symbol: 'OSMO', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/osmosis/images/osmo.svg' },
+  utia: { symbol: 'TIA', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/celestia/images/celestia.svg' },
+  inj: { symbol: 'INJ', decimals: 18, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/injective/images/inj.svg' },
+  stuatom: { symbol: 'stATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/stride/images/statom.svg' },
+  udatom: { symbol: 'dATOM', decimals: 6 },
+  uusdc: { symbol: 'USDC', decimals: 6 },
+  uusdt: { symbol: 'USDt', decimals: 6 },
+  usdt: { symbol: 'USDt', decimals: 6 },
+  ueure: { symbol: 'EURe', decimals: 6 },
+  'wbnb-wei': { symbol: 'WBNB', decimals: 18, logo: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/wBNB.png' },
+  'weth-wei': { symbol: 'WETH', decimals: 18 },
+  swth: { symbol: 'SWTH', decimals: 8 },
+  uwhale: { symbol: 'WHALE', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/migaloo/images/white-whale.svg' },
+  astro: { symbol: 'ASTRO', decimals: 6 },
+  xASTRO: { symbol: 'xASTRO', decimals: 6 },
+  wstETH: { symbol: 'wstETH', decimals: 18 },
+  fuel: { symbol: 'FUEL', decimals: 6 },
+  // Wrapped Bitcoin as it left Osmosis's wasm bridge.
+  '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599': { symbol: 'WBTC', decimals: 8 },
+};
+
+// Tokens that contracts of the Terra ecosystem issue through the token factory, by their sub-name. A lane keeps
+// no count for these, so the count they have where they were issued is used.
+export const ISSUED: Record<string, { symbol: string; name: string; decimals: number }> = {
+  ampCAPA: { symbol: 'ampCAPA', name: 'Amplified CAPA', decimals: 6 },
+  ampROAR: { symbol: 'ampROAR', name: 'Amplified ROAR', decimals: 6 },
+  ampLUNA: { symbol: 'ampLUNA', name: 'Amplified LUNA', decimals: 6 },
+};
+
+// A public logo, by the symbol a chain's own asset carries.
+export const LOGOS: Record<string, string> = {
+  LUNA: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/Luna.svg',
+};
+
+// The name of a token from the path it arrived by, when no list knows it: the last step of the path, read as a
+// word. A contract in that place names nothing, so the fallback stands.
+export function nameFromPath(path: string, fallback: string): string {
+  const last = path.split('/').pop() || '';
+  if (/^(0x)?[0-9a-f]{40,}$/i.test(last)) return fallback;
+  const word = last.replace(/-wei$/, '').replace(/^u(?=[a-z]{3,}$)/, '');
+  return /^[a-z0-9]{2,10}$/i.test(word) ? word.toUpperCase() : fallback;
+}
+
+// A token's name as a page shows it when nothing more is known: the start of what it is.
+export const shortName = (denom: string) =>
+  denom.startsWith('ibc/') ? `IBC ${denom.slice(4, 8)}…${denom.slice(-3)}` : `${denom.slice(0, 10)}…${denom.slice(-4)}`;
+
+/* ---------- reading a pool ---------- */
+
+const PROTOCOLS: [RegExp, string][] = [
+  [/white[-_ ]?whale/i, 'White Whale'],
+  [/astroport/i, 'Astroport'],
+  [/terraswap/i, 'Terraswap'],
+  [/skeleton/i, 'SkeletonSwap'],
+  [/votion/i, 'Votion'],
+];
+
+// The exchange a pair contract belongs to, by what the contract calls itself, or by the name it was given.
+export function protocolOf(contract = '', label = ''): string {
+  const known = PROTOCOLS.find(([pattern]) => pattern.test(contract) || pattern.test(label));
+  if (known) return known[1];
+  const name = (label || contract.replace(/^crates\.io:/, '')).replace(/[-_](pair|pool)$/i, '').replace(/[-_]/g, ' ').trim();
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Pool';
+}
+
+// How a pool trades, as a few words.
+export function pairKind(type?: string): string {
+  if (!type) return 'Pool';
+  if (/constant_product|xyk/i.test(type)) return 'Constant product';
+  if (/stable/i.test(type)) return 'Stable';
+  return type.replace(/_/g, ' ');
+}
+
+// What one of each token is worth in the staking token, through the pools on hand. A pool says how much of one
+// side trades for the other, so every token that a path of these pools leads to is priced. The rest is not.
+export function pricesIn(bond: string, pools: Pool[]): Record<string, number> {
+  const prices: Record<string, number> = { [bond]: 1 };
+  const worth = (asset: PoolAsset) => Number(asset.reserve) / 10 ** asset.decimals;
+  for (let pass = 0; pass <= pools.length; pass++) {
+    let found = false;
+    for (const pool of pools) {
+      const held = pool.assets.filter((asset) => asset.reserve && asset.reserve > 0n);
+      const ready = held.filter((asset) => prices[asset.token.ref] !== undefined);
+      for (const asset of held) {
+        const other = ready[0];
+        if (!other || prices[asset.token.ref] !== undefined) continue;
+        prices[asset.token.ref] = (prices[other.token.ref] * worth(other)) / worth(asset);
+        ready.push(asset);
+        found = true;
+      }
+    }
+    if (!found) break;
+  }
+  return prices;
+}
+
+/* ---------- showing a number ---------- */
+
+const grouping = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
+const shorter = (value: number, digits: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: digits }).format(value);
+
+// A quantity in tokens as a table shows it: up to six places below a million, a shorter figure above.
+export function figure(value?: number): string {
+  if (value === undefined || !Number.isFinite(value)) return '—';
+  const size = Math.abs(value);
+  if (size > 0 && size < 1e-6) return '<0.000001';
+  if (size >= 1e15) return `${shorter(value / 1e15, 2)}Q`;
+  if (size >= 1e12) return `${shorter(value / 1e12, 2)}T`;
+  if (size >= 1e9) return `${shorter(value / 1e9, 2)}B`;
+  if (size >= 1e6) return `${shorter(value / 1e6, 2)}M`;
+  return grouping.format(value);
+}
+
+// A value in the staking token: two places, or a shorter figure when it runs into the millions.
+export function worth(value?: number): string {
+  if (value === undefined || !Number.isFinite(value)) return '—';
+  // A value too small to show two places of is said to be under the smallest figure, not rounded to nothing.
+  if (value > 0 && value < 0.01) return '<0.01';
+  return Math.abs(value) >= 1e9 ? figure(value) : amount(value, '0,0.[00]');
+}
+
+// How much of a pool a holding of its token is.
+export function shareText(amount: bigint, supply?: bigint): string {
+  return supply && supply > 0n ? `${pct((Number(amount) / Number(supply)) * 100)} of pool` : '';
+}
+
+// One colour for a token, wherever it is shown, from its symbol. The strength and lightness follow the theme.
+export function tintOf(symbol: string): string {
+  let hash = 0;
+  for (let i = 0; i < symbol.length; i++) hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
+  const hue = Math.round((hash % 360) / 15) * 15;
+  return `${hue} var(--face-s) var(--face-l)`;
+}
+
+// What a table says beside a token's name: where it came from, and when its count is only assumed.
+export function tagsOf(token: Token): string[] {
+  const tags = [];
+  // Two tokens can arrive under one name, through different channels; the channel tells them apart.
+  if (token.kind === 'ibc') tags.push(token.channel ? `IBC ch-${token.channel}` : 'IBC');
+  else if (token.kind === 'issued') tags.push('Issued');
+  else if (token.kind === 'contract') tags.push('CW20');
+  if (!token.exact) tags.push('Base units');
+  return tags;
+}
+
+// The letters a token's badge carries: the telling part of its symbol, which in "ampROAR" or "arbLUNA" is the
+// word inside it rather than the prefix.
+export function initialsOf(symbol: string): string {
+  const inner = /[A-Z0-9]/.exec(symbol.slice(1));
+  const letters = (inner ? symbol.slice(inner.index + 1) : symbol).replace(/[^A-Za-z0-9]/g, '');
+  return (letters.length <= 4 ? letters : letters.slice(0, 3)).toUpperCase();
+}
