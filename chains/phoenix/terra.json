@@ -4,7 +4,10 @@
   "registry_name": "Terra",
   "network_type": "mainnet",
   "api": [{ "provider": "PFC", "address": "https://api.phoenix.pfc.zone" }],
-  "rpc": [{ "provider": "PFC", "address": "https://rpc.phoenix.pfc.zone" }],
+  "rpc": [
+    { "provider": "Polkachu", "address": "https://terra-rpc.polkachu.com" },
+    { "provider": "PFC", "address": "https://rpc.phoenix.pfc.zone" }
+  ],
   "grpc": [],
   "sdk_version": "0.50.15-terra.0",
   "coin_type": "330",
