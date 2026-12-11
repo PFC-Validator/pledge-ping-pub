@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useVote, VOTE_STAGES, type VoteStep } from '@/stores/useVote';
 import { useFormatter } from '@/stores/useFormatter';
 import { useKeplr } from '@/stores/useKeplr';

@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MdPreview } from 'md-editor-v3';
 import 'md-editor-v3/lib/preview.css';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore, useVote } from '@/stores';
 import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, verdictOf, type Message } from '@/libs/gov';
 import { duration } from '@/libs/lanes';

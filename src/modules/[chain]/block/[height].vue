@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { decodeTxRaw } from '@cosmjs/proto-signing';
 import { fromBase64 } from '@cosmjs/encoding';
 import { useBaseStore, useBlockchain } from '@/stores';

@@ -1,43 +1,102 @@
 import { reactive } from 'vue';
-import { get } from '@/libs/http';
+import { fetchData } from '@/libs/http';
 
-// A validator's logo comes from the Keybase identity in its description. Keybase answers a lookup once and then
-// asks to be left alone, so what came back is kept in local storage, as the first explorers did.
-const KEY = 'avatars';
-const avatars = reactive<Record<string, string>>(read());
-// Identities asked about in this session that Keybase has no picture for.
-const missing = new Set<string>();
-const asking = new Set<string>();
+const storageKey = 'avatars';
+const keybaseUploads = 'https://s3.amazonaws.com/keybase_processed_uploads/';
+const avatars = reactive(
+  new Map<string, { url: string; fromStorage: boolean }>()
+);
+const pending = new Set<string>();
 
-function read(): Record<string, string> {
+function avatarUrl(value: unknown, allowLegacy = false): string {
+  if (typeof value !== 'string') return '';
+
   try {
-    const stored = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return stored && typeof stored === 'object' ? stored : {};
-  } catch (error) {
+    // Older versions stored Keybase's S3 object names instead of full URLs.
+    const isLegacyObject = allowLegacy && /^[\w-]+\.[a-zA-Z0-9]+$/.test(value);
+    const url = new URL(isLegacyObject ? `${keybaseUploads}${value}` : value);
+    return url.protocol === 'https:' ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function readCache(): Record<string, unknown> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    return stored && typeof stored === 'object' && !Array.isArray(stored)
+      ? stored
+      : {};
+  } catch {
     return {};
   }
 }
 
-// The logo of a validator, or an empty string while it is not known. Asking for an identity whose logo is not
-// known yet starts the lookup.
+for (const [identity, value] of Object.entries(readCache())) {
+  const url = avatarUrl(value, true);
+  if (url) avatars.set(identity.toUpperCase(), { url, fromStorage: true });
+}
+
+function saveAvatar(identity: string, url: string) {
+  try {
+    const cache = { ...readCache() };
+    for (const key of Object.keys(cache)) {
+      if (key.toUpperCase() === identity) delete cache[key];
+    }
+    if (url) cache[identity] = url;
+    localStorage.setItem(storageKey, JSON.stringify(cache));
+  } catch {
+    // The in-memory cache still works when browser storage is unavailable.
+  }
+}
+
+// Return the cached logo and start a lookup when a validator's identity first becomes available.
 export function avatarOf(identity?: string): string {
-  if (!identity) return '';
-  const path = avatars[identity];
-  if (path) return path.startsWith('http') ? path : `https://s3.amazonaws.com/keybase_processed_uploads/${path}`;
-  if (missing.has(identity) || asking.has(identity)) return '';
-  asking.add(identity);
-  get(`https://keybase.io/_/api/1.0/user/lookup.json?key_suffix=${identity}&fields=pictures`)
-    .then((data) => {
-      const uri = data?.them?.[0]?.pictures?.primary?.url;
-      if (!uri) throw new Error(`no picture for ${identity}`);
-      avatars[identity] = String(uri).replace('https://s3.amazonaws.com/keybase_processed_uploads/', '');
-      localStorage.setItem(KEY, JSON.stringify(avatars));
-    })
-    .catch(() => {
-      missing.add(identity);
-    })
-    .finally(() => {
-      asking.delete(identity);
-    });
+  const key = identity?.trim().toUpperCase();
+  if (!key) return '';
+
+  const avatar = avatars.get(key);
+  if (avatar) return avatar.url;
+  void loadAvatar(key);
   return '';
+}
+
+async function loadAvatar(identity: string) {
+  if (
+    !/^[A-F0-9]{16,40}$/.test(identity) ||
+    avatars.has(identity) ||
+    pending.has(identity)
+  )
+    return;
+
+  pending.add(identity);
+  try {
+    const url = await fetchData(`/validator-avatar/${identity}`, async (data) =>
+      avatarUrl(data?.them?.[0]?.pictures?.primary?.url)
+    );
+    avatars.set(identity, { url, fromStorage: false });
+    if (url) saveAvatar(identity, url);
+  } catch {
+    // Keep the placeholder and allow another lookup on the next visit.
+  } finally {
+    pending.delete(identity);
+  }
+}
+
+export function discardAvatar(identity: string | undefined, event: Event) {
+  const key = identity?.trim().toUpperCase();
+  const element = event.currentTarget;
+  if (!key || !(element instanceof Element)) return;
+
+  const failedUrl = element.getAttribute('src') ?? element.getAttribute('href');
+  const avatar = avatars.get(key);
+  if (!avatar || avatar.url !== failedUrl) return;
+
+  saveAvatar(key, '');
+  if (avatar.fromStorage) {
+    avatars.delete(key);
+    void loadAvatar(key);
+  } else {
+    avatars.set(key, { url: '', fromStorage: false });
+  }
 }

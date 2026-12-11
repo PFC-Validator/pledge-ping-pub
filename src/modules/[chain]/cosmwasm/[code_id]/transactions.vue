@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useRoute } from 'vue-router';
 import { useBlockchain, useFormatter } from '@/stores';
 import { useCopy } from '@/composables/useCopy';

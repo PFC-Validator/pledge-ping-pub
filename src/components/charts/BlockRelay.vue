@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref, useId, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { useBaseStore } from '@/stores/useBaseStore';
 import { useBlockchain } from '@/stores/useBlockchain';
 import { useStakingStore } from '@/stores/useStakingStore';
-import { avatarOf } from '@/libs/avatars';
+import { avatarOf, discardAvatar } from '@/libs/avatars';
 import { consensusAddress, monogram } from '@/libs/validators';
 import { isCommit } from '@/libs/misc';
 import type { Block } from '@/types';
@@ -42,6 +42,7 @@ interface Tile {
   // Where the validator that proposed it stands, where the active set has it.
   at?: number;
   // The proposer's logo, and the initials that stand in where there is none.
+  identity?: string;
   logo: string;
   mark: string;
   tint: string;
@@ -114,8 +115,6 @@ const shortName = (name: string) => {
 
 // Each logo is cut round to its badge by its own clip, which takes a name that is unique in the page.
 const id = useId();
-// Logos that would not load, which get the initials instead of a blank badge.
-const broken = reactive(new Set<string>());
 
 // The validators, by the addresses they sign with, that signed a block.
 const commitsOf = (block: Block) =>
@@ -225,14 +224,14 @@ const stream = computed<Tile[]>(() => {
     const who = at === undefined ? undefined : line[at];
     const commits = commitsOf(b);
     // Only the proposers on show are asked for their logos, which keeps what is asked of Keybase to a handful.
-    const logo = who ? avatarOf(who.identity) : '';
     return {
       key: b.block_id?.hash || b.block.header.height,
       height: b.block.header.height,
       // The blocks held sit where the newest would, beside the place of the next one.
       x: LEFT + (SHOWN - all.length + i) * PITCH,
       at,
-      logo: logo && !broken.has(logo) ? logo : '',
+      identity: who?.identity,
+      logo: avatarOf(who?.identity),
       mark: who ? who.mark : '?',
       tint: who ? who.tint : '',
       signed: line.reduce((sum, o) => sum + (commits.has(o.address) ? o.share : 0), 0),
@@ -439,7 +438,7 @@ const tell = computed(() => {
             :height="2 * (FACE_R - PAD)"
             preserveAspectRatio="xMidYMid meet"
             :clip-path="`url(#${id}-face-${at})`"
-            @error="broken.add(tile.logo)"
+            @error="discardAvatar(tile.identity, $event)"
           />
           <text v-else class="relay-mark" :x="f(tile.x + SIDE / 2)" :y="FACE_Y + 4">{{ tile.mark }}</text>
         </template>

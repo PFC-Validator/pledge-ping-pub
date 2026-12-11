@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBaseStore } from '@/stores';
 import { useSearch } from '@/stores/useSearch';
 import { int } from '@/libs/format';

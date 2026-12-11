@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { onMounted, computed } from 'vue';
 import { useBaseStore } from '@/stores';
 

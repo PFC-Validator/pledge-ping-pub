@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import dayjs from 'dayjs';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 
 import { useBankStore, useBaseStore, useBlockchain, useEndpoint, useFormatter, useGovStore, useMarket, useMintStore, useParamStore, useStakingStore, useWalletStore } from '@/stores';
 import { useKeplr } from '@/stores/useKeplr';

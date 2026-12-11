@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import TokenFace from '@/components/TokenFace.vue';
 import { useMarket } from '@/stores';
 import { dollars, figure, worth } from '@/libs/tokens';

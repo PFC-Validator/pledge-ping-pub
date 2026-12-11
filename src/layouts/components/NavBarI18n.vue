@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useI18n } from 'vue-i18n';
 import { usePopover } from '@/composables/usePopover';
 import { edition } from '@/libs/edition';

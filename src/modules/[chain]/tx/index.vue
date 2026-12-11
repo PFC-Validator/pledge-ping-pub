@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBaseStore, useBlockchain } from '@/stores';
 import { useSearch } from '@/stores/useSearch';
 import { rowOfFound, type TxRow } from '@/libs/tx';

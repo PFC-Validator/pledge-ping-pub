@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBaseStore, useBlockchain, useStakingStore } from '@/stores';
 import { isCommit } from '@/libs/misc';
 import { byConsensus, consensusAddress, consensusHex } from '@/libs/validators';

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBlockchain, useDashboard } from '@/stores';
 import { CosmosRestClient } from '@/libs/client';
 import { valconsToBase64 } from '@/libs/address';

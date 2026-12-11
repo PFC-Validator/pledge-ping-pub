@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBlockchain, useMarket, useStakingStore, useTokens, type Metadata } from '@/stores';
 import { dollars, figure, pairOf, pricesIn, price, shortName, tagsOf, type Pool, type Token, type TokenKind } from '@/libs/tokens';
 import { useCopy } from '@/composables/useCopy';

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 
 import { useLanes, type LaneView } from '@/stores/useLanes';
 import { useKeplr } from '@/stores/useKeplr';

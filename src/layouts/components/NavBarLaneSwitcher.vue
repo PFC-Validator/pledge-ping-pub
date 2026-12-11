@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBlockchain } from '@/stores';
 import { useLanes } from '@/stores/useLanes';
 import { laneLed, laneStatus } from '@/libs/lanes';
