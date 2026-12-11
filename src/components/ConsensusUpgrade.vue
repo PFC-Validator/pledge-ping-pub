@@ -90,7 +90,7 @@ const heading = computed(() => {
       <dl>
         <div>
           <dt>Last committed block</dt>
-          <dd>{{ committed ? '#' + int(committed) : '—' }} <small v-if="header" :title="clock(header.time)">{{ ago(header.time) }}</small></dd>
+          <dd>{{ committed ? '#' + int(committed) : '—' }} <small v-if="header" :title="clock(header.time)">{{ waiting ? duration(elapsed) + ' ago' : ago(header.time) }}</small></dd>
         </div>
         <div v-if="observed">
           <dt>Observer height / round</dt>
@@ -105,19 +105,38 @@ const heading = computed(() => {
           <dd>{{ int(remaining) }} <small v-if="eta" :title="clock(eta)">· estimated {{ ago(eta) }}</small></dd>
         </div>
       </dl>
-      <div v-if="observedPlan && committed && remaining <= 100 && !passedHeight" class="upgrade-track">
+      <div v-if="observedPlan && committed && remaining <= 100 && !reached" class="upgrade-track">
         <ThresholdBar :value="100 - remaining" :threshold="100" />
         <p class="note">Committed blocks in the final 100-block run-up to #{{ int(upgradeHeight) }}</p>
       </div>
-      <p v-if="waiting || observedPlan && status === 'unavailable'" class="note">
-        <template v-if="waiting">The latest committed block seen by this explorer is {{ duration(elapsed) }} old.</template>
-        <template v-if="observedPlan && status === 'unavailable'"> The upgrade plan could not be refreshed.</template>
+      <p v-if="observedPlan && status === 'unavailable'" class="note">
+        The upgrade plan could not be refreshed.
       </p>
     </div>
   </section>
 </template>
 
 <style scoped>
+@media (min-width: 960px) {
+  .upgrade-status {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .upgrade-status .upgrade-heading {
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px;
+    border-bottom: none;
+    border-right: 1px solid var(--hairline);
+  }
+  .upgrade-status .upgrade-progress {
+    flex: 2;
+    padding: 10px 14px;
+  }
+  .upgrade-progress dl { justify-content: space-between; }
+}
 .upgrade-heading {
   flex-wrap: wrap;
 }

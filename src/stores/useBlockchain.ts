@@ -1,7 +1,9 @@
 import { markRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { ChainConfig, Endpoint } from '@/types/chaindata';
-import { useDashboard} from './useDashboard';
+import { laneOf } from '@/libs/lanes';
+import { useLanes } from './useLanes';
+import { useDashboard } from './useDashboard';
 import type { NavLink } from '@/layouts/types';
 import { useRouter } from 'vue-router';
 import { CosmosRestClient } from '@/libs/client';
@@ -60,6 +62,9 @@ export const useBlockchain = defineStore('blockchain', {
     };
   },
   getters: {
+    awaitingLaunch(): boolean {
+      return !!laneOf(this.chainName)?.staged && !useLanes().readings[this.chainName]?.height;
+    },
     current(): ChainConfig | undefined {
       const chain = this.dashboard.chains[this.chainName];
       // update chain config with dynamic updated sdk version
@@ -121,7 +126,7 @@ export const useBlockchain = defineStore('blockchain', {
       const blocks = useBlockModule();
       const distribution = useDistributionStore();
       const params = useParamStore();
-      const stakingRead = staking?.init();
+      if (this.awaitingLaunch) staking?.$reset();
       bank.$reset();
       // A patch given as an object is merged into what is there, so the blocks are replaced one by one.
       base.$patch((state) => {
@@ -136,6 +141,9 @@ export const useBlockchain = defineStore('blockchain', {
       params.$reset();
 
       base.initial();
+      // Continue the block polls, but wait for the first reading before loading module data.
+      if (this.awaitingLaunch) return;
+      const stakingRead = staking?.init();
       gov.initial();
       mint.initial();
       distribution.initial();

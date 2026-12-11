@@ -92,7 +92,7 @@ const whole = computed(
         <dt>Traded, 24h</dt>
         <dd class="num">{{ dollars(coin.volume) }}</dd>
         <dt>Circulating</dt>
-        <dd class="num">
+        <dd class="mono">
           {{ figure(coin.circulating) }} {{ symbol }}<span v-if="whole" class="dim"> · of {{ figure(whole) }} on chain</span>
         </dd>
         <dt>Week’s range</dt>

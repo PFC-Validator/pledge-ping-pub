@@ -64,6 +64,11 @@ blockchain.$subscribe((m, s) => {
 // The route names the chain before the shell mounts, or names it a moment later, once the chains have loaded.
 if (blockchain.chainName) openChain();
 
+// A staged lane may start producing blocks while its overview is open.
+watch(() => blockchain.awaitingLaunch, (waiting, wasWaiting) => {
+  if (wasWaiting && !waiting && lane.value?.staged) void blockchain.initial();
+});
+
 // A lane's tint goes on the root element, where the tokens for the whole page follow it.
 watch(
   tint,
@@ -165,10 +170,7 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
     <main id="main" class="page" tabindex="-1">
       <div v-if="quiet && lane?.staged" class="banner banner--info" role="status">
         <span class="led led--idle"></span>
-        <span
-          ><strong>Public launch pending.</strong> This {{ edition.noun }}’s endpoints are announced but do not answer
-          yet. Nothing on this page is live.</span
-        >
+        <span><strong>Public launch pending.</strong> {{ laneTitle }} has yet to report a block.</span>
       </div>
       <div v-else-if="quiet && endpoint.status === 'exhausted'" class="banner" role="alert">
         <span class="led led--danger"></span>
