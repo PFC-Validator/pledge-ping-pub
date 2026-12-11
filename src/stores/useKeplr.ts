@@ -9,16 +9,17 @@ export type KeplrOutcome = { ok: true } | { ok: false; message: string };
 
 // What Keplr said when it did not do what was asked.
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-// Whether Keplr said no to a request, as against failing it.
-const declined = (error: unknown) => /reject|declin|denied|cancel/i.test(reason(error));
+// Whether Keplr said no to a request, as against failing it. A signature is asked for in one other place, for a
+// vote, and reads a refusal the same way.
+export const declined = (error: unknown) => /reject|declin|denied|cancel/i.test(reason(error));
 
 // What Keplr said about its entry for a chain-id is kept under this key, so that Keplr is not asked again on
 // every visit.
 const entryKey = (chainId: string) => `keplr-entry-${chainId}`;
 
-// Connecting Keplr is read-only here. The explorer asks to be allowed and reads the account's address, so that
-// balances can be shown. It never asks for a signature: all lanes share one chain-id, and the note in style.css
-// says why this fork stays read-only.
+// Connecting Keplr asks to be allowed and reads the account's address, so that balances can be shown. It signs
+// nothing. A signature is asked for in one place only, when a reader casts a vote (stores/useVote.ts), where the
+// lanes' shared chain-id is dealt with.
 //
 // Because they share that chain-id, Keplr holds one entry for every lane, added from one of them, and the explorer
 // says when the page is another lane. Two things about Keplr (0.13) shape what is done here, both read from its

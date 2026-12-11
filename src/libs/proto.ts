@@ -50,6 +50,12 @@ export function stringField(number: number, text: string): Uint8Array {
   return Uint8Array.from([(number << 3) | 2, ...length.reverse(), ...body]);
 }
 
+// A field of a whole number, as a message is written by hand where a message of several types is carried as it
+// came rather than written from its parts.
+export function countField(number: number, held: bigint): number[] {
+  return whole(number, held);
+}
+
 // A message's number field, as a request is sent.
 export function bytesField(number: number, body: Uint8Array): Uint8Array {
   const length = [];

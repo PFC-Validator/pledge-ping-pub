@@ -15,6 +15,12 @@ const daisyTheme = (colors) => ({ ...colors, '--rounded-box': '6px', '--rounded-
 module.exports = {
   darkMode: ['class'],
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
+  // The templates build these a piece at a time, as `vote-option--${name}`, and a rule of the stylesheet's components
+  // layer is kept only for a class the build can see written out somewhere. So they are written out here.
+  safelist: [
+    'vote-option--yes', 'vote-option--no', 'vote-option--abstain', 'vote-option--veto',
+    'floor-lobby--yes', 'floor-lobby--no', 'floor-lobby--abstain', 'floor-lobby--veto', 'floor-lobby--none',
+  ],
   theme: {
     extend: {
       colors: {

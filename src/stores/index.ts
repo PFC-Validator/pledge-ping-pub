@@ -14,6 +14,7 @@ export * from './useTxDialog';
 export * from './useStorageStore';
 export * from './useLanes';
 export * from './useKeplr';
+export * from './useVote';
 export * from './useNotice';
 export * from './useSearch';
 export * from './useEndpoint';

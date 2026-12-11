@@ -23,6 +23,6 @@ import { edition, wordmark } from '@/libs/edition';
       rel="noopener noreferrer"
       >GitHub</a
     >
-    <span>Read-only. Nothing here asks for a signature.</span>
+    <span>A vote is signed in Keplr. Nothing else is.</span>
   </footer>
 </template>

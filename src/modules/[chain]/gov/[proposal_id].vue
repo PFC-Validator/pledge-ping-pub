@@ -3,10 +3,11 @@ import { computed, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MdPreview } from 'md-editor-v3';
 import 'md-editor-v3/lib/preview.css';
 import { Icon } from '@iconify/vue';
-import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore } from '@/stores';
+import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore, useVote } from '@/stores';
 import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, verdictOf, type Message } from '@/libs/gov';
 import { duration } from '@/libs/lanes';
-import { byVoter, lobbyOf, voterOf, weightsOf } from '@/libs/floor';
+import { byVoter, lobbyNamed, lobbyOf, voterOf, weightsOf } from '@/libs/floor';
+import { OPTION_NAMES, OPTIONS } from '@/libs/vote';
 import { ago, clock, int, pct, percent, short } from '@/libs/format';
 import { PageRequest, type GovProposal, type GovVote, type PaginatedProposalDeposit, type Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
@@ -15,6 +16,7 @@ import PaginationBar from '@/components/PaginationBar.vue';
 import VoteFloor from '@/components/VoteFloor.vue';
 import { useActiveSet } from '@/composables/useActiveSet';
 import ConnectButton from '@/components/ConnectButton.vue';
+import VoteDialog from '@/components/VoteDialog.vue';
 import { edition } from '@/libs/edition';
 
 const props = defineProps(['proposal_id', 'chain']);
@@ -24,6 +26,8 @@ const staking = useStakingStore();
 const format = useFormatter();
 const base = useBaseStore();
 const wallet = useWalletStore();
+// The vote the reader casts, reviewed and signed from this page.
+const vote = useVote();
 
 const proposal = ref<GovProposal | null>(null);
 // The lane's API did not return it.
@@ -237,9 +241,12 @@ const toneOf = (vote: GovVote) => {
 };
 
 const votePage = new PageRequest();
+// The page of the Votes list being shown, so that the list can be read again where it was left.
+let voteAt = 1;
 function loadVotes(page: number) {
   const mine = run;
   const id = props.proposal_id;
+  voteAt = page;
   votePage.setPage(page);
   gov
     .fetchProposalVotes(id, votePage)
@@ -268,6 +275,40 @@ async function loadMyVote() {
   }
 }
 watch(() => wallet.currentAddress, loadMyVote);
+
+/* ---------- casting a vote ---------- */
+
+// The chip's tone for a vote, as the Votes list gives its option: a yes is live, a no and a veto are danger.
+const chipOf = (vote: GovVote) => ({
+  'chip--live': toneOf(vote) === 't-live',
+  'chip--danger': toneOf(vote) === 't-danger',
+});
+
+// Opens the review of a vote. Where an option is not chosen, and this address has voted, its vote is the one offered.
+function openVote(option?: (typeof OPTIONS)[number]) {
+  const lobby = myVote.value ? lobbyOf(weightsOf(myVote.value)) : null;
+  const current = OPTIONS.find((one) => lobbyNamed(one) === lobby);
+  vote.review(props.proposal_id, option || current);
+}
+
+// The vote is in a block: what the page shows of the proposal is read again, the tally and the validators' votes
+// among them, so that a validator's own vote is seen to move.
+function reread() {
+  const mine = run;
+  const id = props.proposal_id;
+  gov
+    .fetchTally(id)
+    .then((answer) => {
+      if (mine === run && answer?.tally && proposal.value) proposal.value.final_tally_result = answer.tally;
+    })
+    .catch(() => {
+      // The tally read before stands.
+    });
+  loadMyVote();
+  loadVotes(voteAt);
+  readList(id, mine);
+}
+onUnmounted(() => vote.leave());
 
 /* ---------- loading ---------- */
 
@@ -384,6 +425,9 @@ const voters = computed(() => deposits.value?.deposits?.length);
       </template>
       <template #sub>{{ proposal?.title || proposal?.content?.title || 'Proposal' }}</template>
       <template #actions>
+        <button v-if="voting && wallet.currentAddress" type="button" class="btn btn-primary" @click="openVote()">
+          <Icon icon="mdi:vote-outline" class="text-base" />Vote
+        </button>
         <RouterLink class="btn" :to="`/${chain}/gov`">
           <Icon icon="mdi:arrow-left" class="text-base" />All proposals
         </RouterLink>
@@ -478,22 +522,45 @@ const voters = computed(() => deposits.value?.deposits?.length);
 
       <div class="vstack">
         <section v-if="voting" class="panel">
-          <div class="panel-h"><h2>Your vote</h2></div>
-          <div v-if="wallet.currentAddress && myVote" class="panel-b">
-            <p>
-              This address voted <span class="chip chip--live">{{ optionOf(myVote) }}</span>
-            </p>
-            <p class="note">Votes are cast from a wallet. This explorer reads them and asks for no signature.</p>
+          <div class="panel-h">
+            <h2>Your vote</h2>
+            <span v-if="wallet.currentAddress" class="meta mono">{{ short(wallet.currentAddress) }}</span>
           </div>
-          <div v-else-if="wallet.currentAddress" class="panel-b">
-            <Empty icon="mdi:vote-outline" :title="myVote === null ? 'Not voted from this address' : 'Reading the vote…'" />
-          </div>
-          <div v-else class="panel-b">
-            <Empty icon="mdi:wallet-outline" title="Connect Keplr to see your vote">
-              The vote of your address on this proposal is read from this {{ edition.noun }}.
-              <template #action><ConnectButton /></template>
+          <div v-if="!wallet.currentAddress" class="panel-b">
+            <Empty icon="mdi:wallet-outline" title="Connect Keplr to vote">
+              Your vote is signed in Keplr and sent to this {{ edition.noun }}. Nothing is signed until you ask for it.
+              <template #action><ConnectButton primary /></template>
             </Empty>
           </div>
+          <div v-else-if="myVote" class="panel-b">
+            <p>
+              This address voted
+              <span class="chip" :class="chipOf(myVote)">{{ optionOf(myVote) }}</span>
+            </p>
+            <p class="hint">Voting again before the vote ends replaces it.</p>
+            <button type="button" class="btn" @click="openVote()">
+              <Icon icon="mdi:vote-outline" class="text-base" />Vote again
+            </button>
+          </div>
+          <div v-else-if="myVote === undefined" class="panel-b">
+            <Empty icon="mdi:vote-outline" title="Reading the vote…" />
+          </div>
+          <div v-else class="panel-b">
+            <div class="vote-options" role="group" aria-label="Vote with">
+              <button
+                v-for="option in OPTIONS"
+                :key="option"
+                type="button"
+                class="vote-option"
+                :class="`vote-option--${lobbyNamed(option)}`"
+                @click="openVote(option)"
+              >
+                {{ OPTION_NAMES[option] }}
+              </button>
+            </div>
+            <p class="hint">An option opens the vote for review. Nothing is signed before Keplr asks you to.</p>
+          </div>
+          <VoteDialog :id="proposal_id" :proposal="proposal" :chain="chain" @cast="reread" />
         </section>
 
         <section class="panel">
