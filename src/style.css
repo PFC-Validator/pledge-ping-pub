@@ -4,7 +4,9 @@
 @tailwind components;
 
 /* The rules below follow the component library's own, so they restyle its buttons, badges, tables and inputs
-   into the console's shape: 4px controls, one-line hairlines, 13px text, mono figures. */
+   into the console's shape: 4px controls, one-line hairlines, 13px text, mono figures.
+   The build keeps a rule here only for a class it can see written out in a template. One that the templates build
+   a piece at a time, as `vote-option--${name}`, is named in tailwind.config.js for it. */
 @layer components {
   /* ---------- text ---------- */
   .mono,
