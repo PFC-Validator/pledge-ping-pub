@@ -1,20 +1,41 @@
-
 name: Config Checker
 
 on:
-  # push:
-  #   branches: [ master ]
   pull_request:
-   # branches: [ master ]
-   paths:
+    paths:
       - 'chains/**'
+      - '.github/workflows/config-check.yaml'
+
+permissions:
+  contents: read
 
 jobs:
-  deploy:
+  validate:
     name: Check Blockchain Config
     runs-on: ubuntu-latest
     steps:
-    - name: Git Checkout Latest
-      uses: actions/checkout@v3
-    - name: Check Chain Configs
-      uses: ping-pub/ping-dashboard-config-checker@v1.0
+      - uses: actions/checkout@v7
+      - name: Validate chain configs
+        shell: bash
+        run: |
+          for config in chains/*/*.json; do
+            echo "Checking $config"
+            if ! jq --exit-status --slurp '
+              def nonempty: type == "string" and test("\\S");
+              def endpoint:
+                (if type == "object" then .address else . end)
+                | type == "string" and test("^https?://[^/[:space:]]+");
+              def endpoints: type == "array" and all(.[]; endpoint);
+
+              length == 1 and (.[0] |
+                type == "object"
+                and (.chain_name | nonempty)
+                and (.api | endpoints)
+                and (.rpc | endpoints)
+                and (.assets | type == "array")
+              )
+            ' "$config" >/dev/null; then
+              echo "Invalid config in $config. Expected one JSON object with a chain_name, api and rpc endpoint arrays, and an assets array." >&2
+              exit 1
+            fi
+          done
