@@ -6,10 +6,9 @@ import { isCommit } from '@/libs/misc';
 import { consensusAddress, consensusHex } from '@/libs/validators';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useConsensusPeers } from '@/composables/useConsensusPeers';
-import { leadingBlock, NOT_SEEN, observedPower, PHASES, readConsensusRpc, stepName, type VoteSet } from '@/libs/consensus';
+import { leadingBlock, NOT_SEEN, observedPower, voteMark, PHASES, readConsensusRpc, stepName, type VoteSet } from '@/libs/consensus';
 import { ago, clock, int, pct, shortHash } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
-import ThresholdBar from '@/components/ThresholdBar.vue';
 import ConsensusUpgrade from '@/components/ConsensusUpgrade.vue';
 import ConsensusRoundMatrix from '@/components/ConsensusRoundMatrix.vue';
 import ConsensusPeers from '@/components/ConsensusPeers.vue';
@@ -173,19 +172,38 @@ const matrixRounds = computed(() => {
 });
 const matrixValidators = computed(() => peers.validatorSets.value[Number(shownHeight.value)] || []);
 const headBlock = computed(() => leadingBlock(shown.value?.precommits || [], matrixValidators.value));
-const participation = computed(() => [
-  { label: 'Prevotes', power: observedPower(shown.value?.prevotes_bit_array), detail: countVotes(shown.value?.prevotes) },
-  { label: 'Precommits', power: observedPower(shown.value?.precommits_bit_array), detail: countVotes(shown.value?.precommits) },
-  {
-    label: 'Leading block',
-    power: headBlock.value?.power ?? null,
-    detail: headBlock.value?.block || (headBlock.value ? 'No block precommits' : 'Block power unavailable'),
-  },
-]);
-
-function countVotes(votes?: string[]) {
-  return votes?.length ? int(voted(votes)) + ' of ' + int(votes.length) + ' validators' : 'Count unavailable';
-}
+const targetFilter = ref('');
+watch([shownHeight, () => shown.value?.round], () => { targetFilter.value = ''; });
+const targets = computed(() => {
+  const votes = shown.value?.precommits || [];
+  const validators = matrixValidators.value;
+  const total = validators.reduce((sum, item) => sum + Number(item.voting_power), 0);
+  const weighted = total > 0 && votes.length === validators.length;
+  const groups = new Map<string, { id: string; label: string; count: number; power: number }>();
+  const labels = { block: 'Block', nil: 'Nil', unseen: 'Not seen', received: 'Unknown target', unavailable: 'Unavailable' };
+  votes.forEach((raw, index) => {
+    const mark = voteMark(raw);
+    const id = mark.block || mark.type;
+    const group = groups.get(id) || { id, label: mark.block || labels[mark.type], count: 0, power: 0 };
+    group.count++;
+    if (weighted) group.power += Number(validators[index].voting_power);
+    groups.set(id, group);
+  });
+  const priority = (id: string) => id === headBlock.value?.block ? 0 : id === 'unseen' ? 3 : id === 'nil' ? 2 : 1;
+  return [...groups.values()].sort((a, b) => priority(a.id) - priority(b.id) || b.power - a.power)
+    .map((group) => ({
+      ...group,
+      share: weighted ? group.power / total * 100 : null,
+      color: group.id === headBlock.value?.block ? 'live'
+        : group.id === 'nil' ? 'warn' : group.id === 'unseen' ? 'line-strong' : 'info',
+    }));
+});
+watch(targets, (groups) => {
+  if (!groups.some((group) => group.id === targetFilter.value)) targetFilter.value = '';
+});
+const prevote = computed(() => observedPower(shown.value?.prevotes_bit_array));
+const precommit = computed(() => observedPower(shown.value?.precommits_bit_array));
+const powerLabel = (value?: number | null) => value == null ? '—' : pct(value);
 
 /* ---------- the latest block, for when no node can be read ---------- */
 
@@ -204,7 +222,7 @@ const host = computed(() => observer.value.replace(/^https?:\/\//, ''));
 
 const sub = computed(() => {
   if (state.value === 'refused') return 'Live round state is unavailable. The explorer will keep checking the configured RPC nodes.';
-  return `Follow the node’s current step and compare how much voting power has taken part in each phase.`;
+  return '';
 });
 </script>
 
@@ -244,72 +262,66 @@ const sub = computed(() => {
     </div>
 
     <template v-if="state !== 'refused' && round">
-      <section class="panel current-round">
-        <div class="panel-h consensus-heading">
-          <h2>Current round <span class="num">#{{ int(height) }} / {{ int(currentRound) }}</span></h2>
-          <span class="meta">{{ host }} · read {{ ago(updated) }}</span>
-        </div>
-        <div class="panel-b">
-          <ol class="phase-strip" aria-label="Consensus phases">
-            <li
-              v-for="(phase, index) in PHASES"
-              :key="phase.name"
-              :class="{ 'is-past': phaseIndex > index }"
-              :aria-current="phaseIndex === index ? 'step' : undefined"
-            >
-              {{ phaseIndex === index ? stepName(step) : phase.name }}
-            </li>
-          </ol>
-          <p v-if="phaseIndex < 0" class="note">{{ stepName(step) }}</p>
-        </div>
-      </section>
-
-      <div class="cols">
+      <div class="round-pair">
         <section class="panel">
           <div class="panel-h consensus-heading">
-            <h2>Round participation</h2>
-            <span class="meta">
-              #{{ int(shownHeight) }} · Round {{ int(shown?.round) }} · {{ showingLive ? (shownRound !== null && shownRound !== currentRound ? 'Earlier round' : 'Live reading') : `Last with votes · ${ago(kept?.at)}` }}
-            </span>
+            <h2>Block #{{ int(height) }} · Round {{ int(currentRound) }}</h2>
+            <span class="meta">{{ host }} · {{ ago(updated) }}</span>
           </div>
-          <div class="panel-b participation">
-            <div v-if="rounds.length > 1 || shownRound !== null" class="round-select">
-              <label for="consensus-round">Round to inspect</label>
-              <select id="consensus-round" v-model="shownRound" class="select select-sm">
+          <div class="panel-b">
+            <ol class="phase-strip" aria-label="Consensus phases">
+              <li v-for="(phase, index) in PHASES" :key="phase.name"
+                :class="{ 'is-past': phaseIndex > index }" :aria-current="phaseIndex === index ? 'step' : undefined">
+                {{ phaseIndex === index ? stepName(step) : phase.name }}
+              </li>
+            </ol>
+            <p v-if="phaseIndex < 0" class="note">{{ stepName(step) }}</p>
+            <div class="round-select">
+              <strong>Precommits · #{{ int(shownHeight) }} · Round {{ int(shown?.round) }}</strong>
+              <select v-if="rounds.length > 1 || shownRound !== null" v-model="shownRound" class="select select-sm" aria-label="Round to inspect">
                 <option :value="null">Follow live</option>
                 <option v-for="set in rounds" :key="set.round" :value="set.round">Round {{ int(set.round) }}</option>
               </select>
+              <span v-if="!showingLive" class="dim">Earlier snapshot · {{ ago(kept?.at) }}</span>
             </div>
-            <div v-if="shown" class="participation-chart" role="group" aria-label="Share of total voting power">
-              <div v-for="{ label, power, detail } in participation" :key="label" class="participation-row">
-                <strong>{{ label }}</strong>
-                <ThresholdBar :value="power" :threshold="200 / 3" />
-                <div class="participation-amount">
-                  <strong class="num">{{ power === null ? '—' : pct(power) }}</strong>
-                  <span class="dim">{{ detail }}</span>
-                </div>
+            <template v-if="shown">
+              <div class="power-statement">
+                <strong class="num" :class="{ 't-live': headBlock && headBlock.power > 200 / 3, 't-warn': headBlock && headBlock.power <= 200 / 3 && shown.round > 0 }">{{ powerLabel(headBlock?.power) }}</strong>
+                <span>{{ headBlock ? 'observed for the leading block' : 'Block power unavailable' }}</span>
+                <span v-if="showingLive && state === 'live'" class="dim">Needs more than ⅔</span>
+                <span v-else class="dim">Partial reading from the observer</span>
               </div>
-              <div class="participation-scale" aria-hidden="true"><span>0%</span><span>⅔ power</span><span>100%</span></div>
-            </div>
-            <p v-else class="note">The node has yet to report a vote set for this round.</p>
-            <p class="note">Prevotes and precommits include nil votes. The leading block uses only precommits for the same observed fingerprint. A commit needs more than two-thirds of power behind one block.</p>
+              <div v-if="targets.length && targets[0].share !== null" class="target-bar" aria-hidden="true">
+                <span v-for="target in targets" :key="target.id"
+                  :style="{ width: target.share + '%', background: 'hsl(var(--' + target.color + '))' }"></span>
+              </div>
+              <div class="target-key" role="group" aria-label="Filter validators by precommit">
+                <button v-for="target in targets" :key="target.id" type="button"
+                  :aria-pressed="targetFilter === target.id" aria-controls="consensus-validators"
+                  @click="targetFilter = targetFilter === target.id ? '' : target.id">
+                  <i :style="{ background: 'hsl(var(--' + target.color + '))' }"></i>
+                  {{ target.label }} · <b>{{ target.count }}</b> <span v-if="target.share !== null">{{ pct(target.share) }}</span>
+                </button>
+              </div>
+              <div class="observed">
+                <span>Prevotes <b>{{ powerLabel(prevote) }}</b> · {{ voted(shown.prevotes) }}/{{ shown.prevotes?.length }}</span>
+                <span>Precommits <b>{{ powerLabel(precommit) }}</b> · {{ voted(shown.precommits) }}/{{ shown.precommits?.length }}</span>
+                <span class="dim">Includes nil votes</span>
+              </div>
+            </template>
+            <p v-else class="note">Waiting for the observer’s vote set.</p>
           </div>
-          <dl v-if="sameRound && shownState" class="kv panel-b round-details">
-            <dt>Started</dt>
-            <dd>{{ clock(shownState.start_time) }}</dd>
-            <dt>Proposer</dt>
-            <dd>
+          <div v-if="sameRound && shownState" class="panel-f">
+            <span>Proposer
               <RouterLink v-if="shownProposer" :to="`/${chain}/staking/${shownProposer.operator_address}`">{{ shownProposer.description?.moniker }}</RouterLink>
-              <span v-else class="dim">Unavailable</span>
-            </dd>
-            <dt>Proposal</dt>
-            <dd>
-              <span v-if="shownState.proposal_block_hash" class="hash"><span>{{ shownState.proposal_block_hash }}</span></span>
-              <span v-else class="dim">No block proposed in this reading</span>
-            </dd>
-          </dl>
+              <span v-else>unavailable</span>
+            </span>
+            <span v-if="shownState.proposal_block_hash" class="num" :title="shownState.proposal_block_hash">{{ shortHash(shownState.proposal_block_hash) }}</span>
+            <span>Started {{ clock(shownState.start_time) }}</span>
+          </div>
         </section>
-
+        <ConsensusPeers id="consensus-peers" :source="host" :report="peers.snapshot.value" :names="peers.names.value"
+          :updated="peers.updated.value" :unavailable="peers.unavailable.value" />
       </div>
     </template>
 
@@ -379,6 +391,7 @@ const sub = computed(() => {
     </div>
     <div class="cols">
       <ConsensusPeers
+        v-if="state === 'refused' || !round"
         id="consensus-peers"
         :source="host"
         :report="peers.snapshot.value"
@@ -392,8 +405,11 @@ const sub = computed(() => {
         :height="shownHeight"
         :rounds="matrixRounds"
         :selected="shown?.round"
+        :target="targetFilter"
+        :leading="headBlock?.block"
+        @clear-target="targetFilter = ''"
         :interactive="state === 'live' && showingLive"
-        :stale="state !== 'live'"
+        :stale="state !== 'live' || !showingLive"
         :validators="matrixValidators"
         :staking="staking.validators"
         :chain="chain"
@@ -418,7 +434,8 @@ const sub = computed(() => {
   gap: 4px;
 }
 .phase-strip li {
-  padding: 8px;
+  padding: 7px 4px;
+  overflow-wrap: anywhere;
   border-top: 3px solid hsl(var(--line-strong));
   color: hsl(var(--text-2));
   font-size: var(--fs-12);
@@ -432,58 +449,57 @@ const sub = computed(() => {
   font-weight: 700;
   background: hsl(var(--live) / 0.07);
 }
-.participation {
+.round-pair {
   display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(21rem, 1fr);
   gap: 12px;
+  margin-top: 12px;
 }
-.round-select {
+.round-select, .power-statement, .target-key, .observed {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px 14px;
   align-items: center;
-  gap: 8px;
 }
-.participation-chart {
-  --power-label: 6rem;
-  --power-value: 11rem;
-  --power-gap: 16px;
-  display: grid;
-  gap: 10px;
-}
-.participation-row {
-  display: grid;
-  grid-template-columns: var(--power-label) minmax(0, 1fr) var(--power-value);
-  align-items: center;
-  gap: var(--power-gap);
-}
-.participation-amount {
+.round-select { justify-content: space-between; margin: 14px 0 5px; }
+.power-statement { align-items: baseline; }
+.power-statement strong { font-size: 1.75rem; }
+.power-statement .dim { margin-left: auto; }
+.target-bar {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.participation-amount strong {
-  font-size: var(--fs-16);
-}
-.participation-scale {
+  height: 24px;
   position: relative;
-  display: flex;
-  justify-content: space-between;
-  margin-inline: calc(var(--power-label) + var(--power-gap)) calc(var(--power-value) + var(--power-gap));
-  color: hsl(var(--text-2));
-  font: 400 var(--fs-12) / 1.3 var(--mono);
+  margin: 10px 0;
 }
-.participation-scale > :nth-child(2) {
+.target-bar::after {
+  content: '';
   position: absolute;
+  inset-block: -5px;
   left: calc(200% / 3);
-  transform: translateX(-50%);
+  border-left: 2px solid hsl(var(--text));
 }
-.round-details {
-  border-top: 1px solid var(--hairline);
+.target-key { gap: 6px; }
+.target-key button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid hsl(var(--line));
+  border-radius: 3px;
+  font: 500 var(--fs-12) var(--mono);
+}
+.target-key i { width: 9px; height: 9px; }
+.target-key button:hover, .target-key [aria-pressed='true'] { border-color: hsl(var(--live)); background: hsl(var(--raise)); }
+.target-key span, .observed { color: hsl(var(--text-2)); }
+.observed { font-size: var(--fs-12); margin-top: 12px; }
+.observed b { color: hsl(var(--text)); font-family: var(--mono); }
+@media (max-width: 980px) {
+  .round-pair { grid-template-columns: minmax(0, 1fr); }
 }
 #consensus-peers,
 #consensus-validators {
   scroll-margin-top: calc(var(--topbar-h) + var(--rail-h) + var(--tabs-h) + 12px);
 }
-.current-round,
 .consensus-banner {
   margin-top: 12px;
 }
@@ -494,24 +510,6 @@ const sub = computed(() => {
   .phase-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: 8px;
-  }
-  .participation-row {
-    grid-template-columns: 1fr auto;
-    gap: 6px 8px;
-  }
-  .participation-amount {
-    grid-column: 2;
-    grid-row: 1;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    font-size: var(--fs-12);
-  }
-  .participation-row .threshold-bar {
-    grid-column: 1 / -1;
-  }
-  .participation-scale {
-    margin-inline: 0;
   }
 }
 </style>

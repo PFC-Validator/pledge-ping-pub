@@ -8,7 +8,8 @@ import { useKeplr } from '@/stores/useKeplr';
 import { useNotice } from '@/stores/useNotice';
 import { useSearch } from '@/stores/useSearch';
 import { useWalletStore } from '@/stores/useWalletStore';
-import { LINEAGE, duration } from '@/libs/lanes';
+import { LINEAGE } from '@/libs/lanes';
+import LaneActivity from '@/components/charts/LaneActivity.vue';
 import LineageChart from '@/components/charts/LineageChart.vue';
 import type { Endpoint } from '@/types/chaindata';
 
@@ -46,18 +47,17 @@ const first = computed(() => lane('v1'));
 const second = computed(() => lane('v2'));
 const third = computed(() => lane('v3'));
 
-// The first live lane gives the block time for the drift label.
-const blockMs = computed(() => lanes.lanes.find((item) => item.live)?.reading?.blockMs || 0);
-
 const gap = computed(() => {
   const a = head(first.value);
   const b = head(second.value);
   return a && b ? a.height - b.height : null;
 });
 const chainId = computed(() => lanes.lanes.find((item) => item.live)?.reading?.chainId || '');
-const activeSets = computed(() => [
-  ...new Set(lanes.lanes.filter((item) => item.live).map((item) => item.reading?.activeSet || 0).filter(Boolean)),
-]);
+const timeGap = computed(() => {
+  const a = Date.parse(first.value?.reading?.time || '');
+  const b = Date.parse(second.value?.reading?.time || '');
+  return Number.isFinite(a - b) ? (Math.abs(a - b) / 1000).toFixed(2) + ' s' : '—';
+});
 
 const links = [
   ['Join a network', 'Node setup, genesis, peers and snapshots', 'https://join.pledge.pfc.zone/'],
@@ -67,18 +67,15 @@ const links = [
   ['Explorer source', 'This explorer, as a Pledgeway fork of ping.pub', 'https://github.com/PFC-Validator/pledge-ping-pub'],
 ];
 
-const drift = computed(() => [
-  ['Head gap', gap.value === null ? '—' : `${number.format(Math.abs(gap.value))} blocks`],
-  ['Time gap', gap.value ? `about ${duration(Math.abs(gap.value) * blockMs.value)}` : '—'],
-  ['Chain ID', chainId.value],
-  ['Genesis', 'Shared by every lane'],
-  ['App hash', lanes.lanes.filter((item) => item.live).map((item) => `${item.reading?.appHash.slice(0, 8)}…`).join(' · ') || '—'],
-  ['Active set', activeSets.value.length ? `${activeSets.value.join(' and ')} validators on each live lane` : '—'],
+const comparison = computed(() => [
+  ['Chain ID', chainId.value || '—'],
+  ['Phoenix fork', number.format(LINEAGE.phoenixFork)],
+  ['v2 fork', number.format(LINEAGE.v2Cut)],
+  ['Height gap', gap.value === null ? '—' : number.format(Math.abs(gap.value)) + ' blocks'],
+  ['Timestamp gap', timeGap.value],
 ]);
 
-// The row each lane shows for a field, or what stands in for it when the lane is not answering.
-const release = (item: LaneView) => item.release?.version || (item.live ? '—' : 'Not published');
-const height = (item: LaneView) => (item.live ? number.format(Number(item.reading?.height)) : 'No blocks yet');
+const release = (item: LaneView) => item.release?.version || (item.staged ? 'Not published' : '—');
 
 function open(item: LaneView, connect: boolean) {
   // The lane's overview page connects once it is open and reading, because connecting reads its endpoints.
@@ -99,8 +96,7 @@ async function check() {
       <div class="pagehead-main">
         <h1 class="display">Pledge Explorer</h1>
         <p class="sub">
-          Live state of the three Pledge lanes, each read from its own node. One Phoenix lineage, three upgrade
-          rehearsals.
+          Three upgrade rehearsals from the same Phoenix state.
         </p>
         <p v-if="keplrStore.heldName" class="sub keplr-line">
           <span class="keplr-dot" :style="held ? ink(heldVersion) : undefined"></span>
@@ -136,6 +132,8 @@ async function check() {
       </div>
     </div>
 
+    <LaneActivity />
+
     <div class="cols cols-split">
       <section class="panel">
         <div class="panel-h">
@@ -148,37 +146,33 @@ async function check() {
             :v2="head(second)"
             :v3="head(third)"
             :pending-name="third ? `Pledge ${third.version}` : ''"
-            :block-ms="blockMs"
             :wallet="heldVersion"
           />
         </div>
         <div class="panel-f">
-          <span>Pledge v1 and v2 share one chain-id and one genesis. Each dot is a lane’s latest block.</span>
+          <span>Each filled dot marks the latest block. The dashed branch shows the planned fork.</span>
         </div>
       </section>
 
       <section class="panel">
         <div class="panel-h">
-          <h2><Icon icon="mdi:chart-bell-curve" class="text-base dim" />Lane drift</h2>
+          <h2><Icon icon="mdi:chart-bell-curve" class="text-base dim" />Pledge v1 and v2</h2>
         </div>
         <dl class="kv panel-b">
-          <template v-for="row in drift" :key="row[0]">
+          <template v-for="row in comparison" :key="row[0]">
             <dt>{{ row[0] }}</dt>
             <dd><span class="mono">{{ row[1] }}</span></dd>
           </template>
         </dl>
         <p class="note px-4">
-          Both live lanes carry Phoenix application state forward from height
-          <span class="mono">{{ number.format(LINEAGE.phoenixFork) }}</span
-          >. Pledge v2 runs on Pledge v1’s line until <span class="mono">{{ number.format(LINEAGE.v2Cut) }}</span
-          >, then follows its own.
+          The lanes produce blocks independently. The timestamp gap compares their latest blocks.
         </p>
       </section>
     </div>
 
     <section class="panel mt-3">
       <div class="panel-h">
-        <h2><Icon icon="mdi:tune-variant" class="text-base dim" />Compare lanes</h2>
+        <h2><Icon icon="mdi:tune-variant" class="text-base dim" />Lane details</h2>
       </div>
       <div class="tscroll">
         <table class="cmp">
@@ -191,16 +185,6 @@ async function check() {
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <th scope="row">Status</th>
-              <td v-for="item in lanes.lanes" :key="item.chainName">
-                <span class="status" :class="{ 'status--idle': !item.live }">
-                  <span class="led" :class="item.live ? '' : item.staged ? 'led--idle' : 'led--danger'"></span>{{
-                    item.live ? 'Live' : item.staged ? 'Launch pending' : 'Unreachable'
-                  }}
-                </span>
-              </td>
-            </tr>
             <!-- Every lane shares one chain-id, so Keplr holds one entry. The lane it is on is marked here. -->
             <tr v-if="keplrStore.heldName">
               <th scope="row">Keplr</th>
@@ -224,21 +208,32 @@ async function check() {
               <td v-for="item in lanes.lanes" :key="item.chainName">{{ item.consensus }}</td>
             </tr>
             <tr>
-              <th scope="row">Height</th>
-              <td v-for="item in lanes.lanes" :key="item.chainName">
-                <span :class="item.live ? 'mono' : 'dim'">{{ height(item) }}</span>
+              <th scope="row">App hash</th>
+              <td v-for="item in lanes.lanes" :key="item.chainName" class="mono" :title="item.reading?.appHash">
+                {{ item.reading?.appHash ? item.reading.appHash.slice(0, 12) + '…' : '—' }}
               </td>
             </tr>
             <tr>
               <th scope="row">API</th>
               <td v-for="item in lanes.lanes" :key="item.chainName">
-                <span class="mono">{{ hosts(item.chain?.endpoints?.rest) }}</span>
+                <span class="mono">{{ hosts(item.chain?.endpoints?.rest) || '—' }}</span>
               </td>
             </tr>
             <tr>
               <th scope="row">RPC</th>
               <td v-for="item in lanes.lanes" :key="item.chainName">
-                <span class="mono">{{ hosts(item.chain?.endpoints?.rpc) }}</span>
+                <span class="mono">{{ hosts(item.chain?.endpoints?.rpc) || '—' }}</span>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Access</th>
+              <td v-for="item in lanes.lanes" :key="item.chainName">
+                <div class="actions">
+                  <RouterLink class="btn" :to="'/' + item.chainName">Open lane</RouterLink>
+                  <button v-if="item.live && heldVersion !== item.version" type="button" class="btn" @click="open(item, true)">
+                    <Icon icon="mdi:wallet-outline" class="text-base" />Connect Keplr
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -249,78 +244,6 @@ async function check() {
         remove the chain in Keplr and connect from that lane’s page.
       </p>
     </section>
-
-    <div class="cols cols-3">
-      <section
-        v-for="item in lanes.lanes"
-        :key="item.chainName"
-        class="panel"
-        :class="{ 'panel--keplr': heldVersion === item.version }"
-        :style="heldVersion === item.version ? ink(item.version) : undefined"
-      >
-        <div class="panel-h">
-          <h2>Pledge {{ item.version }} · {{ item.tag }}</h2>
-          <span class="status" :class="{ 'status--idle': !item.live }">
-            <span class="led" :class="item.live ? '' : item.staged ? 'led--idle' : 'led--danger'"></span>{{
-              item.live ? 'Live' : item.staged ? 'Launch pending' : 'Unreachable'
-            }}
-          </span>
-        </div>
-        <div v-if="heldVersion === item.version" class="keplr-strip" :style="ink(item.version)">
-          <Icon icon="mdi:wallet-outline" class="text-base" />
-          <span>Keplr is on this lane<template v-if="!item.live">, which is {{ item.staged ? 'pending its launch' : 'not answering' }}</template></span>
-        </div>
-        <div class="panel-b">
-          <p class="muted">{{ item.role }}</p>
-          <div class="gap"></div>
-          <dl class="kv">
-            <dt>Release</dt>
-            <dd><span class="mono">{{ release(item) }}</span></dd>
-            <dt>Consensus</dt>
-            <dd>{{ item.consensus }}</dd>
-            <dt>Height</dt>
-            <dd>
-              <span :class="item.live ? 'mono' : 'dim'">{{ height(item) }}</span>
-            </dd>
-            <dt>Public RPC</dt>
-            <dd>
-              <span class="mono">{{ host(item.chain?.endpoints?.rpc?.[0]?.address) || '—' }}</span>
-            </dd>
-          </dl>
-        </div>
-        <div class="panel-f">
-          <div class="actions">
-            <button
-              v-if="item.live"
-              type="button"
-              class="btn btn-primary"
-              @click="open(item, false)"
-            >
-              <Icon icon="mdi:arrow-right" class="text-base" />Open lane
-            </button>
-            <button v-else type="button" class="btn" disabled title="Public launch pending">Open lane</button>
-            <!-- Connecting reads an address and leaves Keplr's entry as it is: a page cannot replace one. -->
-            <button
-              v-if="heldVersion === item.version"
-              type="button"
-              class="btn"
-              disabled
-              title="Keplr already holds this lane"
-            >
-              <Icon icon="mdi:wallet-check-outline" class="text-base" />In Keplr
-            </button>
-            <button v-else-if="item.live" type="button" class="btn" @click="open(item, true)">
-              <Icon icon="mdi:wallet-outline" class="text-base" />Connect Keplr
-            </button>
-          </div>
-          <span>{{
-            item.live
-              ? `Block time ${((item.reading?.blockMs || 0) / 1000).toFixed(1)} s`
-              : 'Endpoints, peers and snapshot are published when the lane opens'
-          }}</span>
-        </div>
-      </section>
-    </div>
 
     <div class="cols cols-split">
       <section class="panel">

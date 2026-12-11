@@ -503,8 +503,12 @@ const voters = computed(() => deposits.value?.deposits?.length);
               </div>
             </dl>
           </div>
-          <div class="tally-section">
+          <div class="tally-section breakdown">
             <h3>Share of votes cast</h3>
+            <div class="vote-ribbon" aria-hidden="true">
+              <span v-for="{ key } in options" :key="key" :data-option="key"
+                :style="{ width: totalCast ? shares[key] + '%' : '0%' }"></span>
+            </div>
             <dl class="tally-rows">
               <div v-for="{ key, label } in options" :key="key" class="tally-row" :data-option="key">
                 <dt>
@@ -514,7 +518,9 @@ const voters = computed(() => deposits.value?.deposits?.length);
                   <template v-else>{{ label }}</template>
                 </dt>
                 <dd class="tally-value">{{ shareLabel(totalCast > 0 ? shares[key] : null) }}</dd>
-                <dd class="tally-plot"><ThresholdBar :value="totalCast > 0 ? shares[key] : null" /></dd>
+                <dd class="choice-amount num">{{ counts[key] && staking.params.bond_denom
+                  ? format.formatToken({ amount: String(counts[key]), denom: staking.params.bond_denom }, true, '0,0.[00]a')
+                  : totalCast ? '0' : '—' }}</dd>
               </div>
             </dl>
           </div>
@@ -549,7 +555,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
         <section class="panel">
           <div class="panel-h">
             <h2>Summary</h2>
-            <span class="chip">{{ typeOf(proposal) || 'Proposal' }}</span>
+            <span class="chip message-types">{{ typeOf(proposal) || 'Proposal' }}</span>
           </div>
           <div class="panel-b">
             <MdPreview v-if="summary" :model-value="summary" :theme="base.theme || 'dark'" class="markdown" />
@@ -690,6 +696,12 @@ const voters = computed(() => deposits.value?.deposits?.length);
   overflow-wrap: anywhere;
   max-width: 46ch;
 }
+.message-types {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  height: auto;
+}
 .proposal-status {
   display: flex;
   flex-wrap: wrap;
@@ -713,6 +725,38 @@ const voters = computed(() => deposits.value?.deposits?.length);
 .tally-section + .tally-section {
   border-left: 1px solid var(--hairline);
 }
+.vote-ribbon {
+  display: flex;
+  height: 26px;
+  background: hsl(var(--well));
+  margin: 14px 0;
+  overflow: hidden;
+  border-radius: 3px;
+}
+.vote-ribbon span,
+.breakdown dt::before {
+  background: hsl(var(--bar-color));
+}
+.breakdown .tally-row {
+  grid-template-columns: 1fr auto 5.5rem;
+  align-items: center;
+}
+.breakdown dt::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 2px;
+}
+.choice-amount {
+  grid-column: 2;
+  grid-row: 1;
+  color: hsl(var(--text-2));
+}
+.breakdown .tally-value {
+  grid-column: 3;
+}
 .tally-section h3,
 .tally-status {
   font-size: var(--fs-16);
@@ -723,8 +767,8 @@ const voters = computed(() => deposits.value?.deposits?.length);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 5px 12px;
-  padding: 7px 0;
+  gap: 3px 10px;
+  padding: 6px 0;
 }
 .tally-row + .tally-row {
   border-top: 1px solid var(--hairline);
@@ -768,9 +812,22 @@ const voters = computed(() => deposits.value?.deposits?.length);
   --bar-color: var(--t-veto);
 }
 .tally-voters-link {
-  color: hsl(var(--link));
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+@media (max-width: 440px) {
+  .breakdown .tally-row {
+    grid-template-columns: 1fr auto;
+  }
+  .breakdown .tally-value {
+    grid-column: 2;
+  }
+  .choice-amount {
+    grid-row: 2;
+    justify-self: end;
+    font-size: var(--fs-12);
+  }
 }
 @media (max-width: 760px) {
   .proposal-heading :deep(h1) {

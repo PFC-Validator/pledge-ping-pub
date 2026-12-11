@@ -161,6 +161,8 @@ watch(
     attempted.clear();
     reading.value = false;
     arrived = 0;
+    selectedBand.value = null;
+    keyword.value = '';
     marks.value = {};
     seen.value = {};
     signing.value = {};
@@ -204,9 +206,34 @@ const allRows = computed(() =>
   }),
 );
 
+const bands = [
+  { min: 0, label: '0' },
+  { min: 1, label: '1–9' },
+  { min: 10, label: '10–99' },
+  { min: 100, label: '100–999' },
+  { min: 1000, label: '1,000+' },
+];
+const selectedBand = ref<number | null>(null);
+const sort = ref<'recent' | 'window' | 'power'>('recent');
+function bandOf(missed: number | null) {
+  if (missed === null) return null;
+  return bands.reduce((min, band) => missed >= band.min ? band.min : min, 0);
+}
+const distribution = computed(() => bands.map((band) => ({
+  ...band,
+  count: allRows.value.filter((row) => bandOf(row.missed) === band.min).length,
+})));
+const recentMisses = (row: typeof allRows.value[number]) => row.read - row.signed;
 const rows = computed(() => {
   const term = keyword.value.trim().toLowerCase();
-  return allRows.value.filter((row) => !term || row.validator.description?.moniker?.toLowerCase().includes(term));
+  const filtered = allRows.value.filter((row) =>
+    (selectedBand.value === null || bandOf(row.missed) === selectedBand.value)
+    && (!term || row.validator.description?.moniker?.toLowerCase().includes(term)));
+  if (sort.value === 'power') return filtered;
+  return filtered.sort((a, b) => {
+    const recent = sort.value === 'recent' ? recentMisses(b) - recentMisses(a) : 0;
+    return recent || (b.missed ?? -1) - (a.missed ?? -1);
+  });
 });
 const counted = computed(() => allRows.value.filter((row) => row.missed !== null));
 const withMisses = computed(() => counted.value.filter((row) => !!row.missed).length);
@@ -258,28 +285,48 @@ const sub = computed(() => {
       </template>
     </PageHead>
 
-    <dl class="readout uptime-summary">
-      <div>
-        <dt>Signed in blocks read</dt>
-        <dd class="lead">{{ signedRate === null ? '—' : percent(signedRate) }}</dd>
-        <dd v-if="heights.length" class="summary-detail">{{ int(readBlocks) }} of {{ int(heights.length) }} recent blocks read</dd>
+    <section class="panel signing-overview">
+      <div class="signing-rate">
+        <h2>Recent signatures</h2>
+        <strong class="num">{{ signedRate === null ? '—' : percent(signedRate) }}</strong>
+        <span>{{ int(readBlocks) }} of {{ int(heights.length) }} blocks read · {{ int(active.length) }} active validators</span>
+        <span v-if="jailed" class="t-warn">{{ jailed }} jailed</span>
       </div>
-      <div>
-        <dt>Validators with misses</dt>
-        <dd class="lead">{{ counted.length ? int(withMisses) : '—' }}<small v-if="counted.length"> of {{ int(counted.length) }} checked</small></dd>
-        <dd v-if="counted.length" class="summary-detail">{{ int(missedTotal) }} misses in their slashing windows</dd>
+      <div class="miss-bands">
+        <div class="band-heading">
+          <h2>Misses per validator <span v-if="window">· {{ int(window) }}-block window</span></h2>
+          <button v-if="selectedBand !== null" class="btn" type="button" @click="selectedBand = null">Clear filter</button>
+          <span v-else-if="counted.length">{{ int(withMisses) }} of {{ int(counted.length) }} missed at least once</span>
+        </div>
+        <div class="band-grid" role="group" aria-label="Filter validators by missed blocks in the signing window">
+          <button v-for="band in distribution" :key="band.min" type="button"
+            :aria-pressed="selectedBand === band.min" :disabled="!band.count && selectedBand !== band.min"
+            :aria-label="band.count + ' validators with ' + band.label + ' missed blocks'"
+            @click="selectedBand = selectedBand === band.min ? null : band.min">
+            <strong class="num">{{ counted.length ? band.count : '—' }}</strong>
+            <span class="band-dots" aria-hidden="true">
+              <i v-for="n in band.count" :key="n"></i>
+            </span>
+            <span class="num">{{ band.label }}</span>
+          </button>
+        </div>
+        <div class="band-caption">
+          <span>One square per validator</span>
+          <span v-if="counted.length">{{ int(missedTotal) }} total misses</span>
+          <span v-if="active.length > counted.length">{{ int(active.length - counted.length) }} unknown</span>
+        </div>
       </div>
-      <div>
-        <dt>Active validators</dt>
-        <dd class="lead">{{ active.length ? int(active.length) : '—' }}<small v-if="jailed"> · {{ jailed }} jailed</small></dd>
-        <dd v-if="active.length > counted.length" class="summary-detail">{{ int(active.length - counted.length) }} without signing counters</dd>
-      </div>
-    </dl>
+    </section>
 
     <div class="cols">
       <section class="panel">
         <div class="panel-h uptime-heading">
-          <h2>Recent block signatures</h2>
+          <h2>Recent block signatures <span class="dim">· {{ int(rows.length) }} validators</span></h2>
+          <select v-model="sort" class="select select-sm" aria-label="Sort validators">
+            <option value="recent">Recent misses first</option>
+            <option value="window">Window misses first</option>
+            <option value="power">Voting power first</option>
+          </select>
           <input v-model="keyword" class="input input-sm" type="search" placeholder="Filter validators" aria-label="Filter validators" />
         </div>
         <div v-if="active.length" class="panel-f uptime-legend">
@@ -295,7 +342,7 @@ const sub = computed(() => {
           This {{ edition.noun }}'s nodes and its API have not returned the active set. Nothing can be marked until one of them does.
         </Empty>
         <Empty v-else-if="!rows.length" icon="mdi:magnify" title="No validator matches">
-          No validator on this {{ edition.noun }} is named “{{ keyword }}”.
+          Try another name or clear the missed-block filter.
         </Empty>
         <div v-else>
           <table class="tbl uptime-table" role="table" aria-label="Recent block signatures by validator">
@@ -308,7 +355,7 @@ const sub = computed(() => {
             <thead role="rowgroup">
               <tr role="row">
                 <th scope="col" role="columnheader">Validator</th>
-                <th scope="col" role="columnheader" class="r" title="Missed in the slashing window">Missed</th>
+                <th scope="col" role="columnheader" class="r" title="Missed in the slashing window">Window misses</th>
                 <th scope="col" role="columnheader" class="r">Window signed</th>
                 <th scope="col" role="columnheader">
                   <div v-if="heights.length" class="uptime-axis">
@@ -347,7 +394,7 @@ const sub = computed(() => {
                 <th scope="row" role="rowheader">
                   <ValidatorWho
                     :validator="row.validator"
-                    :sub="row.jailed ? `Jailed until ${clock(row.until)}` : row.tombstoned ? 'Tombstoned' : ''"
+                    :sub="row.jailed ? `Jailed until ${clock(row.until)}` : row.tombstoned ? 'Tombstoned' : recentMisses(row) ? row.signed + ' of ' + row.read + ' signed recently' : ''"
                   />
                 </th>
                 <td role="cell" class="r num" :class="row.missed ? 't-warn' : 'dim'">{{ row.missed === null ? '—' : int(row.missed) }}</td>
@@ -387,14 +434,64 @@ const sub = computed(() => {
 </template>
 
 <style scoped>
-.uptime-summary :is(dt, dd) {
-  white-space: normal;
+.signing-overview {
+  display: grid;
+  grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr);
+  margin-top: 12px;
 }
-.uptime-summary .summary-detail {
-  color: hsl(var(--text-2));
-  font: 400 var(--fs-12) / 1.4 var(--sans);
-  margin-top: 4px;
+.signing-rate, .miss-bands { padding: 16px 20px; }
+.signing-rate {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  border-right: 1px solid var(--hairline);
 }
+.signing-rate strong {
+  font-size: var(--fs-28);
+  color: hsl(var(--text));
+  line-height: 1.2;
+}
+.signing-overview { color: hsl(var(--text-2)); font-size: var(--fs-12); }
+.signing-overview h2 { color: hsl(var(--text)); font-size: var(--fs-14); font-weight: 700; }
+.band-heading, .band-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.band-heading { min-height: 32px; }
+.band-heading h2 span { font-weight: 400; color: hsl(var(--text-2)); }
+.band-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 6px 0 10px;
+}
+.band-grid button {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  text-align: left;
+  padding: 4px 10px;
+  border-left: 1px solid hsl(var(--line));
+}
+.band-grid button[aria-pressed='true'], .band-grid button:enabled:hover {
+  background: hsl(var(--raise));
+  outline: 1px solid hsl(var(--live));
+}
+.band-grid strong { color: hsl(var(--text)); font-size: var(--fs-20); }
+.band-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: end;
+  gap: 3px;
+  min-height: 34px;
+  margin: 6px 0 8px;
+}
+.band-dots i { width: 8px; height: 8px; background: hsl(var(--info)); }
+.band-grid button:first-child i { background: hsl(var(--live)); }
+.band-grid button:nth-last-child(-n + 2) i { background: hsl(var(--warn)); }
+.uptime-heading select { margin-left: auto; }
 .uptime-heading {
   flex-wrap: wrap;
 }
@@ -407,17 +504,22 @@ const sub = computed(() => {
   justify-content: space-between;
 }
 .uptime-table {
+  width: 100%;
   table-layout: fixed;
 }
-.validator-column {
-  width: clamp(10rem, 24%, 16rem);
+.uptime-table col.validator-column {
+  width: 15rem;
 }
-.missed-column {
-  width: 6rem;
+@media (min-width: 721px) and (max-width: 950px) {
+  .uptime-table col.validator-column { width: 11rem; }
 }
-.rate-column {
+.uptime-table col.missed-column {
+  width: 8rem;
+}
+.uptime-table col.rate-column {
   width: 9rem;
 }
+.uptime-table :deep(.who-sub) { white-space: normal; }
 .uptime-table th[scope='row'] {
   font: inherit;
   letter-spacing: normal;
@@ -451,7 +553,7 @@ const sub = computed(() => {
   height: 14px;
 }
 .validator-series .is-signed {
-  background: hsl(var(--live) / 0.52);
+  background: hsl(var(--live) / 0.38);
 }
 .is-nil {
   background: hsl(var(--warn));
@@ -479,6 +581,15 @@ const sub = computed(() => {
 .uptime-legend .sw--miss {
   background: hsl(var(--danger));
 }
+@media (max-width: 830px) {
+  .signing-overview { grid-template-columns: 1fr; }
+  .signing-rate { border: 0; border-bottom: 1px solid var(--hairline); }
+  .signing-rate, .miss-bands { padding: 12px; }
+  .band-grid button { padding: 4px; font-size: var(--fs-11); }
+  .band-dots { gap: 2px; }
+  .band-dots i { width: 5px; height: 5px; }
+  .uptime-heading select { margin-left: 0; }
+}
 @media (max-width: 720px) {
   .uptime-table :is(colgroup, col) {
     display: none;
@@ -489,13 +600,14 @@ const sub = computed(() => {
   }
   .uptime-table tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 3.2rem 6rem;
+    grid-template-columns: minmax(0, 1fr) 4.4rem 5rem;
     align-items: center;
     column-gap: 6px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--hairline);
   }
-  .uptime-table :is(th, td) {
+  .uptime-table thead th:nth-child(n), .uptime-table :is(th, td) {
+    white-space: normal;
     border: 0;
     padding: 0;
   }
@@ -511,14 +623,6 @@ const sub = computed(() => {
   }
   .uptime-table tbody tr:hover td {
     background: none;
-  }
-}
-@media (max-width: 640px) {
-  .uptime-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .uptime-summary > :last-child {
-    grid-column: 1 / -1;
   }
 }
 </style>

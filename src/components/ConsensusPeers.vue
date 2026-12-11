@@ -41,20 +41,21 @@ const label = (id: string) => props.names[id] || id.slice(0, 12);
     <template v-if="report">
       <p class="peer-caption">
         Observer <strong>{{ source }}</strong> · <span class="num">#{{ int(report.local.height) }} / {{ int(report.local.round) }}</span>
-        · {{ stepName(report.local.step) }}. Groups contain {{ int(report.peers.length) }} peers with a reported position. Select a group to see its nodes.
+        · {{ stepName(report.local.step) }} · {{ int(report.peers.length) }} peers
       </p>
       <div v-if="groups.length" class="peer-groups">
-        <details v-for="{ key, height, round, members } in groups" :key="key" class="peer-group">
+        <details v-for="{ key, height, round, members } in groups" :key="key" class="peer-group" :open="groups.length === 1">
           <summary>
             <span class="peer-group-name">
               <span class="num">#{{ int(height) }}</span>
               <span>Round {{ int(round) }}</span>
-              <span v-if="height === report.local.height && round === report.local.round" class="t-live">Observer’s round</span>
+              <span v-if="height === report.local.height && round === report.local.round" class="t-live">Local</span>
             </span>
             <span class="peer-distribution">
               <ThresholdBar :value="members.length / report.peers.length * 100" />
               <span class="num">{{ int(members.length) }}</span>
             </span>
+            <span class="peer-preview">{{ members.slice(0, 3).map((peer) => label(peer.id)).join(' · ') }}<template v-if="members.length > 3"> +{{ members.length - 3 }}</template></span>
           </summary>
           <ul class="peer-list" aria-label="Nodes and observed steps">
             <li v-for="peer in members" :key="peer.id">
@@ -79,6 +80,15 @@ const label = (id: string) => props.names[id] || id.slice(0, 12);
   color: hsl(var(--text-2));
   overflow-wrap: anywhere;
 }
+.peer-groups { max-height: 17rem; overflow: auto; }
+.peer-preview {
+  font-size: var(--fs-12);
+  color: hsl(var(--text-2));
+  overflow-wrap: anywhere;
+  padding: 4px 0 0 16px;
+}
+.peer-group[open] .peer-preview { display: none; }
+.peer-group:not([open]) .peer-preview { display: block; }
 .peer-group {
   border-top: 1px solid var(--hairline);
 }
@@ -99,12 +109,12 @@ const label = (id: string) => props.names[id] || id.slice(0, 12);
   grid-template-columns: minmax(0, 1fr) 3ch;
   gap: 8px;
   align-items: center;
-  width: clamp(6rem, 32%, 24rem);
+  width: 28%;
   float: right;
 }
 .peer-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0 18px;
   padding: 0 14px 8px;
 }
@@ -121,11 +131,6 @@ const label = (id: string) => props.names[id] || id.slice(0, 12);
 }
 .peer-list li > :last-child {
   text-align: right;
-}
-@media (max-width: 720px) {
-  .peer-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 420px) {
   .peer-distribution {

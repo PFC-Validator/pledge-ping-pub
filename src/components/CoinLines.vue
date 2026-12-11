@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
-import ThresholdBar from '@/components/ThresholdBar.vue';
 import TokenFace from '@/components/TokenFace.vue';
 import { useTokens } from '@/stores';
 import { useWorth, type Worth } from '@/composables/useWorth';
@@ -56,9 +55,22 @@ const lines = computed(() =>
     ),
 );
 
+const scale = computed(() => {
+  const logs = lines.value.flatMap(({ usd }) => usd && usd > 0 ? [Math.log10(usd)] : []);
+  const start = Math.floor(Math.min(0, ...logs));
+  const step = Math.max(1, Math.ceil((Math.max(1, ...logs) - start) / 4));
+  const ticks = Array.from({ length: 5 }, (_, i) => {
+    const power = start + i * step;
+    return power < 0 ? '$' + (10 ** power).toPrecision(1) : '$' + (10 ** power).toLocaleString('en-US', { notation: 'compact' });
+  });
+  return { ticks, position: (usd: number) => (Math.log10(usd) - start) / (4 * step) * 100 };
+});
 </script>
 
 <template>
+  <div v-if="pricedTotal > 0" class="value-axis num" aria-hidden="true">
+    <div><span v-for="tick in scale.ticks" :key="tick">{{ tick }}</span></div>
+  </div>
   <ul class="list" :class="{ 'coin-comparison': compareValue }">
     <li v-for="line in lines" :key="line.coin.denom" class="li">
       <span class="who">
@@ -81,7 +93,10 @@ const lines = computed(() =>
       </span>
       <div v-if="pricedTotal > 0" class="coin-share">
         <template v-if="line.share !== null">
-          <ThresholdBar :value="line.share" />
+          <div class="value-line" aria-hidden="true">
+            <i v-for="tick in scale.ticks" :key="tick"></i>
+            <b v-if="line.usd && line.usd > 0" :style="{ left: scale.position(line.usd) + '%' }"></b>
+          </div>
           <span class="num">
             {{ shareLabel(line.share) }}
           </span>
@@ -105,12 +120,46 @@ const lines = computed(() =>
 </template>
 
 <style scoped>
-.coin-comparison .li {
+.value-axis, .coin-comparison .li {
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr) 6rem;
   column-gap: 20px;
   row-gap: 5px;
   padding-block: 12px;
+}
+.value-axis {
+  padding: 16px 14px 10px;
+  font-size: var(--fs-11);
+  color: hsl(var(--text-2));
+}
+.value-axis > div {
+  grid-column: 2;
+  margin-right: calc(5.5 * var(--fs-12) + 12px);
+}
+.value-axis > div, .value-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-left: 18px;
+  position: relative;
+}
+.value-axis span { width: 0; display: flex; justify-content: center; }
+.value-line { height: 24px; }
+.value-line::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid hsl(var(--line-strong));
+}
+.value-line i { height: 10px; border-left: 1px solid hsl(var(--line-strong)); }
+.value-line b {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: hsl(var(--live));
+  outline: 2px solid hsl(var(--panel));
 }
 .coin-comparison .li-side {
   grid-column: 3;
@@ -137,6 +186,8 @@ const lines = computed(() =>
   text-align: left;
 }
 @media (max-width: 620px) {
+  .value-axis { display: block; }
+  .value-axis > div, .value-line { margin-left: 12px; }
   .coin-comparison .li {
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 12px;

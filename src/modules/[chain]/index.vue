@@ -1,24 +1,26 @@
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from 'vue';
-import dayjs from 'dayjs';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 
 import { useBankStore, useBaseStore, useBlockchain, useEndpoint, useFormatter, useGovStore, useMarket, useMintStore, useParamStore, useStakingStore, useWalletStore } from '@/stores';
 import { useKeplr } from '@/stores/useKeplr';
 import { useLanes } from '@/stores/useLanes';
 import { useNotice } from '@/stores/useNotice';
-import { laneOf } from '@/libs/lanes';
+import { duration, laneOf } from '@/libs/lanes';
 import { consensusAddress } from '@/libs/validators';
-import { percent, span } from '@/libs/format';
+import { idOf, sharesOf, turnoutOf } from '@/libs/gov';
+import { int, percent, span } from '@/libs/format';
 import { exponentOf, figure as quantity } from '@/libs/tokens';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useWorth } from '@/composables/useWorth';
+import LaneActivity from '@/components/charts/LaneActivity.vue';
+import BlockActivity from '@/components/charts/BlockActivity.vue';
 import BlockRelay from '@/components/charts/BlockRelay.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import CoinLines from '@/components/CoinLines.vue';
 import MarketPanel from '@/components/MarketPanel.vue';
 import type { Endpoint } from '@/types/chaindata';
-import type { Block, Coin, GovProposal, Validator } from '@/types';
+import type { Coin, Validator } from '@/types';
 import { isCommit } from '@/libs/misc';
 import { edition } from '@/libs/edition';
 
@@ -50,32 +52,18 @@ const tag = computed(() => lane.value?.tag || '');
 const role = computed(() => lane.value?.role || '');
 
 // A staged lane shows what is known about it until its API answers with a block.
-const live = computed(() => lanes.readings[blockchain.chainName]?.failed === false);
-const pending = computed(() => !!lane.value?.staged && !live.value);
+const pending = computed(() => blockchain.awaitingLaunch);
 // The light of the lane's title, as on every page: out while it answers, idle while it is being asked or staged,
 // red once it has stayed silent.
 const headLed = computed(() => (base.connected ? '' : endpoint.silent && !lane.value?.staged ? 'led--danger' : 'led--idle'));
 
-// The shell loads the chain's stores when it opens the lane. Two things shown here are not among them, the
-// node's own information and the connected account, and both need the chain's client, which exists once an
-// endpoint has been chosen.
-async function load() {
-  for (let i = 0; i < 50 && !base.hasRpc; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+// Wait for the lane and its client before asking for dashboard data.
+const client = computed(() => pending.value ? undefined : blockchain.rpc);
+watch(client, (rpc) => {
+  if (!rpc) return;
   wallet.loadMyAsset();
   paramStore.handleAbciInfo();
-}
-
-onMounted(load);
-
-const currName = ref('');
-blockchain.$subscribe((m, s) => {
-  if (s.chainName !== currName.value) {
-    currName.value = s.chainName;
-    load();
-  }
-});
+}, { immediate: true });
 
 // A connect asked for from another page runs here, once this lane is open and its API answers.
 watch(
@@ -105,7 +93,12 @@ const blockSeconds = computed(() => {
   return base.blocktime / 1000;
 });
 const blockTime = computed(() => (blockSeconds.value === null ? '—' : blockSeconds.value.toFixed(1)));
-const blockAge = computed(() => (block.value?.header?.time ? dayjs(block.value.header.time).fromNow() : ''));
+const now = ref(Date.now());
+const tick = setInterval(() => { now.value = Date.now(); }, 1000);
+onUnmounted(() => clearInterval(tick));
+const elapsed = computed(() => Math.max(0, now.value - Date.parse(block.value?.header?.time || '')));
+const blockAge = computed(() => Number.isFinite(elapsed.value) ? (elapsed.value < 1000 ? 'just now' : duration(elapsed.value) + ' ago') : '');
+const delayed = computed(() => elapsed.value >= Math.max(30000, (blockSeconds.value || 0) * 5000));
 const blockClock = computed(() =>
   block.value?.header?.time
     ? `${new Date(block.value.header.time).toISOString().replace('T', ' ').slice(0, 19)} UTC`
@@ -124,21 +117,26 @@ const host = (address?: string) => {
 };
 
 const hosts = (endpoints?: Endpoint[]) => (endpoints || []).map((x) => host(x.address)).join(', ');
-// A host that does not fit on one line breaks after a dot, rather than being cut short.
-const dotted = (text: string) => text.replace(/\./g, '.\u200B');
-
 /* ---------- validators ---------- */
 
-const { active, power, share, rank } = useActiveSet();
+const { active, share, rank } = useActiveSet();
 const proposer = computed(() =>
   active.value.find((v) => consensusAddress(v) === block.value?.header?.proposer_address),
 );
 const monogram = (v: Validator) => (v.description?.moniker || '?').trim().slice(0, 2).toUpperCase();
-// How much of the active set's voting power signed the latest block.
-const signedPower = computed(() => {
-  const names = new Set(signatures.value.filter((s) => isCommit(s.block_id_flag)).map((s) => s.validator_address));
-  return active.value.filter((v) => names.has(consensusAddress(v))).reduce((sum, v) => sum + share(v), 0);
-});
+// The header at height H carries the commit for H - 1. Active power is a current estimate.
+const signers = computed(() => new Set(signatures.value.filter((s) => isCommit(s.block_id_flag)).map((s) => s.validator_address)));
+const members = computed(() => active.value.map((validator) => ({
+  validator,
+  name: validator.description?.moniker || validator.operator_address,
+  signed: signers.value.has(consensusAddress(validator)),
+  power: share(validator),
+})));
+const absent = computed(() => members.value.filter((member) => !member.signed));
+const matched = computed(() => signatures.value.length > 0 && signatures.value.length === members.value.length
+  && members.value.length - absent.value.length === committed.value);
+const signedPower = computed(() => members.value.reduce((sum, member) => sum + (member.signed ? member.power : 0), 0));
+const powerLabel = computed(() => absent.value.length && signedPower.value > 0.99995 ? '>99.99%' : percent(signedPower.value));
 
 const recent = computed(() => [...base.recents].reverse().slice(0, 7));
 
@@ -154,35 +152,9 @@ const unlisted = computed(() => active.value.length - listed.value.length);
 const votingRead = computed(() => !!gov.proposals['2']);
 const voting = computed(() => gov.proposals['2']?.proposals || []);
 const proposal = computed(() => voting.value[0]);
-// The API names a proposal `id`; the type carries the older `proposal_id`.
-const proposalId = computed(() =>
-  String(
-    (proposal.value as (GovProposal & { id?: string }) | undefined)?.id || proposal.value?.proposal_id || '',
-  ),
-);
-
-function tallyOf(t: Record<string, string> | undefined) {
-  const total = ['yes', 'no', 'abstain', 'no_with_veto'].reduce((sum, key) => sum + Number(t?.[key] || 0), 0);
-  const pct = (key: string) => (total ? (Number(t?.[key] || 0) / total) * 100 : 0);
-  return { yes: pct('yes'), no: pct('no'), abstain: pct('abstain'), veto: pct('no_with_veto') };
-}
-// A proposal in voting has no tally of its own in the list. Its running tally is a document of its own,
-// read here whenever the proposal shown changes.
-const tally = ref({ yes: 0, no: 0, abstain: 0, veto: 0 });
-watch(
-  proposalId,
-  async (id) => {
-    tally.value = { yes: 0, no: 0, abstain: 0, veto: 0 };
-    if (!id) return;
-    try {
-      const result = await blockchain.rpc.getGovProposalTally(id);
-      tally.value = tallyOf(result?.tally);
-    } catch (error) {
-      // The panel shows the proposal without its tally.
-    }
-  },
-  { immediate: true },
-);
+const proposalId = computed(() => idOf(proposal.value));
+const tally = computed(() => sharesOf(proposal.value?.final_tally_result));
+const turnout = computed(() => turnoutOf(proposal.value?.final_tally_result, staking.pool?.bonded_tokens));
 const pct = (v: number) => `${v.toFixed(1)}%`;
 
 /* ---------- staking, and the community pool ---------- */
@@ -201,7 +173,7 @@ const provisions = ref(0);
 // What governance may spend: the distribution module's community pool, or null until it has answered.
 const pool = ref<Coin[] | null>(null);
 watch(
-  () => blockchain.rpc,
+  client,
   async (rpc) => {
     provisions.value = 0;
     pool.value = null;
@@ -212,7 +184,7 @@ watch(
       rpc.getDistributionCommunityPool().catch(() => null),
     ]);
     // Another chain, or another endpoint, was opened while these were being read.
-    if (mine !== blockchain.rpc) return;
+    if (mine !== client.value) return;
     provisions.value = Number(year?.annual_provisions || 0);
     pool.value = held?.pool || [];
   },
@@ -240,7 +212,11 @@ const commission = computed(() => {
 const unbonding = computed(() => span(staking.params?.unbonding_time));
 // The most the overview lists of the community pool; the page lists it whole.
 const POOL_SHOWN = 4;
-const poolShown = computed(() => (pool.value || []).slice(0, POOL_SHOWN));
+const poolShown = computed(() => (pool.value || [])
+  .filter((coin) => Number(coin.amount) > 0)
+  .map((coin) => ({ coin, value: worth.of([coin])?.usd || 0 }))
+  .sort((a, b) => b.value - a.value || Number(b.coin.denom === bond.value) - Number(a.coin.denom === bond.value))
+  .slice(0, POOL_SHOWN).map(({ coin }) => coin));
 
 // The node info arrives as a list of name and value pairs.
 function field(items: unknown, key: string) {
@@ -301,9 +277,13 @@ async function copy(text: string) {
           </span>
           <span v-if="tag" class="dim">· {{ tag }}</span>
         </h1>
-        <p v-if="role" class="sub">{{ role }}</p>
+        <p v-if="role && pending" class="sub">{{ role }}</p>
+        <p v-else class="sub">{{ block?.header?.chain_id || blockchain.current?.chainId }}<template v-if="release.version"> · {{ release.version }}</template></p>
       </div>
-      <div v-if="!pending && (blockchain.current?.treasury || !wallet.currentAddress)" class="actions">
+      <RouterLink v-if="pending" to="/" class="btn">Compare lanes</RouterLink>
+      <div v-else class="actions">
+        <RouterLink v-if="lane" to="/" class="btn">Compare lanes</RouterLink>
+        <RouterLink :to="`/${chain}/consensus`" class="btn">Consensus</RouterLink>
         <!-- The treasury is an address of the lane, with a page of its own. -->
         <RouterLink v-if="blockchain.current?.treasury" class="btn" :to="`/${chain}/treasury`">
           <Icon icon="mdi:bank-outline" class="text-base" />{{ blockchain.current.treasury.label }}
@@ -318,12 +298,13 @@ async function copy(text: string) {
     <!-- A staged lane, before its API answers -->
     <!-- The shell carries the banner that says the lane is not answering. -->
     <template v-if="pending">
+      <LaneActivity />
       <div class="cols cols-2">
         <section class="panel">
-          <div class="panel-h"><h2>What is known</h2></div>
+          <div class="panel-h"><h2>Launch configuration</h2></div>
           <dl class="kv panel-b">
-            <dt>Rehearsal</dt>
-            <dd>{{ role }}</dd>
+            <dt>Consensus</dt>
+            <dd>{{ lane?.consensus }}</dd>
             <dt>Chain ID</dt>
             <dd><span class="mono">{{ blockchain.current?.chainId }}</span></dd>
             <dt>Release</dt>
@@ -337,7 +318,7 @@ async function copy(text: string) {
           </dl>
         </section>
         <section class="panel">
-          <div class="panel-h"><h2>What the explorer needs</h2></div>
+          <div class="panel-h"><h2>Pending publication</h2></div>
           <ul class="list panel-b panel-b--flush">
             <li v-for="need in needs" :key="need[0]" class="li">
               <span class="li-main">
@@ -349,55 +330,51 @@ async function copy(text: string) {
           </ul>
         </section>
       </div>
-      <div class="cols">
-        <section class="panel">
-          <div class="panel-b">
-            <p class="muted">Compare the live lanes while {{ title }} is staged.</p>
-            <div class="gap-s"></div>
-            <RouterLink to="/" class="btn">
-              <Icon icon="mdi:arrow-left" class="text-base" />Compare lanes
-            </RouterLink>
-          </div>
-        </section>
-      </div>
     </template>
 
     <template v-else>
-      <dl class="readout">
-        <div>
-          <dt>Height</dt>
-          <dd class="lead">
-            <RouterLink v-if="height" :to="`/${chain}/block/${height}`">{{ number.format(Number(height)) }}</RouterLink>
-            <span v-else class="dim">—</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Block time</dt>
-          <dd>{{ blockTime }} <small v-if="blockSeconds !== null">s</small></dd>
-        </div>
-        <div>
-          <dt>Signatures</dt>
-          <dd>{{ block ? committed : '—' }} <small v-if="block">of {{ signatures.length }}</small></dd>
-        </div>
-        <div>
-          <dt>Last block</dt>
-          <dd>{{ blockAge || '—' }}</dd>
-        </div>
-        <div>
-          <dt>API endpoint</dt>
-          <dd class="wrap" :title="'Switch from the rail above'">{{ dotted(host(blockchain.endpoint?.address)) }}</dd>
-        </div>
-        <div>
-          <dt>Chain ID</dt>
-          <dd>{{ block?.header?.chain_id || blockchain.current?.chainId }}</dd>
-        </div>
-      </dl>
+      <p v-if="delayed" class="t-warn">
+        Latest block observed {{ blockAge }}. <RouterLink class="underline" :to="'/' + chain + '/consensus'">Inspect consensus rounds</RouterLink>
+      </p>
+      <div class="cols cols-split">
+        <BlockActivity :chain="chain" :height="height" :rehearsal="edition.rehearsal" />
+        <section class="panel commit-panel">
+          <div class="panel-h">
+            <h2>Last commit <span v-if="block?.last_commit?.height" class="dim num">#{{ int(block.last_commit.height) }}</span></h2>
+            <RouterLink :to="`/${chain}/uptime`">Uptime</RouterLink>
+          </div>
+          <div class="panel-b">
+            <div class="commit-summary">
+              <span><strong class="num">{{ signatures.length ? committed + '/' + signatures.length : '—' }}</strong> signed</span>
+              <span v-if="matched">{{ powerLabel }} of current power</span>
+            </div>
+            <div v-if="matched" class="commit-map" :class="{ compact: members.length > 10 }">
+              <RouterLink v-for="member in members" :key="member.validator.operator_address"
+                :to="`/${chain}/staking/${member.validator.operator_address}`"
+                :class="{ absent: !member.signed }"
+                :aria-label="member.name + (member.signed ? ' signed' : ' signature missing')"
+                :title="`${member.name} · ${percent(member.power)} · ${member.signed ? 'Signed' : 'Signature missing'}`">
+                <i></i><span v-if="members.length <= 10">{{ member.name }}</span>
+              </RouterLink>
+            </div>
+            <p class="dim" v-else>{{ signatures.length ? 'Matching signatures to the active set…' : 'Waiting for commit signatures…' }}</p>
+          </div>
+          <div class="panel-f" v-if="matched">
+            <span v-if="absent.length" class="t-danger">
+              Missing · {{ absent.slice(0, 3).map((member) => member.name).join(', ') }}
+              <template v-if="absent.length > 3"> +{{ absent.length - 3 }}</template>
+            </span>
+            <span v-else>All validators signed</span>
+            <span>Round {{ block?.last_commit?.round }}</span>
+          </div>
+        </section>
+      </div>
 
       <div class="cols cols-split">
         <section class="panel">
           <div class="panel-h">
-            <h2><Icon icon="mdi:lightning-bolt-outline" class="text-base dim" />Latest block</h2>
-            <RouterLink v-if="height" class="meta" :to="`/${chain}/block/${height}`">#{{ number.format(Number(height)) }}</RouterLink>
+            <h2>Latest block <RouterLink v-if="height" class="num" :to="`/${chain}/block/${height}`">#{{ int(height) }}</RouterLink></h2>
+            <span :class="delayed ? 't-warn' : 'meta'">{{ blockAge }}</span>
           </div>
           <div class="panel-b two">
             <div><BlockRelay /></div>
@@ -415,22 +392,11 @@ async function copy(text: string) {
                 </span>
                 <span v-else class="dim">—</span>
               </dd>
-              <dt>Signatures</dt>
-              <dd>
-                <!-- Nothing can be said of the active set until it is read. -->
-                <template v-if="block && active.length"
-                  >{{ committed }} of {{ active.length }} validators<br />
-                  <span class="dim">{{ pct(signedPower * 100) }} of voting power</span></template
-                >
-                <template v-else-if="block"
-                  >{{ committed }} signature{{ committed === 1 ? '' : 's' }}<br />
-                  <span class="dim">the active set is not read yet</span></template
-                >
-                <span v-else class="dim">—</span>
-              </dd>
+              <dt>Block time</dt>
+              <dd>{{ blockSeconds === null ? '—' : blockTime + ' s average' }}</dd>
               <dt>Time</dt>
               <dd>
-                <template v-if="block">{{ blockAge }}<br /><span class="dim">{{ blockClock }}</span></template>
+                <template v-if="block"><span class="dim">{{ blockClock }}</span></template>
                 <span v-else class="dim">—</span>
               </dd>
               <dt>Transactions</dt>
@@ -462,17 +428,13 @@ async function copy(text: string) {
             </dl>
           </div>
           <div class="panel-f">
-            <span v-if="block"
-              >Each tile is one of the latest blocks, carrying the mark of the validator that proposed it and tied
-              down to it. A node is a validator, standing taller for more voting power. Filled nodes signed the
-              latest block; a crossed-out one did not, and is named with a cross; ember proposed it.</span
-            >
+            <span v-if="block">Tiles link recent blocks to their proposers. Taller stems carry more voting power. A cross marks a missing signature in the last commit.</span>
             <span v-else>Each tile is a block. No block has been read from this {{ edition.noun }} yet.</span>
           </div>
         </section>
 
         <div class="vstack">
-          <section class="panel">
+          <section class="panel endpoint-panel">
             <div class="panel-h"><h2><Icon icon="mdi:radio-tower" class="text-base dim" />API endpoint</h2></div>
             <ul class="list panel-b panel-b--flush">
               <li
@@ -492,17 +454,13 @@ async function copy(text: string) {
                 </span>
               </li>
             </ul>
-            <p class="note px-4">
-              The explorer reads this {{ edition.noun }}’s state from the API in use, and its blocks from its RPC node,
-              <span class="mono">{{ host(blockchain.current?.endpoints?.rpc?.[0]?.address) }}</span
-              >. Keplr receives that address separately.
-            </p>
+            <div class="panel-f"><span>RPC</span><span class="mono">{{ host(blockchain.current?.endpoints?.rpc?.[0]?.address) }}</span></div>
           </section>
 
           <section class="panel">
             <div class="panel-h">
               <h2><Icon icon="mdi:vote-outline" class="text-base dim" />Governance</h2>
-              <span class="meta">{{ proposal ? '1 proposal voting' : votingRead ? 'No vote open' : 'Not read yet' }}</span>
+              <span class="meta">{{ proposal ? voting.length + ' in voting' : votingRead ? 'No vote open' : 'Not read yet' }}</span>
             </div>
             <template v-if="proposal">
               <div class="panel-b">
@@ -510,6 +468,11 @@ async function copy(text: string) {
                   #{{ proposalId }} · {{ proposal.title || proposal.content?.title || 'Untitled proposal' }}
                 </RouterLink>
                 <div class="gap-s"></div>
+                <div v-if="turnout !== null" class="turnout">
+                  <span>{{ pct(turnout) }} turnout</span>
+                  <span v-if="Number(gov.params.tally?.quorum)">Quorum {{ percent(gov.params.tally.quorum) }}</span>
+                </div>
+                <template v-if="proposal.final_tally_result">
                 <span class="tally" role="img" :aria-label="`Yes ${pct(tally.yes)}, no ${pct(tally.no)}, abstain ${pct(tally.abstain)}, veto ${pct(tally.veto)}`">
                   <i class="y" :style="{ width: `${tally.yes}%` }"></i>
                   <i class="n" :style="{ width: `${tally.no}%` }"></i>
@@ -523,20 +486,17 @@ async function copy(text: string) {
                   <span><i class="sw sw--a"></i>Abstain {{ pct(tally.abstain) }}</span>
                   <span><i class="sw sw--v"></i>Veto {{ pct(tally.veto) }}</span>
                 </div>
+                </template>
+                <span v-else class="dim">Waiting for the tally</span>
               </div>
               <div class="panel-f">
                 <span>Voting ends {{ format.toDay(proposal.voting_end_time, 'from') }}</span>
                 <RouterLink :to="`/${chain}/gov`">All proposals</RouterLink>
               </div>
             </template>
-            <div v-else class="panel-b">
-              <div class="empty">
-                <Icon icon="mdi:vote-outline" class="text-xl dim" />
-                <div class="empty-title">{{ votingRead ? 'No proposal is voting' : 'No proposal read yet' }}</div>
-                <p v-if="votingRead">Open and finished proposals are listed together.</p>
-                <p v-else>This {{ edition.noun }}’s API has not answered with the proposals in vote.</p>
-                <RouterLink class="btn" :to="`/${chain}/gov`">All proposals</RouterLink>
-              </div>
+            <div v-else class="panel-f">
+              <span>{{ votingRead ? 'No active proposals' : 'Waiting for proposals' }}</span>
+              <RouterLink :to="`/${chain}/gov`">All proposals</RouterLink>
             </div>
           </section>
         </div>
@@ -559,7 +519,7 @@ async function copy(text: string) {
             </dl>
             <div class="gap"></div>
             <div class="hint hint--row">
-              <span>Bonded {{ inTokens(bonded) }} {{ unit }}</span>
+              <span>Bonded {{ inTokens(bonded) }} {{ unit }} · </span>
               <span>{{ bondedRate === null ? '—' : `${pct(bondedRate)} of supply` }}</span>
             </div>
             <div class="gap-s"></div>
@@ -747,3 +707,41 @@ async function copy(text: string) {
     }
   }
 </route>
+
+<style scoped>
+.endpoint-panel { order: 1; }
+.commit-panel .panel-b { flex: 1; }
+.commit-panel .panel-f { overflow-wrap: anywhere; }
+.turnout, .commit-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: hsl(var(--text-2));
+}
+.turnout { font-size: var(--fs-12); }
+.commit-summary strong { font-size: var(--fs-20); color: hsl(var(--text)); }
+.commit-map {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
+}
+.commit-map a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: hsl(var(--text-2));
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.commit-map a:hover { color: hsl(var(--link)); text-decoration: underline; }
+.commit-map i { background: hsl(var(--live)); width: 9px; height: 9px; flex-shrink: 0; }
+.commit-map.compact { grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 4px; }
+.compact i { width: 100%; height: 13px; background: hsl(var(--live) / .73); }
+.compact a:hover i { outline: 2px solid hsl(var(--text)); }
+.commit-map .absent i { background: hsl(var(--danger)); }
+.commit-map .absent { color: hsl(var(--danger-text)); }
+.commit-panel .panel-h { flex-wrap: wrap; }
+</style>

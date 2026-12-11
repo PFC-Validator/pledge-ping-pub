@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { LOBBIES, seatsOf, voterOf, type ValidatorVoteFilter } from '@/libs/floor';
 import { int, pct, short } from '@/libs/format';
 import type { GovVote, Validator } from '@/types';
+import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 
 const props = defineProps<{
@@ -66,6 +67,15 @@ const visibleRows = computed(() => {
     return row.choices.some((choice) => choice.key === selectedFilter.value);
   });
 });
+const byChoice = computed(() => filters.value
+  .filter(({ key, count }) => key !== 'cast' && key !== 'none' && count > 0)
+  .map((filter) => ({
+    ...filter,
+    members: visibleRows.value.filter((row) => row.choices.some(({ key }) => key === filter.key))
+      .sort((a, b) => (b.power ?? -1) - (a.power ?? -1)),
+  })));
+const grouped = computed(() => selectedFilter.value === 'cast' && !keyword.value.trim()
+  && visibleRows.value.length && visibleRows.value.every((row) => row.choices.length));
 const displayedPower = (value: number) => value > 0 && value < 0.005 ? '<0.01%' : pct(value);
 defineExpose({ clearSearch: () => { keyword.value = ''; } });
 </script>
@@ -74,7 +84,7 @@ defineExpose({ clearSearch: () => { keyword.value = ''; } });
   <section id="validator-votes" class="panel validator-votes" aria-labelledby="validator-votes-title">
     <div class="panel-h roster-heading">
       <h2 id="validator-votes-title" tabindex="-1">How validators voted</h2>
-      <span v-if="read && !gone && rows.length" class="meta">{{ int(filters[0].count) }} validator votes found</span>
+      <span v-if="read && !gone && rows.length" class="meta">{{ int(filters[0].count) }} validator votes · Current active power</span>
     </div>
 
     <Empty v-if="gone || failed || !read" icon="mdi:vote-outline"
@@ -97,7 +107,23 @@ defineExpose({ clearSearch: () => { keyword.value = ''; } });
       <p v-if="cut !== undefined" class="panel-f roster-note">
         Only {{ int(cut) }} votes were returned. More validators may have voted.
       </p>
-      <div v-if="visibleRows.length" class="tscroll roster-scroll" role="region" aria-label="Validator voting records" tabindex="0">
+      <template v-if="grouped">
+        <div class="roster-groups">
+          <section v-for="group in byChoice" :key="group.key" :data-option="group.key">
+            <h3><i class="vote-dot"></i>{{ group.label }} <span class="num">{{ group.count }}</span></h3>
+            <ul>
+              <li v-for="row in group.members" :key="row.validator.operator_address">
+                <ValidatorWho :validator="row.validator" :sub="row.choices.length > 1
+                  ? displayedPower((row.choices.find(choice => choice.key === group.key)?.weight || 0) * 100) + ' of vote'
+                  : row.power === null ? 'Outside active set' : ''" />
+                <span class="num">{{ row.power === null ? '—' : displayedPower(row.power) }}</span>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <p class="panel-f">Percentages show current active power. Split votes appear under each choice. The tally includes delegators.</p>
+      </template>
+      <div v-else-if="visibleRows.length" class="tscroll roster-scroll" role="region" aria-label="Validator voting records" tabindex="0">
         <table class="tbl vote-roster">
           <thead>
             <tr>
@@ -160,6 +186,42 @@ defineExpose({ clearSearch: () => { keyword.value = ''; } });
 }
 .roster-note {
   margin: 0;
+}
+.roster-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  max-height: 28rem;
+  overflow-y: auto;
+}
+.roster-groups section {
+  min-width: 0;
+  border-inline-end: 1px solid var(--hairline);
+}
+.roster-groups h3, .roster-groups li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.roster-groups h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: color-mix(in srgb, hsl(var(--choice-color)) 10%, hsl(var(--panel)));
+  font-weight: 700;
+}
+.roster-groups .vote-dot {
+  flex-basis: 9px;
+  height: 9px;
+}
+.roster-groups .num { margin-left: auto; }
+.roster-groups li .num { color: hsl(var(--text-2)); }
+.roster-groups :deep(.who) { min-width: 0; }
+.roster-groups :deep(.who-name) { color: hsl(var(--text)); }
+.roster-groups :deep(.who-name:hover) { text-decoration: underline; }
+@media (max-width: 640px) {
+  .roster-groups { max-height: none; }
 }
 .roster-scroll {
   max-height: 26rem;

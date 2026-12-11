@@ -11,13 +11,15 @@ const props = defineProps<{
   height: string;
   rounds: VoteSet[];
   selected?: number;
+  target: string;
+  leading?: string;
   interactive: boolean;
   stale: boolean;
   validators: ConsensusValidator[];
   staking: Validator[];
   chain: string;
 }>();
-const emit = defineEmits<{ select: [round: number] }>();
+const emit = defineEmits<{ select: [round: number]; 'clear-target': [] }>();
 
 const shown = 8;
 const page = ref(0);
@@ -56,15 +58,21 @@ const rows = computed(() => {
   );
   const filter = keyword.value.trim().toLowerCase();
   const current = newest.value[0];
+  const inspected = newest.value.find((set) => set.round === props.selected);
   return Array.from({ length: positions }, (_, index) => {
     const { address, validator } = signerOf(index, newest.value);
     const name = validator?.description?.moniker || (address ? address.slice(0, 12) : 'Validator #' + (index + 1));
     const power = totalPower.value && props.validators[index] ? Number(props.validators[index].voting_power) / totalPower.value * 100 : null;
     const last = voteMark(current?.precommits?.[index]).type;
     return { index, address, validator, name, power, withoutCommit: last === 'nil' || last === 'unseen' };
-  }).filter(({ name, address, withoutCommit }) =>
-    (!missingCommit.value || withoutCommit) && (!filter || name.toLowerCase().includes(filter) || address.toLowerCase().includes(filter))
-  );
+  }).filter(({ index, name, address, withoutCommit }) => {
+    if (props.target) {
+      const mark = voteMark(inspected?.precommits?.[index]);
+      if ((mark.block || mark.type) !== props.target) return false;
+    }
+    if (missingCommit.value && !withoutCommit) return false;
+    return !filter || name.toLowerCase().includes(filter) || address.toLowerCase().includes(filter);
+  });
 });
 
 const labels: Record<VoteMark['type'], string> = {
@@ -72,7 +80,7 @@ const labels: Record<VoteMark['type'], string> = {
   nil: 'Nil vote',
   unseen: 'Not seen',
   unavailable: 'Unavailable',
-  received: 'Vote received, target unknown',
+  received: 'Unknown',
 };
 const symbols: Record<VoteMark['type'], string> = { block: 'B', nil: 'N', unseen: '–', unavailable: '?', received: 'V' };
 
@@ -87,9 +95,10 @@ watch(() => props.height, () => { page.value = 0; });
   <section class="panel">
     <div class="panel-h matrix-heading">
       <h2>Validator votes by round</h2>
-      <span class="meta">Height #{{ int(height) }} · {{ int(rounds.length) }} {{ rounds.length === 1 ? 'round' : 'rounds' }} observed<span v-if="stale"> · Last reading</span></span>
+      <span class="meta">Height #{{ int(height) }} · {{ int(rounds.length) }} {{ rounds.length === 1 ? 'round' : 'rounds' }} observed<span v-if="stale"> · Snapshot</span></span>
     </div>
     <div class="panel-b matrix-tools">
+      <button v-if="target" type="button" class="btn" @click="emit('clear-target')">Clear precommit filter · {{ target }}</button>
       <input v-model="keyword" class="input input-sm" type="search" aria-label="Filter consensus validators" placeholder="Filter validators" />
       <label><input v-model="missingCommit" type="checkbox" class="checkbox checkbox-xs" /> Nil or unseen precommit in newest round</label>
       <div v-if="rounds.length > shown" class="matrix-pages">
@@ -98,15 +107,15 @@ watch(() => props.height, () => { page.value = 0; });
       </div>
     </div>
     <div class="matrix-legend">
-      <span><b class="vote-chip" data-vote="block">B</b> Block</span>
-      <span><b class="vote-chip" data-vote="nil">N</b> Nil vote</span>
-      <span><b class="vote-chip" data-vote="unseen">–</b> Not seen</span>
-      <span><b class="vote-chip" data-vote="unavailable">?</b> Unavailable</span>
-      <span><b class="vote-chip" data-vote="received">V</b> Unknown target</span>
-      <span>When votes split, cells show the first four characters of the block fingerprint.</span>
+      <template v-if="columns.length >= 4">
+        <span v-for="(label, type) in labels" :key="type">
+          <b class="vote-chip" :data-vote="type">{{ symbols[type] }}</b> {{ label }}
+        </span>
+      </template>
+      <span>Split votes show block fingerprints. Select a precommit group above to filter. “Not seen” means this node hadn’t observed the vote.</span>
     </div>
     <div v-if="rows.length && columns.length" class="tscroll matrix-scroll" tabindex="0" role="region" aria-label="Scrollable validator round matrix">
-      <table class="tbl round-table">
+      <table class="tbl round-table" :style="{ '--round-width': columns.length * 9 + 'rem' }">
         <thead>
           <tr>
             <th scope="col">Validator</th>
@@ -145,11 +154,11 @@ watch(() => props.height, () => { page.value = 0; });
                   ]"
                   :key="phase"
                   class="vote-chip"
-                  :class="{ 'is-split': split && vote.block }"
+                  :class="{ 'is-split': split && vote.block && !(column.set.round === selected && vote.block === leading) }"
                   :data-vote="vote.type"
                   :title="phase + ' · ' + describe(vote)"
                 >
-                  <span aria-hidden="true">{{ split && vote.block ? vote.block.slice(0, 4) : symbols[vote.type] }}</span>
+                  <span aria-hidden="true">{{ split && vote.block ? vote.block.slice(0, 4) : columns.length < 4 ? labels[vote.type] : symbols[vote.type] }}</span>
                   <span class="sr-only">{{ phase }} {{ describe(vote) }}</span>
                 </span>
               </div>
@@ -172,6 +181,7 @@ watch(() => props.height, () => { page.value = 0; });
   align-items: center;
   gap: 8px 14px;
 }
+.matrix-tools { padding-block: 8px; }
 .matrix-tools input[type='search'] {
   width: min(100%, 15rem);
 }
@@ -201,7 +211,8 @@ watch(() => props.height, () => { page.value = 0; });
   overflow: auto;
 }
 .round-table {
-  min-width: max-content;
+  min-width: calc(18rem + var(--round-width));
+  table-layout: fixed;
 }
 .round-table thead th {
   position: sticky;
@@ -218,6 +229,7 @@ watch(() => props.height, () => { page.value = 0; });
   border-right: 1px solid hsl(var(--line));
 }
 .round-table thead tr > :first-child {
+  width: 18rem;
   z-index: 3;
 }
 .round-table th[scope='row'] {
@@ -228,7 +240,7 @@ watch(() => props.height, () => { page.value = 0; });
   border-bottom: 1px solid var(--hairline);
 }
 .round-table :is(td, .round-column) {
-  width: 8.5rem;
+  min-width: 9rem;
   text-align: center;
   border-right: 1px solid var(--hairline);
   padding-inline: 6px;
@@ -265,7 +277,7 @@ watch(() => props.height, () => { page.value = 0; });
   align-items: baseline;
   justify-content: space-between;
   gap: 5px 10px;
-  max-width: 21rem;
+  width: 16rem;
 }
 .round-validator > :first-child {
   min-width: 0;
@@ -279,7 +291,7 @@ watch(() => props.height, () => { page.value = 0; });
 .vote-chip {
   display: inline-grid;
   place-items: center;
-  min-width: 1.5rem;
+  width: 100%;
   height: 1.25rem;
   background: hsl(var(--well));
   border: 1px solid hsl(var(--line-strong));
@@ -287,20 +299,26 @@ watch(() => props.height, () => { page.value = 0; });
   color: hsl(var(--text-2));
   font: 600 var(--fs-11) / 1 var(--mono);
 }
+.matrix-legend .vote-chip { min-width: 1.5rem; width: auto; }
 .vote-chip[data-vote='block'] {
+  background: hsl(var(--live) / .13);
   color: hsl(var(--live-text));
   border-color: hsl(var(--live) / 0.45);
 }
 .vote-chip[data-vote='nil'] {
+  background: hsl(var(--warn) / .13);
   color: hsl(var(--warn-text));
   border-color: hsl(var(--warn) / 0.55);
 }
 .vote-chip.is-split {
+  background: hsl(var(--info) / .13);
   padding-inline: 3px;
   color: hsl(var(--info));
   border-color: hsl(var(--info) / 0.55);
 }
 @media (max-width: 680px) {
+  .round-table { min-width: calc(min(38vw, 11rem) + 28px + var(--round-width)); }
+  .round-table thead tr > :first-child { width: calc(min(38vw, 11rem) + 28px); }
   .round-validator {
     width: min(38vw, 11rem);
     flex-direction: column;
@@ -311,7 +329,7 @@ watch(() => props.height, () => { page.value = 0; });
     max-width: 100%;
   }
   .round-table :is(td, .round-column) {
-    min-width: 7.75rem;
+    min-width: 9rem;
   }
 }
 </style>

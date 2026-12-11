@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { LINEAGE, duration } from '@/libs/lanes';
+import { computed, ref } from 'vue';
+import { useElementSize } from '@vueuse/core';
+import { LINEAGE } from '@/libs/lanes';
 
 // The lineage chart: a shared height axis from the Phoenix fork, one track per lane. The tracks are drawn from
 // the lanes' live heads, so the gap between them is what the chart shows.
@@ -23,16 +24,16 @@ const props = defineProps<{
   v3: Head | null;
   // The name of the third lane while it has not launched, for its pending label.
   pendingName?: string;
-  // Mean time between blocks, for the drift label.
-  blockMs: number;
   // The version of the lane Keplr's entry is on, when Keplr says: its head is ringed in the lane's colour.
   wallet?: string;
 }>();
 
-const W = 780;
+const chart = ref<HTMLElement>();
+const { width } = useElementSize(chart);
+const W = computed(() => Math.max(330, Math.min(780, width.value || 780)));
 const H = 218;
 const X0 = 16;
-const X1 = W - 150;
+const X1 = computed(() => W.value - (W.value < 520 ? 112 : 150));
 const Y = [58, 118, 178];
 const DY = Y[1] - Y[0];
 const number = new Intl.NumberFormat('en-US');
@@ -43,7 +44,7 @@ const max = computed(
   () => Math.max(props.v1?.height || fork, props.v2?.height || fork, props.v3?.height || 0) + 520,
 );
 
-const x = (height: number) => X0 + ((height - min) / (max.value - min)) * (X1 - X0);
+const x = (height: number) => X0 + ((height - min) / (max.value - min)) * (X1.value - X0);
 const f = (n: number) => n.toFixed(1);
 
 // A round step that gives three or four ticks.
@@ -55,7 +56,7 @@ function niceStep(raw: number) {
 
 const ticks = computed(() => {
   const out: { x: string; label: string; near: boolean }[] = [];
-  const step = niceStep((max.value - min) / 4);
+  const step = niceStep((max.value - min) / (W.value < 520 ? 2 : 4));
   for (let height = Math.ceil(min / step) * step; height <= max.value; height += step) {
     const at = x(height);
     out.push({ x: f(at), label: number.format(height), near: at < 44 });
@@ -90,6 +91,7 @@ const thirdPath = computed(() => {
 
 // Where the pending v3 sits at the end of its dashed line.
 const thirdPendingX = computed(() => (second.value ? second.value.x + 36 : 0));
+const pendingLabelX = computed(() => Math.min(W.value - 100, thirdPendingX.value + 12));
 
 const heads = computed(() => [first.value, second.value, third.value].filter((t): t is Track => !!t));
 
@@ -102,7 +104,7 @@ const drift = computed(() => {
   const right = Math.max(a.x, b.x);
   const text = !gap
     ? `${b.name} is level with ${a.name}`
-    : `${b.name} ${gap > 0 ? 'trails' : 'leads'} ${a.name} by ${number.format(Math.abs(gap))} blocks, about ${duration(Math.abs(gap) * props.blockMs)}`;
+    : `${b.name} ${gap > 0 ? 'trails' : 'leads'} ${a.name} by ${number.format(Math.abs(gap))} blocks`;
   return { gap, text, left, right, x: (left + right) / 2, y: (Y[0] + Y[1]) / 2 };
 });
 
@@ -131,7 +133,8 @@ const label = computed(() => {
 </script>
 
 <template>
-  <svg class="lineage" :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="label">
+  <div ref="chart">
+  <svg class="lineage" style="min-width: 0" :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="label">
     <line v-for="tick in ticks" :key="tick.label" class="lin-grid" :x1="tick.x" y1="30" :x2="tick.x" y2="190" />
     <text
       v-for="tick in ticks"
@@ -148,18 +151,18 @@ const label = computed(() => {
     <text class="lin-forklabel" :x="forkX" y="208">Phoenix fork</text>
     <circle :cx="forkX" :cy="Y[0]" r="4" fill="hsl(var(--ember))" />
 
-    <line v-if="first" class="lin-track" :x1="forkX" :y1="Y[0]" :x2="f(first.x)" :y2="Y[0]" />
-    <path v-if="second" class="lin-track" :d="secondPath" />
-    <circle v-if="second" :cx="cutX" :cy="Y[0]" r="4" fill="hsl(var(--panel))" stroke="hsl(var(--live))" stroke-width="2">
+    <line v-if="first" class="lin-track" style="stroke: hsl(var(--lane-ink-v1))" :x1="forkX" :y1="Y[0]" :x2="f(first.x)" :y2="Y[0]" />
+    <path v-if="second" class="lin-track" style="stroke: hsl(var(--lane-ink-v2))" :d="secondPath" />
+    <circle v-if="second" :cx="cutX" :cy="Y[0]" r="4" fill="hsl(var(--panel))" stroke="hsl(var(--lane-ink-v2))" stroke-width="2">
       <title>{{ second.name }} leaves this line at height {{ number.format(LINEAGE.v2Cut) }}</title>
     </circle>
 
-    <path v-if="thirdPath" :class="third ? 'lin-track' : 'lin-pending'" :d="thirdPath" />
+    <path v-if="thirdPath" style="stroke: hsl(var(--lane-ink-v3))" :class="third ? 'lin-track' : 'lin-pending'" :d="thirdPath" />
     <circle v-if="thirdPath && !third" class="lin-hollow" :cx="f(thirdPendingX)" :cy="Y[2]" r="5" />
 
     <g v-for="head in heads" :key="head.name">
       <circle class="lin-halo" :cx="f(head.x)" :cy="head.y" r="10" />
-      <circle class="lin-head" :cx="f(head.x)" :cy="head.y" r="5" />
+      <circle class="lin-head" :style="{ fill: `hsl(var(--lane-ink-${head.version}))` }" :cx="f(head.x)" :cy="head.y" r="5" />
       <!-- The lane Keplr is on: its head ringed in the lane's own colour, and said under its height. -->
       <circle
         v-if="head.version === wallet"
@@ -169,7 +172,7 @@ const label = computed(() => {
         r="9"
         :style="{ stroke: `hsl(var(--lane-ink-${head.version}))` }"
       />
-      <text class="lin-lane" :x="f(head.x + 16)" :y="head.y - 1">{{ head.name }}</text>
+      <text class="lin-lane" :style="{ fill: `hsl(var(--lane-ink-${head.version}))` }" :x="f(head.x + 16)" :y="head.y - 1">{{ head.name }}</text>
       <text class="lin-h" :x="f(head.x + 16)" :y="head.y + 14">{{ number.format(head.height) }}</text>
       <text
         v-if="head.version === wallet"
@@ -182,13 +185,14 @@ const label = computed(() => {
       </text>
     </g>
     <template v-if="thirdPath && !third">
-      <text class="lin-lane" :x="f(thirdPendingX + 12)" :y="Y[2] + 4">{{ pendingName }}</text>
-      <text class="lin-h" :x="f(thirdPendingX + 12)" :y="Y[2] + 19">launch pending</text>
+      <text class="lin-lane" :x="f(pendingLabelX)" :y="Y[2] + 4">{{ pendingName }}</text>
+      <text class="lin-h" :x="f(pendingLabelX)" :y="Y[2] + 19">launch pending</text>
     </template>
 
-    <template v-if="drift && drift.gap">
+    <template v-if="drift && drift.right - drift.left > 150">
       <path class="lin-drift" :d="`M${f(drift.right)} ${f(drift.y - 5)}v5H${f(drift.left)}v-5`" />
-      <text class="lin-driftlabel" :x="f(drift.x)" :y="f(drift.y - 8)" text-anchor="middle">{{ drift.text }}</text>
+      <text class="lin-driftlabel" :x="f(drift.x)" :y="f(drift.y - 8)" text-anchor="middle">{{ number.format(Math.abs(drift.gap)) }} blocks</text>
     </template>
   </svg>
+  </div>
 </template>

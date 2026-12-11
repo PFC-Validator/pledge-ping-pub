@@ -146,12 +146,12 @@ export class NodeClient {
   }
 
   // The state of the chain's modules, as a node holds it. `reads` turns the answer into what the caller reads.
-  async query<T>(path: string, request: Uint8Array, reads: (bytes: Uint8Array) => T): Promise<T> {
+  async query<T>(path: string, request: Uint8Array, reads: (bytes: Uint8Array) => T, height = 0): Promise<T> {
     if (!this.form) await this.learnForm();
-    const answer = await this.call<{ response?: { code?: number | string; log?: string; value?: string } }>('abci_query', {
+    const answer = await this.call<{ response?: { code?: number | string; log?: string; value?: string; height?: string } }>('abci_query', {
       path,
       data: this.form === 'hex' ? toHex(request) : toBase64(request),
-      height: '0',
+      height: String(height),
       prove: false,
     });
     const response = answer.response;
@@ -159,6 +159,7 @@ export class NodeClient {
     if (!response || Number(response.code || 0) !== 0) {
       throw new Error(response?.log || `The node did not answer the query (code ${response?.code})`);
     }
+    if (height && Number(response.height) !== height) throw new Error('Unexpected query height');
     return reads(fromBase64(response.value || ''));
   }
 
