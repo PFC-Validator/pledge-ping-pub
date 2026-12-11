@@ -2035,6 +2035,386 @@
     font-weight: 600;
   }
 
+  /* ---------- the vote floor: a proposal's validators by the option they voted for ---------- */
+  /* Five lobbies side by side. Each is drawn in the colour of its option, as a fill; its name is in the tone
+     the page gives words of that state. */
+  .floor {
+    --c: var(--text-3);
+    --ink: var(--text-2);
+    position: relative;
+    /* The floor is a stage with edges. A badge on the move is drawn where it came from, and what it passes on the
+       way is not the page's to scroll to. */
+    overflow: hidden;
+  }
+  .floor-lobby--yes {
+    --c: var(--t-yes);
+    --ink: var(--live-text);
+  }
+  .floor-lobby--no,
+  .floor-lobby--veto {
+    --c: var(--t-no);
+    --ink: var(--danger-text);
+  }
+  .floor-lobby--veto {
+    --c: var(--t-veto);
+  }
+  .floor-lobby--abstain {
+    --c: var(--t-abstain);
+  }
+  .floor-lobby--none {
+    --ink: var(--text-3);
+  }
+  .floor-lobbies {
+    display: grid;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .floor-lobby {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px;
+  }
+  .floor-lobby + .floor-lobby {
+    border-left: 1px solid var(--hairline);
+  }
+  /* The bench stands on the well, apart from the lobbies that decide the vote. */
+  .floor-lobby--none {
+    background: hsl(var(--well) / 0.55);
+  }
+  /* Six lines, the same in every lobby, that the badges start level across the floor. */
+  .floor-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .floor-label {
+    font: 500 var(--fs-11) / 1.5 var(--mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: hsl(var(--ink));
+  }
+  .floor-figure {
+    font: 500 var(--fs-20) / 1.2 var(--mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    color: hsl(var(--ink));
+  }
+  .floor-read small {
+    margin-left: 4px;
+    font: 400 var(--fs-12) var(--sans);
+    letter-spacing: 0;
+    color: hsl(var(--text-3));
+  }
+  /* What the figure is a share, or a count, of: set close under it. */
+  .floor-unit {
+    margin-top: -4px;
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    color: hsl(var(--text-3));
+  }
+  /* A bar and the mark it is read against. The mark stands past the bar, so the bar is clipped on its own. */
+  .floor-rule {
+    position: relative;
+  }
+  .floor-bar,
+  .floor-track {
+    display: block;
+    overflow: hidden;
+    border-radius: 3px;
+    background: hsl(var(--well));
+  }
+  .floor-bar {
+    position: relative;
+    height: 6px;
+  }
+  /* On the bench the panel's well is the ground, so its bar is cut out of the line instead. */
+  .floor-lobby--none .floor-bar {
+    background: hsl(var(--line) / 0.7);
+  }
+  .floor-bar > i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 3px;
+    background: hsl(var(--c));
+  }
+  /* A share too small to be seen is still drawn, and one of nothing is not: nothing that was cast reads as not
+     cast. */
+  .floor-bar > i,
+  .floor-track > i {
+    min-width: 2px;
+  }
+  .floor-bar > i.is-none,
+  .floor-track > i.is-none {
+    min-width: 0;
+  }
+  .floor-tick {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: hsl(var(--text));
+  }
+  .floor-sub {
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    color: hsl(var(--text-3));
+  }
+  /* The badges stand from the left, the most powerful first, and rest on the foot of their row. */
+  .floor-seats {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: flex-end;
+    gap: 5px;
+    min-width: 0;
+  }
+  .floor-seat {
+    /* What is placed in it, the ring that pulses, is placed against the badge and not against the panel. */
+    position: relative;
+    display: block;
+    flex: none;
+    width: var(--d);
+    height: var(--d);
+    padding: 2px;
+    /* The ring is the vote. It shows in the padding around the face. */
+    border-radius: 50%;
+    background: var(--ring);
+    cursor: pointer;
+    animation: floor-in 0.5s ease-out both;
+    /* A validator that votes moves from the bench to a lobby, and the move is drawn as one. */
+    transition:
+      transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 0.3s ease-out;
+  }
+  @keyframes floor-in {
+    from {
+      opacity: 0;
+    }
+  }
+  /* As a vote is read, the validator's badge rings once where it has come to stand. The ring waits for the
+     badge to arrive. */
+  .floor-seat.is-on::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border: 1.5px solid hsl(var(--c));
+    border-radius: 50%;
+    animation: floor-ping 0.9s ease-out 0.7s both;
+    pointer-events: none;
+  }
+  @keyframes floor-ping {
+    from {
+      transform: scale(1);
+      opacity: 0.9;
+    }
+    to {
+      transform: scale(1.9);
+      opacity: 0;
+    }
+  }
+  .floor-face {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: hsl(var(--panel));
+    overflow: hidden;
+    transition: transform 0.15s ease-out;
+  }
+  /* A validator that voted is lit: its ring in the colour of its option, and a breath of the colour around it. */
+  .floor-seat.is-on {
+    box-shadow: 0 0 0 3px hsl(var(--c) / 0.16);
+  }
+  /* One on the bench is not: the logo is dimmed, and the ring is a hairline. */
+  .floor-lobby--none .floor-logo,
+  .floor-lobby--none .floor-mark {
+    opacity: 0.5;
+  }
+  .floor-logo {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .floor-mark {
+    font: 700 calc(var(--d) * 0.34) / 1 var(--sans);
+    color: hsl(var(--text-2));
+  }
+  .floor-seat:hover,
+  .floor-seat:focus-visible {
+    z-index: 2;
+  }
+  .floor-seat:hover .floor-face,
+  .floor-seat:focus-visible .floor-face {
+    transform: scale(1.16);
+  }
+  .floor-seat:focus-visible {
+    outline: 2px solid hsl(var(--focus));
+    outline-offset: 3px;
+  }
+  .floor-names {
+    margin: 0;
+    font-size: var(--fs-12);
+    line-height: 1.6;
+    color: hsl(var(--text-2));
+    overflow-wrap: anywhere;
+    transition: opacity 0.2s ease-out;
+  }
+  .floor-name + .floor-name::before {
+    content: '·';
+    margin: 0 5px;
+    color: hsl(var(--text-3));
+  }
+  /* The header of one lobby under the pointer lights that lobby's validators, and quietens the others. */
+  .floor-lobbies[data-lit] .floor-lobby:not(:hover) .floor-seat,
+  .floor-lobbies[data-lit] .floor-lobby:not(:hover) .floor-names {
+    opacity: 0.3;
+  }
+  /* Until the votes are read through, a validator on the bench may have voted: the bench is not yet a statement. */
+  .floor-lobbies.is-waiting .floor-seat {
+    opacity: 0.3;
+  }
+  .floor-lobbies.is-waiting .floor-seat.is-on {
+    opacity: 1;
+  }
+  .floor-note {
+    margin: 0;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--hairline);
+    font-size: var(--fs-12);
+    line-height: 1.6;
+    color: hsl(var(--text-2));
+  }
+  .floor-foot {
+    padding: 14px;
+  }
+  /* Where the lobbies gave way to the empty state, the foot is set off as they would have been. */
+  .empty + .floor-foot {
+    border-top: 1px solid var(--hairline);
+  }
+  .floor-turn {
+    display: grid;
+    gap: 6px;
+  }
+  .floor-read {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .floor-k {
+    font: 500 var(--fs-11) / 2 var(--mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: hsl(var(--text-3));
+  }
+  .floor-track {
+    display: flex;
+    height: 10px;
+  }
+  .floor-track > i {
+    height: 100%;
+  }
+  .floor-track .y {
+    background: hsl(var(--t-yes));
+  }
+  .floor-track .n {
+    background: hsl(var(--t-no));
+  }
+  .floor-track .a {
+    background: hsl(var(--t-abstain));
+  }
+  .floor-track .v {
+    background: hsl(var(--t-veto));
+  }
+  .floor-scale {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    height: 16px;
+    font: 500 var(--fs-11) / 16px var(--mono);
+    color: hsl(var(--text-3));
+  }
+  .floor-quorum-label {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    color: hsl(var(--text-2));
+  }
+  .is-end {
+    margin-left: auto;
+  }
+  /* What is said of the validator under the pointer or the focus: over its badge, and inside the panel. */
+  .floor-card {
+    position: absolute;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid hsl(var(--line-strong));
+    border-radius: var(--r-sm);
+    background: hsl(var(--panel));
+    box-shadow: var(--shadow);
+    transform: translateX(-50%);
+    /* It never lies under the pointer, which would hold it there. */
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  /* The badge in the card is the validator's mark alone: it takes no hover and no move. */
+  .floor-card .floor-seat {
+    animation: none;
+    transition: none;
+    box-shadow: none;
+  }
+  .floor-card-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .floor-card-name {
+    font-weight: 600;
+    color: hsl(var(--text));
+  }
+  .floor-card-line {
+    font-size: var(--fs-12);
+    color: hsl(var(--text-2));
+  }
+  .floor-card-line.is-yes {
+    color: hsl(var(--live-text));
+  }
+  .floor-card-line.is-no,
+  .floor-card-line.is-veto {
+    color: hsl(var(--danger-text));
+  }
+  /* One lobby under another: its header stands beside its badges, and the names lie under them. */
+  .floor-lobbies.is-stacked .floor-lobby {
+    display: grid;
+    grid-template-columns: 148px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 14px;
+    row-gap: 10px;
+  }
+  .floor-lobbies.is-stacked .floor-lobby + .floor-lobby {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
+  }
+  .floor-lobbies.is-stacked .floor-head {
+    grid-row: 1 / span 2;
+  }
+  .floor-lobbies.is-stacked .floor-seats {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .floor-lobbies.is-stacked .floor-names {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
   /* ---------- smaller displays ---------- */
   /* An illustration beside its readout. */
   .two {

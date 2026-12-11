@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MdPreview } from 'md-editor-v3';
 import 'md-editor-v3/lib/preview.css';
 import { Icon } from '@iconify/vue';
 import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore } from '@/stores';
 import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, verdictOf, type Message } from '@/libs/gov';
 import { duration } from '@/libs/lanes';
-import { byOperator } from '@/libs/validators';
+import { byVoter, lobbyOf, voterOf, weightsOf } from '@/libs/floor';
 import { ago, clock, int, pct, percent, short } from '@/libs/format';
 import { PageRequest, type GovProposal, type GovVote, type PaginatedProposalDeposit, type Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
-import TallyBar from '@/components/TallyBar.vue';
+import VoteFloor from '@/components/VoteFloor.vue';
+import { useActiveSet } from '@/composables/useActiveSet';
 import ConnectButton from '@/components/ConnectButton.vue';
 import { edition } from '@/libs/edition';
 
@@ -32,6 +33,77 @@ const votes = ref<GovVote[]>([]);
 const voteTotal = ref<string | undefined>();
 // The connected address's vote: undefined until it is known, null when it has not voted.
 const myVote = ref<GovVote | null | undefined>(undefined);
+
+/* ---------- every validator's vote ---------- */
+
+// The whole list of votes, as far as it was read. A validator's vote can be anywhere in it, so the floor is placed
+// from the list and not from one page of it. A young proposal has one page; an old one is read a few pages at a
+// time, and no further once every validator's vote is found.
+const list = shallowRef<GovVote[]>([]);
+// The votes have been read through once. Until then a validator on the bench may have voted.
+const listRead = ref(false);
+// No page of the list was returned, so nothing can be said of who voted.
+const listFailed = ref(false);
+// How many votes were read where the list is longer than that: a validator on the bench may then have voted past
+// where the reading stopped.
+const listCut = ref<number | undefined>();
+const PAGE = 200;
+const AT_ONCE = 4;
+const MOST_PAGES = 50;
+
+const { active } = useActiveSet();
+
+async function readList(id: string, mine: number) {
+  const page = (offset: number) => {
+    const asked = new PageRequest();
+    asked.setPageSize(PAGE);
+    asked.offset = offset;
+    return gov.fetchProposalVotes(id, asked);
+  };
+  // What one page says: its votes, how many there are in all where the lane says, and whether another follows
+  // where it does not.
+  const take = (answer?: { votes?: GovVote[]; pagination?: { total?: string; next_key?: string } }) => ({
+    votes: answer?.votes || [],
+    total: Number(answer?.pagination?.total),
+    more: !!answer?.pagination?.next_key,
+  });
+  try {
+    const first = take(await page(0));
+    // Another proposal, or another lane, was opened while the first page was being read.
+    if (mine !== run) return;
+    const pages = Math.min(first.total ? Math.ceil(first.total / PAGE) : first.more ? MOST_PAGES : 1, MOST_PAGES);
+    const all = [...first.votes];
+    // The accounts the validators vote from. Where every one of them is found, the rest of the list is left unread.
+    const wanted = new Set(active.value.map(voterOf).filter(Boolean));
+    const found = new Set<string>();
+    const count = () => all.forEach((vote) => wanted.has(vote.voter) && found.add(vote.voter));
+    count();
+    const rest = Array.from({ length: pages - 1 }, (_, at) => (at + 1) * PAGE);
+    // Whether every page meant to be read was.
+    let whole = true;
+    for (let at = 0; at < rest.length && !(wanted.size && found.size === wanted.size); at += AT_ONCE) {
+      const answers = await Promise.allSettled(rest.slice(at, at + AT_ONCE).map(page));
+      // Another proposal, or another lane, was opened while the pages were being read.
+      if (mine !== run) return;
+      for (const answer of answers) {
+        if (answer.status !== 'fulfilled') whole = false;
+        else all.push(...take(answer.value).votes);
+      }
+      // A page that did not come is not gone back for: what was read stands, and the floor says it is not the whole.
+      if (!whole) break;
+      count();
+    }
+    // Where every validator's vote was found, the list is read as far as the floor needs it, whatever is left.
+    const everyone = wanted.size > 0 && found.size === wanted.size;
+    listCut.value = !whole || (!everyone && first.total > all.length) ? all.length : undefined;
+    list.value = all;
+    listRead.value = true;
+    listFailed.value = false;
+  } catch (error) {
+    // No page came. The floor says that the votes were not returned; what an earlier reading found stands.
+    if (mine === run && !listRead.value) listFailed.value = true;
+  }
+}
 
 /* ---------- what is derived from the proposal ---------- */
 
@@ -72,12 +144,6 @@ const beyond = computed(() => turnout.value !== null && turnout.value > 100);
 const verdict = computed(() =>
   thresholds.value.quorum ? verdictOf(tally.value, staking.pool?.bonded_tokens, thresholds.value, voting.value) : null,
 );
-const options = computed(() => [
-  { name: 'Yes', key: 'y', share: shares.value.yes },
-  { name: 'No', key: 'n', share: shares.value.no },
-  { name: 'Abstain', key: 'a', share: shares.value.abstain },
-  { name: 'No with veto', key: 'v', share: shares.value.veto },
-]);
 
 const summary = computed(() =>
   format.multiLine(proposal.value?.summary || proposal.value?.content?.description || ''),
@@ -159,6 +225,17 @@ const optionOf = (vote: GovVote) =>
     ? vote.options.map((x) => `${x.option.replace('VOTE_OPTION_', '').replace(/_/g, ' ')} ${pct(Number(x.weight) * 100, 1)}`).join(', ')
     : String(vote.option || '').replace('VOTE_OPTION_', '').replace(/_/g, ' ');
 
+// The validators by the account each votes from, which is the address a vote names.
+const voter = computed(() => byVoter(staking.validators));
+// The tone an option is written in, as the page gives words of that state: a yes is live, a no and a veto are
+// danger, and an abstain is neither.
+const toneOf = (vote: GovVote) => {
+  const weights = weightsOf(vote);
+  if (!Object.keys(weights).length) return '';
+  const key = lobbyOf(weights);
+  return key === 'yes' ? 't-live' : key === 'abstain' ? '' : 't-danger';
+};
+
 const votePage = new PageRequest();
 function loadVotes(page: number) {
   const mine = run;
@@ -205,6 +282,10 @@ function load() {
   deposits.value = null;
   votes.value = [];
   voteTotal.value = undefined;
+  list.value = [];
+  listRead.value = false;
+  listFailed.value = false;
+  listCut.value = undefined;
   if (!id) return;
 
   gov
@@ -237,10 +318,55 @@ function load() {
 
   loadVotes(1);
   loadMyVote();
+  readList(id, mine);
 }
 
 watch(() => props.proposal_id, load, { immediate: true });
 watch(() => props.chain, load);
+
+/* ---------- the floor ---------- */
+
+// The votes the validators cast, by the account each voted from.
+const validatorVotes = computed(() => {
+  const lookup = voter.value;
+  const out = new Map<string, GovVote>();
+  for (const vote of list.value) if (lookup(vote.voter)) out.set(vote.voter, vote);
+  return out;
+});
+// Voting has ended and no vote is returned. This chain drops them at the close and keeps the result alone, so no
+// validator can be placed: one left on the bench could not be told from one that voted.
+const gone = computed(() => !!proposal.value && !voting.value && listRead.value && !list.value.length);
+// The floor is shown once there is a vote to read: while the vote is open, and after it where a tally or a vote is
+// carried. A proposal still collecting its deposit has none.
+const showFloor = computed(() => !!proposal.value && (voting.value || voted.value || list.value.length > 0));
+
+/* ---------- reading it again while the vote is open ---------- */
+
+// Who voted is on the chain only while the vote is open. While the page is held open on a vote in progress, the
+// tally and the list are read again each minute, in the tab that is being looked at.
+const AGAIN = 60_000;
+let again: ReturnType<typeof setInterval> | undefined;
+function keepReading() {
+  clearInterval(again);
+  again = undefined;
+  if (!voting.value) return;
+  again = setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    const mine = run;
+    const id = props.proposal_id;
+    gov
+      .fetchTally(id)
+      .then((answer) => {
+        if (mine === run && answer?.tally && proposal.value) proposal.value.final_tally_result = answer.tally;
+      })
+      .catch(() => {
+        // The tally read before stands until the next minute.
+      });
+    readList(id, mine);
+  }, AGAIN);
+}
+watch(voting, keepReading);
+onUnmounted(() => clearInterval(again));
 
 const voters = computed(() => deposits.value?.deposits?.length);
 </script>
@@ -263,6 +389,25 @@ const voters = computed(() => deposits.value?.deposits?.length);
         </RouterLink>
       </template>
     </PageHead>
+
+    <div v-if="showFloor" class="cols">
+      <VoteFloor
+        :validators="active"
+        :votes="validatorVotes"
+        :read="listRead"
+        :failed="listFailed"
+        :gone="gone"
+        :cut="listCut"
+        :tally="tally"
+        :bonded="staking.pool?.bonded_tokens"
+        :thresholds="thresholds"
+        :voting="voting"
+        :beyond="beyond"
+        :cast="cast"
+        :verdict="verdict"
+        :chain="chain"
+      />
+    </div>
 
     <div v-if="missing" class="cols">
       <section class="panel">
@@ -332,40 +477,6 @@ const voters = computed(() => deposits.value?.deposits?.length);
       </div>
 
       <div class="vstack">
-        <section class="panel">
-          <div class="panel-h"><h2>Tally</h2><span class="meta">{{ voting ? 'running' : 'final' }}</span></div>
-          <template v-if="voted">
-            <ul class="list list--bleed-c panel-b--flush" style="padding: 14px 0 4px">
-              <li v-for="option in options" :key="option.name" class="li">
-                <span class="li-main">
-                  <span class="li-title">{{ option.name }}</span>
-                  <span class="bar bar--full"><i :class="option.key" :style="{ width: `${option.share}%` }"></i></span>
-                </span>
-                <span class="li-side num">{{ pct(option.share) }}</span>
-              </li>
-            </ul>
-            <div class="panel-b" style="padding-top: 0">
-              <dl class="kv">
-                <dt>Turnout</dt>
-                <dd>
-                  <template v-if="turnout === null">—</template>
-                  <template v-else-if="beyond">{{ cast || '—' }}<span class="dim"> voted in all</span></template>
-                  <template v-else>{{ pct(turnout) }}<span v-if="thresholds.quorum" class="dim"> of bonded · quorum {{ percent(thresholds.quorum) }}</span></template>
-                </dd>
-              </dl>
-              <p class="note">
-                <template v-if="thresholds.veto">Passes above {{ percent(thresholds.threshold) }} yes and at or below {{ percent(thresholds.veto) }} veto, once {{ percent(thresholds.quorum) }} of the bonded tokens has voted. </template>
-                <template v-if="beyond">More was cast than the {{ edition.noun }} has bonded today: the vote was taken against a larger stake, so no share of today’s stake is given. </template>
-                <template v-if="verdict"><span :class="{ 't-live': verdict.includes('meets every threshold') || verdict.includes('passes the vote'), 't-danger': verdict.includes('fails') || verdict.includes('fell short') }">{{ verdict }}</span></template>
-              </p>
-            </div>
-          </template>
-          <Empty v-else icon="mdi:vote-outline" :title="voting ? 'No votes cast yet' : 'No tally carried'">
-            <template v-if="voting">Nobody has voted on this proposal so far.</template>
-            <template v-else>This {{ edition.noun }} carries the proposal without a tally of its votes.</template>
-          </Empty>
-        </section>
-
         <section v-if="voting" class="panel">
           <div class="panel-h"><h2>Your vote</h2></div>
           <div v-if="wallet.currentAddress && myVote" class="panel-b">
@@ -401,10 +512,15 @@ const voters = computed(() => deposits.value?.deposits?.length);
               <tbody>
                 <tr v-for="vote in votes" :key="vote.voter">
                   <td>
-                    <RouterLink v-if="byOperator(staking.validators, vote.voter)" class="id" :to="`/${chain}/staking/${vote.voter}`">{{ byOperator(staking.validators, vote.voter)?.description?.moniker }}</RouterLink>
+                    <RouterLink
+                      v-if="voter(vote.voter)"
+                      class="id"
+                      :to="`/${chain}/staking/${voter(vote.voter)?.operator_address}`"
+                      >{{ voter(vote.voter)?.description?.moniker }}</RouterLink
+                    >
                     <RouterLink v-else class="id" :to="`/${chain}/account/${vote.voter}`" :title="vote.voter">{{ short(vote.voter) }}</RouterLink>
                   </td>
-                  <td class="num">{{ optionOf(vote) }}</td>
+                  <td class="num" :class="toneOf(vote)">{{ optionOf(vote) }}</td>
                 </tr>
               </tbody>
             </table>
