@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare const __BUILD_VERSION__: string;
+
 // Vite injects env vars as strings whatever the .env file looks like. Declaring
 // them as number/boolean hides bugs such as `"false"` being truthy.
 interface ImportMetaEnv {

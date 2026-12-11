@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -17,9 +18,25 @@ const edition = JSON.parse(
   readFileSync(fileURLToPath(new URL(`./editions/${editionName}.json`, import.meta.url)), 'utf-8'),
 ) as { chains: string; name: string; title: string; description: string; icon: string; iconAlt: string };
 
+function getBuildVersion(): string {
+  const supplied = process.env.VITE_BUILD_VERSION?.trim();
+  if (supplied) return supplied;
+
+  try {
+    return execFileSync('git', ['describe', '--tags', '--match', 'v[0-9]*', '--always', 'HEAD'], {
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
   define: {
     'process.env': {},
+    __BUILD_VERSION__: JSON.stringify(getBuildVersion()),
   },
   plugins: [
     // The page's title, description and icon are the edition's. They are set here, before any module loads.

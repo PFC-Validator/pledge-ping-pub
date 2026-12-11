@@ -3,6 +3,7 @@ name: Build explorer image
 on:
   push:
     branches: ['**']
+    tags: ['v*']
   pull_request:
     branches: [master]
 
@@ -21,6 +22,18 @@ jobs:
         edition: [pledge, phoenix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read build version from Git
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="$(git describe --tags --match 'v[0-9]*' --always HEAD)"
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
@@ -33,21 +46,24 @@ jobs:
         env:
           EDITION: ${{ matrix.edition }}
         run: |
-          if [ "$EDITION" = phoenix ]; then
-            echo "suffix=-phoenix" >> "$GITHUB_OUTPUT"
-            echo "moving=phoenix" >> "$GITHUB_OUTPUT"
-            echo "cache=phoenix" >> "$GITHUB_OUTPUT"
-          else
-            echo "suffix=" >> "$GITHUB_OUTPUT"
-            echo "moving=latest" >> "$GITHUB_OUTPUT"
-            echo "cache=buildkit" >> "$GITHUB_OUTPUT"
-          fi
+          {
+            if [ "$EDITION" = phoenix ]; then
+              echo "suffix=-phoenix"
+              echo "moving=phoenix"
+              echo "cache=phoenix"
+            else
+              echo "suffix="
+              echo "moving=latest"
+              echo "cache=buildkit"
+            fi
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/metadata-action@v5
         id: meta
         with:
           images: ghcr.io/pfc-validator/pledge-ping-pub
           tags: |
-            type=sha,prefix=sha-,suffix=${{ steps.edition.outputs.suffix }}
+            type=sha,prefix=sha-,suffix=${{ steps.edition.outputs.suffix }},enable=${{ github.ref_type != 'tag' }}
+            type=ref,event=tag,suffix=${{ steps.edition.outputs.suffix }}
             type=raw,value=${{ steps.edition.outputs.moving }},enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
@@ -57,6 +73,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VITE_EDITION=${{ matrix.edition }}
+            VITE_BUILD_VERSION=${{ steps.version.outputs.value }}
           # Each edition keeps a build cache of its own, as the two are built at the same time.
           cache-from: type=gha,scope=${{ steps.edition.outputs.cache }}
           cache-to: type=gha,mode=max,scope=${{ steps.edition.outputs.cache }}

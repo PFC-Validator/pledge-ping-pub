@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import BrandMark from '@/components/BrandMark.vue';
 import { edition, wordmark } from '@/libs/edition';
+
+const buildVersion = __BUILD_VERSION__;
 </script>
 
 <template>
@@ -23,6 +25,6 @@ import { edition, wordmark } from '@/libs/edition';
       rel="noopener noreferrer"
       >GitHub</a
     >
-    <span>A vote is signed in Keplr. Nothing else is.</span>
+    <span v-if="buildVersion" class="mono">Build {{ buildVersion }}</span>
   </footer>
 </template>

@@ -3,7 +3,8 @@ WORKDIR /app
 # Which edition of the explorer to build, "pledge" or "phoenix". The build reads it, as it reads VITE_EDITION
 # locally; see editions/.
 ARG VITE_EDITION=pledge
-ENV VITE_EDITION=$VITE_EDITION
+ARG VITE_BUILD_VERSION
+ENV VITE_EDITION=$VITE_EDITION VITE_BUILD_VERSION=$VITE_BUILD_VERSION
 COPY package.json yarn.lock ./
 RUN yarn install --frozen-lockfile
 COPY . .

@@ -26,16 +26,18 @@ each has its own chains, wordmark and vocabulary:
 
 | Edition | `VITE_EDITION` | Site | Chains | Image tags |
 | --- | --- | --- | --- | --- |
-| Pledge (the default) | `pledge` | `ping.pledge.pfc.zone` | `chains/pledge/` | `sha-<sha>`, `latest` |
-| Terra, Phoenix-1 | `phoenix` | `ping.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix` |
+| Pledge (the default) | `pledge` | `ping.pledge.pfc.zone` | `chains/pledge/` | `sha-<sha>`, `latest`, `vX.Y.Z` |
+| Terra, Phoenix-1 | `phoenix` | `ping.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix`, `vX.Y.Z-phoenix` |
 
 The image is `ghcr.io/pfc-validator/pledge-ping-pub`; the workflow builds and
-pushes one for each edition. What else differs between them, such as the title,
-the mark and the links in the top bar, is set in `editions/<edition>.json`.
+pushes one for each edition. The footer shows the Git version used to build it.
+The title, brandmark and links in the top bar are set in `editions/<edition>.json`.
 
 ```sh
 VITE_EDITION=phoenix yarn build
-docker build --build-arg VITE_EDITION=phoenix -t phoenix-ping-pub:local .
+docker build --build-arg VITE_EDITION=phoenix \
+  --build-arg VITE_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always HEAD)" \
+  -t phoenix-ping-pub:local .
 ```
 
 ## Network configuration
