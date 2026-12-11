@@ -62,37 +62,6 @@ export function sharesOf(tally?: Counted): Counts {
 export function turnoutOf(tally?: Counted, bonded?: string | number): number | null {
   const counts = countsOf(tally);
   const staked = Number(bonded);
-  if (!staked || !Number.isFinite(staked)) return null;
+  if (!tally || !staked || !Number.isFinite(staked)) return null;
   return ((counts.yes + counts.no + counts.abstain + counts.veto) / staked) * 100;
-}
-
-export interface Thresholds {
-  quorum: number;
-  threshold: number;
-  veto: number;
-}
-
-// How a tally stands against the module's thresholds, in a line. A tally with no votes has nothing to say; while
-// the vote is open the quorum is still being collected.
-export function verdictOf(
-  tally: Counted | undefined,
-  bonded: string | number | undefined,
-  limits: Thresholds,
-  voting: boolean,
-): string | null {
-  const shares = sharesOf(tally);
-  const turnout = turnoutOf(tally, bonded);
-  if (shares.yes + shares.no + shares.abstain + shares.veto === 0 || turnout === null) return null;
-  const quorum = limits.quorum * 100;
-  const threshold = limits.threshold * 100;
-  const veto = limits.veto * 100;
-  const lead = voting ? 'As it stands, it ' : 'It ';
-  if (shares.veto > veto) return `${lead}fails: more than ${veto.toFixed(2)}% voted no with veto.`;
-  if (shares.yes <= threshold) return `${lead}fails: yes is at or below ${threshold.toFixed(2)}% of the votes cast.`;
-  if (turnout < quorum) {
-    return voting
-      ? `${lead}passes the vote, but ${quorum.toFixed(2)}% of the staked tokens must vote for it to count. ${turnout.toFixed(2)}% has.`
-      : `${lead}fell short: less than ${quorum.toFixed(2)}% of the staked tokens voted.`;
-  }
-  return `${lead}meets every threshold.`;
 }

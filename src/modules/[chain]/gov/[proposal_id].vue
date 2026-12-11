@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MdPreview } from 'md-editor-v3';
 import 'md-editor-v3/lib/preview.css';
 import { Icon } from '@/plugins/icons';
 import { useBaseStore, useFormatter, useGovStore, useStakingStore, useWalletStore, useVote } from '@/stores';
-import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, verdictOf, type Message } from '@/libs/gov';
+import { countsOf, messagesOf, sharesOf, turnoutOf, typeOf, type Message } from '@/libs/gov';
 import { duration } from '@/libs/lanes';
-import { byVoter, lobbyNamed, lobbyOf, voterOf, weightsOf } from '@/libs/floor';
+import { byVoter, lobbyNamed, lobbyOf, voterOf, weightsOf, type Option, type ValidatorVoteFilter } from '@/libs/floor';
 import { OPTION_NAMES, OPTIONS } from '@/libs/vote';
-import { ago, clock, int, pct, percent, short } from '@/libs/format';
+import { ago, clock, int, pct, short } from '@/libs/format';
 import { PageRequest, type GovProposal, type GovVote, type PaginatedProposalDeposit, type Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import VoteFloor from '@/components/VoteFloor.vue';
+import ThresholdBar from '@/components/ThresholdBar.vue';
 import { useActiveSet } from '@/composables/useActiveSet';
 import ConnectButton from '@/components/ConnectButton.vue';
 import VoteDialog from '@/components/VoteDialog.vue';
@@ -85,21 +86,27 @@ async function readList(id: string, mine: number) {
     const rest = Array.from({ length: pages - 1 }, (_, at) => (at + 1) * PAGE);
     // Whether every page meant to be read was.
     let whole = true;
+    let more = first.more;
     for (let at = 0; at < rest.length && !(wanted.size && found.size === wanted.size); at += AT_ONCE) {
       const answers = await Promise.allSettled(rest.slice(at, at + AT_ONCE).map(page));
       // Another proposal, or another lane, was opened while the pages were being read.
       if (mine !== run) return;
       for (const answer of answers) {
         if (answer.status !== 'fulfilled') whole = false;
-        else all.push(...take(answer.value).votes);
+        else {
+          const next = take(answer.value);
+          all.push(...next.votes);
+          more = next.more;
+        }
       }
       // A page that did not come is not gone back for: what was read stands, and the floor says it is not the whole.
       if (!whole) break;
       count();
+      if (!first.total && !more) break;
     }
     // Where every validator's vote was found, the list is read as far as the floor needs it, whatever is left.
     const everyone = wanted.size > 0 && found.size === wanted.size;
-    listCut.value = !whole || (!everyone && first.total > all.length) ? all.length : undefined;
+    listCut.value = !whole || (!everyone && (first.total > all.length || more)) ? all.length : undefined;
     list.value = all;
     listRead.value = true;
     listFailed.value = false;
@@ -123,32 +130,24 @@ const passed = computed(() => proposal.value?.status === 'PROPOSAL_STATUS_PASSED
 const rejected = computed(() => proposal.value?.status === 'PROPOSAL_STATUS_REJECTED');
 const statusLabel = computed(() => STATUS[proposal.value?.status || ''] || proposal.value?.status || 'Proposal');
 
-const thresholds = computed(() => ({
-  quorum: Number(gov.params.tally?.quorum || 0),
-  threshold: Number(gov.params.tally?.threshold || 0),
-  veto: Number(gov.params.tally?.veto_threshold || 0),
-}));
 const tally = computed(() => proposal.value?.final_tally_result as Record<string, string> | undefined);
+const counts = computed(() => countsOf(tally.value));
+const totalCast = computed(() => Object.values(counts.value).reduce((sum, count) => sum + count, 0));
 const shares = computed(() => sharesOf(tally.value));
-const voted = computed(() => {
-  const s = shares.value;
-  return s.yes + s.no + s.abstain + s.veto > 0;
-});
+const options = [
+  { key: 'yes', label: 'Yes' },
+  { key: 'no', label: 'No' },
+  { key: 'abstain', label: 'Abstain' },
+  { key: 'veto', label: 'No with veto' },
+] as const;
+const shareLabel = (value: number | null) => value === null ? '—' : value > 0 && value < 0.005 ? '<0.01%' : pct(value);
 const turnout = computed(() => turnoutOf(tally.value, staking.pool?.bonded_tokens));
-// The tokens cast in all, named as the lane names its staking token.
 const cast = computed(() => {
-  const counts = countsOf(tally.value);
-  const total = counts.yes + counts.no + counts.abstain + counts.veto;
   const denom = staking.params.bond_denom;
-  return total && denom ? format.formatToken({ amount: String(Math.round(total)), denom }, true, '0,0.[0]a').toUpperCase() : '';
+  return totalCast.value && denom
+    ? format.formatToken({ amount: String(Math.round(totalCast.value)), denom }, true, '0,0.[0]a').toUpperCase()
+    : '';
 });
-// A vote carrying more than the lane has bonded today was cast against a larger stake: no share of today's
-// stake can be given for it, so the amount alone is shown.
-const beyond = computed(() => turnout.value !== null && turnout.value > 100);
-const verdict = computed(() =>
-  thresholds.value.quorum ? verdictOf(tally.value, staking.pool?.bonded_tokens, thresholds.value, voting.value) : null,
-);
-
 const summary = computed(() =>
   format.multiLine(proposal.value?.summary || proposal.value?.content?.description || ''),
 );
@@ -157,7 +156,41 @@ const deposit = computed(() =>
 );
 // This chain's API names two fields the type does not carry.
 const extra = computed(() => proposal.value as (GovProposal & { expedited?: boolean; proposer?: string }) | null);
-const expedited = computed(() => !!extra.value?.expedited);
+const expedited = computed(() => !!(extra.value?.expedited ?? extra.value?.is_expedited));
+const thresholds = computed(() => {
+  const params = gov.params.tally;
+  const rate = (value?: string) => {
+    const number = Number(value);
+    return number > 0 && number <= 1 ? number * 100 : null;
+  };
+  return {
+    quorum: rate(params?.quorum),
+    yes: rate(expedited.value ? params?.expedited_threshold : params?.threshold),
+    veto: rate(params?.veto_threshold),
+  };
+});
+const checks = computed(() => {
+  const { quorum, yes, veto } = thresholds.value;
+  const participating = turnout.value !== null && turnout.value <= 100 ? turnout.value : null;
+  const decisive = totalCast.value - counts.value.abstain;
+  const support = decisive > 0 ? counts.value.yes / decisive * 100 : null;
+  const vetoShare = totalCast.value > 0 ? shares.value.veto : null;
+  return [
+    { key: 'quorum', label: 'Turnout', basis: 'of bonded stake', value: participating, target: quorum, rule: 'Quorum ≥', met: participating !== null && quorum !== null ? participating >= quorum : null },
+    { key: 'yes', label: 'Yes', basis: 'of non-abstaining power', value: support, target: yes, rule: 'Passes >', met: support !== null && yes !== null ? support > yes : null },
+    { key: 'veto', label: 'No with veto', basis: 'of voting power cast', value: vetoShare, target: veto, rule: 'Limit ≤', met: vetoShare !== null && veto !== null ? vetoShare <= veto : null },
+  ];
+});
+const tallyStatus = computed(() => {
+  if (!tally.value) return 'Tally unavailable';
+  if (!totalCast.value) return 'No votes tallied';
+  if (turnout.value !== null && turnout.value > 100) return 'Current bonded stake is below the power cast';
+  if (checks.value[0].met === false) return 'Below quorum';
+  if (checks.value[2].met === false) return 'Veto limit exceeded';
+  if (totalCast.value === counts.value.abstain) return 'All votes abstain';
+  if (checks.value[1].met === false) return 'Yes threshold unmet';
+  return checks.value.every(({ met }) => met) ? 'Meets all three thresholds' : 'Threshold check incomplete';
+});
 const proposer = computed(() => extra.value?.proposer || '');
 
 /* ---------- messages ---------- */
@@ -315,9 +348,22 @@ onUnmounted(() => vote.leave());
 // Everything on this page is read for one proposal. Opening another while this one is still loading abandons the
 // earlier read.
 let run = 0;
+const validatorFilter = ref<ValidatorVoteFilter>();
+const validatorFloor = ref<InstanceType<typeof VoteFloor> | null>(null);
+
+async function showOption(option: Option) {
+  validatorFilter.value = option;
+  validatorFloor.value?.clearSearch();
+  await nextTick();
+  const heading = document.getElementById('validator-votes-title');
+  heading?.focus({ preventScroll: true });
+  document.getElementById('validator-votes')?.scrollIntoView({ block: 'start' });
+}
 function load() {
   const mine = ++run;
   const id = props.proposal_id;
+  validatorFilter.value = undefined;
+  validatorFloor.value?.clearSearch();
   proposal.value = null;
   missing.value = false;
   deposits.value = null;
@@ -379,7 +425,7 @@ const validatorVotes = computed(() => {
 const gone = computed(() => !!proposal.value && !voting.value && listRead.value && !list.value.length);
 // The floor is shown once there is a vote to read: while the vote is open, and after it where a tally or a vote is
 // carried. A proposal still collecting its deposit has none.
-const showFloor = computed(() => !!proposal.value && (voting.value || voted.value || list.value.length > 0));
+const showFloor = computed(() => !!proposal.value && (voting.value || totalCast.value > 0 || list.value.length > 0));
 
 /* ---------- reading it again while the vote is open ---------- */
 
@@ -415,15 +461,17 @@ const voters = computed(() => deposits.value?.deposits?.length);
 
 <template>
   <div>
-    <PageHead>
-      <template #default>
-        <span class="status" :class="{ 'status--danger': rejected, 'status--idle': !voting && !passed && !rejected }">
-          <span class="led" :class="{ 'led--danger': rejected, 'led--idle': !voting && !passed && !rejected }"></span>
-          {{ proposal ? statusLabel : 'Proposal' }}
+    <PageHead class="proposal-heading">
+      <template #default>{{ proposal?.title || proposal?.content?.title || `Proposal #${proposal_id}` }}</template>
+      <template #sub>
+        <span class="proposal-status">
+          <span class="num">#{{ proposal_id }}</span>
+          <span v-if="proposal" class="status" :class="{ 'status--danger': rejected, 'status--idle': !voting && !passed && !rejected }">
+            <span class="led" :class="{ 'led--danger': rejected, 'led--idle': !voting && !passed && !rejected }"></span>{{ statusLabel }}
+          </span>
+          <span v-if="voting && proposal?.voting_end_time" :title="clock(proposal.voting_end_time)">Ends {{ ago(proposal.voting_end_time) }}</span>
         </span>
-        <span class="dim">#{{ proposal_id }}</span>
       </template>
-      <template #sub>{{ proposal?.title || proposal?.content?.title || 'Proposal' }}</template>
       <template #actions>
         <button v-if="voting && wallet.currentAddress" type="button" class="btn btn-primary" @click="openVote()">
           <Icon icon="mdi:vote-outline" class="text-base" />Vote
@@ -435,24 +483,57 @@ const voters = computed(() => deposits.value?.deposits?.length);
     </PageHead>
 
     <div v-if="showFloor" class="cols">
+      <section v-if="voting || totalCast > 0" class="panel">
+        <div class="panel-h tally-heading">
+          <h2>{{ voting ? 'Live tally' : 'Final tally' }}</h2>
+          <span v-if="cast" class="meta">{{ cast }} cast</span>
+        </div>
+        <div class="tally-layout" :class="{ 'is-closed': !voting }">
+          <div v-if="voting" class="tally-section">
+            <p class="tally-status" :class="{ 't-live': checks.every(({ met }) => met) }">{{ tallyStatus }}</p>
+            <dl class="tally-rows">
+              <div v-for="{ key, label, basis, value, target, rule, met } in checks" :key="key" class="tally-row" :data-option="key">
+                <dt>{{ label }} <small>{{ basis }}</small></dt>
+                <dd class="tally-value">{{ shareLabel(value) }}</dd>
+                <dd class="tally-plot"><ThresholdBar :value="value" :threshold="target" /></dd>
+                <dd class="tally-target" :class="{ 't-live': met === true }">
+                  {{ target === null ? 'Threshold unavailable' : `${rule} ${pct(target)}` }}
+                  <template v-if="met !== null"> · {{ met ? 'Met' : 'Unmet' }}</template>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div class="tally-section">
+            <h3>Share of votes cast</h3>
+            <dl class="tally-rows">
+              <div v-for="{ key, label } in options" :key="key" class="tally-row" :data-option="key">
+                <dt>
+                  <button v-if="listRead && !gone && (active.length || validatorVotes.size)" type="button" class="tally-voters-link"
+                    :aria-label="'Show validators who voted ' + label" aria-controls="validator-votes" @click="showOption(key)"
+                  >{{ label }}</button>
+                  <template v-else>{{ label }}</template>
+                </dt>
+                <dd class="tally-value">{{ shareLabel(totalCast > 0 ? shares[key] : null) }}</dd>
+                <dd class="tally-plot"><ThresholdBar :value="totalCast > 0 ? shares[key] : null" /></dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
       <VoteFloor
-        :validators="active"
+        ref="validatorFloor"
+        v-model:filter="validatorFilter"
+        :active="active"
+        :known="staking.validators"
         :votes="validatorVotes"
         :read="listRead"
         :failed="listFailed"
         :gone="gone"
         :cut="listCut"
-        :tally="tally"
-        :bonded="staking.pool?.bonded_tokens"
-        :thresholds="thresholds"
-        :voting="voting"
-        :beyond="beyond"
-        :cast="cast"
-        :verdict="verdict"
         :chain="chain"
       />
     </div>
-
     <div v-if="missing" class="cols">
       <section class="panel">
         <Empty icon="mdi:ballot-recount-outline" title="Proposal not returned">
@@ -484,7 +565,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
                 <span v-else class="dim">Not returned</span>
               </dd>
               <dt>Vote</dt>
-              <dd>{{ expedited ? 'Expedited' : 'Regular' }}<template v-if="thresholds.threshold"> · passes above {{ percent(thresholds.threshold) }} yes</template></dd>
+              <dd>{{ expedited ? 'Expedited' : 'Regular' }}</dd>
             </dl>
           </div>
         </section>
@@ -602,3 +683,105 @@ const voters = computed(() => deposits.value?.deposits?.length);
     </div>
   </div>
 </template>
+
+<style scoped>
+.proposal-heading :deep(h1) {
+  font-size: var(--fs-28);
+  overflow-wrap: anywhere;
+  max-width: 46ch;
+}
+.proposal-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+}
+.tally-heading {
+  flex-wrap: wrap;
+}
+.tally-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.tally-layout.is-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tally-section {
+  min-width: 0;
+  padding: 14px;
+}
+.tally-section + .tally-section {
+  border-left: 1px solid var(--hairline);
+}
+.tally-section h3,
+.tally-status {
+  font-size: var(--fs-16);
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+.tally-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 5px 12px;
+  padding: 7px 0;
+}
+.tally-row + .tally-row {
+  border-top: 1px solid var(--hairline);
+}
+.tally-row dt {
+  font-weight: 600;
+}
+.tally-row dt small,
+.tally-target {
+  color: hsl(var(--text-2));
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.tally-value {
+  text-align: right;
+  font: 600 var(--fs-16) / 1.3 var(--mono);
+}
+.tally-target {
+  grid-column: 1 / -1;
+}
+.tally-target.t-live {
+  color: hsl(var(--live-text));
+}
+.tally-plot {
+  grid-column: 1 / -1;
+  padding-block: 3px;
+}
+[data-option='quorum'] {
+  --bar-color: var(--info);
+}
+[data-option='yes'] {
+  --bar-color: var(--t-yes);
+}
+[data-option='no'] {
+  --bar-color: var(--t-no);
+}
+[data-option='abstain'] {
+  --bar-color: var(--t-abstain);
+}
+[data-option='veto'] {
+  --bar-color: var(--t-veto);
+}
+.tally-voters-link {
+  color: hsl(var(--link));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .proposal-heading :deep(h1) {
+    font-size: var(--fs-20);
+  }
+  .tally-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tally-section + .tally-section {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
+  }
+}
+</style>
