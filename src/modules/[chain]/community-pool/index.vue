@@ -19,23 +19,26 @@ const worth = useWorth();
 
 // What the distribution module holds for governance to spend, or null until it has answered.
 const pool = ref<Coin[] | null>(null);
-const poolWorth = computed(() => worth.of(pool.value || undefined));
-worth.track(() => pool.value || undefined);
+const failed = ref(false);
+let run = 0;
 
 async function load() {
-  const chain = props.chain;
+  const mine = ++run;
   pool.value = null;
+  failed.value = false;
   const rpc = blockchain.rpc;
   if (!rpc) return;
   const held = await rpc.getDistributionCommunityPool().catch(() => null);
-  // Another chain, or another endpoint, was opened while the pool was being read.
-  if (chain !== props.chain || rpc !== blockchain.rpc) return;
-  pool.value = held?.pool || [];
+  if (mine !== run) return;
+  if (held?.pool) pool.value = held.pool;
+  else failed.value = true;
 }
-watch(() => [props.chain, blockchain.rpc], load, { immediate: true });
 
 // The distribution module names coins it holds nothing of; they are left out.
 const coins = computed(() => (pool.value || []).filter((coin) => Number(coin.amount) > 0));
+const poolWorth = computed(() => worth.of(coins.value));
+worth.track(() => coins.value);
+watch(() => [props.chain, blockchain.rpc], load, { immediate: true });
 // The share of every fee and reward the chain distributes that is paid into the pool.
 const tax = computed(() => Number(distribution.params?.community_tax));
 </script>
@@ -56,10 +59,10 @@ const tax = computed(() => Number(distribution.params?.community_tax));
       :sub="`What the distribution module of this ${edition.noun} holds for governance to spend.`"
     />
 
-    <dl class="readout">
+    <dl class="readout pool-readout">
       <div>
         <dt>Coins</dt>
-        <dd class="lead">{{ pool ? int(coins.length) : '…' }}</dd>
+        <dd class="lead">{{ pool ? int(coins.length) : failed ? '—' : '…' }}</dd>
       </div>
       <div>
         <dt>Community tax</dt>
@@ -71,11 +74,11 @@ const tax = computed(() => Number(distribution.params?.community_tax));
       </div>
       <!-- The chain's own count comes first; what the market makes of it follows. -->
       <div v-if="market.priced && poolWorth">
-        <dt>Value</dt>
+        <dt>Priced holdings</dt>
         <dd class="lead">
           <template v-if="poolWorth.usd">≈ {{ dollars(poolWorth.usd) }}</template>
           <span v-else class="dim">—</span>
-          <small v-if="poolWorth.unpriced">{{ poolWorth.unpriced }} not priced</small>
+          <small v-if="poolWorth.unpriced" class="pricing-coverage">{{ poolWorth.unpriced }} unpriced</small>
         </dd>
       </div>
     </dl>
@@ -83,19 +86,27 @@ const tax = computed(() => Number(distribution.params?.community_tax));
     <div class="cols">
       <section class="panel">
         <div class="panel-h">
-          <h2>Held</h2>
-          <span class="meta">{{ pool ? `${int(coins.length)} coin${coins.length === 1 ? '' : 's'}` : 'Reading…' }}</span>
+          <h2>Holdings</h2>
+          <span class="meta">{{ pool ? `${int(coins.length)} coin${coins.length === 1 ? '' : 's'}` : failed ? 'Unavailable' : 'Reading…' }}</span>
         </div>
-        <Empty v-if="pool !== null && !coins.length" icon="mdi:hand-coin-outline" title="Nothing is held">
+        <Empty v-if="failed" icon="mdi:hand-coin-outline" title="Community pool unavailable">
+          The endpoint did not return holdings.
+          <template #action><button class="btn" type="button" @click="load">Try again</button></template>
+        </Empty>
+        <Empty v-else-if="pool !== null && !coins.length" icon="mdi:hand-coin-outline" title="Nothing is held">
           The distribution module of this {{ edition.noun }} holds nothing in its community pool.
         </Empty>
-        <CoinLines
-          v-else-if="coins.length"
-          class="list--bleed-c"
-          :coins="coins"
-          :total="poolWorth"
-          :to="(denom: string) => `/${chain}/assets/${encodeURIComponent(denom)}`"
-        />
+        <template v-else-if="coins.length">
+          <p v-if="poolWorth?.usd" class="holdings-scale">
+            <span class="num">0–100%</span> of priced holdings in USD. Balances are shown in their own tokens.
+          </p>
+          <CoinLines
+            :coins="coins"
+            :total="poolWorth"
+            :to="(denom: string) => `/${chain}/assets/${encodeURIComponent(denom)}`"
+            compare-value
+          />
+        </template>
         <div v-else class="panel-b"><p class="muted">Reading the community pool…</p></div>
         <div class="panel-f">
           <span>
@@ -107,3 +118,22 @@ const tax = computed(() => Number(distribution.params?.community_tax));
     </div>
   </div>
 </template>
+
+<style scoped>
+.pricing-coverage {
+  display: block;
+  margin-left: 0;
+}
+@media (max-width: 640px) {
+  .pool-readout > :nth-child(3):last-child {
+    grid-column: 1 / -1;
+  }
+}
+.holdings-scale {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+  color: hsl(var(--text-2));
+  font-size: var(--fs-12);
+}
+</style>

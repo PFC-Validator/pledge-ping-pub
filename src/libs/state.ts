@@ -263,6 +263,9 @@ const PLAN: Shape = {
   4: ['info', 'text'],
   5: ['upgraded_client_state', { oneOf: {} }],
 };
+export const UPGRADE = {
+  plan: query('/cosmos.upgrade.v1beta1.Query/CurrentPlan', {}, { 1: ['plan', PLAN] }),
+};
 const CHANGE: Shape = { 1: ['subspace', 'text'], 2: ['key', 'text'], 3: ['value', 'text'] };
 const RANGE: Shape = { 1: ['min', 'dec'], 2: ['max', 'dec'] };
 // Who may instantiate a code, by the number the chain gives it, which is the module's older numbering: 1 is nobody, 3

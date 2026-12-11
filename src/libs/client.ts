@@ -16,7 +16,7 @@ import { PageRequest, type Block, type Channel, type Coin, type NodeInfo, type T
 import type { GovParams } from '@/types/gov';
 import { byPower, type NodeClient, type NodeTx, type Relay, type ValidatorSet } from '@/libs/node';
 import { read, write } from '@/libs/proto';
-import { AUTH, BANK, DISTRIBUTION, GOV, IBC, MINT, PARAMS, SLASHING, STAKING, type Query } from '@/libs/state';
+import { AUTH, BANK, DISTRIBUTION, GOV, IBC, MINT, PARAMS, SLASHING, STAKING, UPGRADE, type Query } from '@/libs/state';
 import { carried, readTx, stamped } from '@/libs/transaction';
 import semver from 'semver';
 
@@ -48,6 +48,8 @@ function conditions(search: string, params: Record<string, unknown>): string {
     .map((term) => Object.entries(params || {}).reduce((written, [name, value]) => written.replaceAll(`{${name}}`, String(value)), term))
     .join(' AND ');
 }
+
+type UpgradePlanResponse = { plan?: { name: string; height: string } | null };
 
 // The sets of governance parameters at their empty values, for the sets an answer does not name. An API's answer
 // names all three, a node's only the one asked for.
@@ -205,6 +207,11 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
       this.request(this.registry.distribution_validator_slashes, {
         validator_address,
       })
+    );
+  }
+  async getUpgradePlan() {
+    return this.state<UpgradePlanResponse>(UPGRADE.plan, {}, () =>
+      this.request<UpgradePlanResponse>({ url: '/cosmos/upgrade/v1beta1/current_plan', adapter }, {}),
     );
   }
   // Slashing

@@ -1,12 +1,9 @@
 import { operatorAddressToAccount } from '@/libs/address';
 import type { GovVote, Validator } from '@/types';
 
-// The lobbies of a proposal: the four options a vote names, and the bench of the validators that have not voted.
-// A proposal page stands every validator of the active set in one of them (`VoteFloor`), where the set's size
-// does not decide how much room a lobby has.
-
 export type Option = 'yes' | 'no' | 'abstain' | 'veto';
 export type Lobby = Option | 'none';
+export type ValidatorVoteFilter = 'cast' | Lobby;
 
 export const LOBBIES: { key: Lobby; name: string }[] = [
   { key: 'yes', name: 'Yes' },
@@ -82,67 +79,16 @@ export function byVoter(validators: Validator[]): (voter?: string) => Validator 
   return (voter) => (voter ? table.get(voter) : undefined);
 }
 
-export interface Seat {
-  validator: Validator;
-  // Where it stands, and how its vote is split where it split it. Both say "none" and null until it has voted.
-  lobby: Lobby;
-  weights: Weights | null;
-  // Its share of the active set's voting power, and its place in the set, the most powerful first.
-  share: number;
-  rank: number;
-}
-
-// The active set, the most powerful first, each validator with the lobby it stands in for a proposal.
-export function seatsOf(validators: Validator[], votes: Map<string, GovVote>): Seat[] {
-  const total = validators.reduce((sum, v) => sum + Number(v.tokens || 0), 0);
-  return validators.map((validator, at) => {
-    const account = voterOf(validator);
-    // A vote of an option the floor does not know stands for nothing, as one that was not cast does.
-    const weights = account ? weightsOf(votes.get(account)) : {};
-    const voted = Object.keys(weights).length > 0;
+// Match each validator to the voting account derived from its operator address.
+export function seatsOf(validators: Validator[], votes: Map<string, GovVote>) {
+  const total = validators.reduce((sum, validator) => sum + Number(validator.tokens || 0), 0);
+  return validators.map((validator) => {
+    const vote = votes.get(voterOf(validator));
     return {
       validator,
-      lobby: voted ? lobbyOf(weights) : 'none',
-      weights: voted ? weights : null,
+      recorded: !!vote,
+      weights: weightsOf(vote),
       share: total ? Number(validator.tokens || 0) / total : 0,
-      rank: at + 1,
     };
   });
-}
-
-// How wide each lobby is, of a floor `width` wide. A lobby with a few validators must still be wide enough to be
-// read, so each has a fixed share of the width and a share by how many validators stand in it, and none is narrower
-// than `least`. Where that cannot be held, the lobbies cannot stand side by side at this width, and null is
-// returned: they are then laid out one under another.
-export function lobbyWidths(
-  counts: Record<Lobby, number>,
-  keys: Lobby[],
-  width: number,
-  least: number,
-): Record<Lobby, number> | null {
-  if (!(width >= keys.length * least)) return null;
-  const total = keys.reduce((sum, key) => sum + counts[key], 0);
-  const wide = {} as Record<Lobby, number>;
-  let raised = 0;
-  let above = 0;
-  for (const key of keys) {
-    // Where no validator stands anywhere, the share by count is shared out as the fixed one is.
-    const byCount = total ? (0.5 * width * counts[key]) / total : (0.5 * width) / keys.length;
-    const want = (0.5 / keys.length) * width + byCount;
-    if (want < least) raised += least - want;
-    else above += want - least;
-    wide[key] = want;
-  }
-  // The lobbies under the least are raised to it, and each of the others gives up its share of what that takes.
-  const share = 1 - raised / above;
-  for (const key of keys) wide[key] = wide[key] < least ? least : least + (wide[key] - least) * (above ? share : 1);
-  return wide;
-}
-
-// How many of a lobby's validators are named under its badges, the most powerful first. The rest are counted.
-export function namedIn(count: number, width: number): number {
-  // A name takes about the width of eleven letters of its size, and three lines of them are given.
-  const room = 3 + Math.max(0, Math.floor(width / 84));
-  // Where two or fewer would be left out, all are named.
-  return count <= room + 2 ? count : Math.min(room, count);
 }
