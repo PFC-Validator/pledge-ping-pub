@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { avatarOf } from '@/libs/avatars';
+import { avatarOf, discardAvatar } from '@/libs/avatars';
 import { byConsensus, monogram } from '@/libs/validators';
 import { useBlockchain, useStakingStore } from '@/stores';
 import type { Validator } from '@/types';
@@ -36,7 +36,14 @@ const link = computed(() => {
 
 <template>
   <span class="who">
-    <img v-if="logo" class="mg mg--img" :class="{ 'mg--lg': lg }" :src="logo" alt="" />
+    <img
+      v-if="logo"
+      class="mg mg--img"
+      :class="{ 'mg--lg': lg }"
+      :src="logo"
+      alt=""
+      @error="discardAvatar(validator?.description?.identity, $event)"
+    />
     <span v-else class="mg" :class="{ 'mg--lg': lg }">{{ monogram(name) }}</span>
     <span class="who-text">
       <RouterLink v-if="link" class="who-name" :to="link">{{ name }}</RouterLink>

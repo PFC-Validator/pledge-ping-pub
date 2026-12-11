@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, reactive, ref, shallowRef, watch } from 'vue';
-import { avatarOf } from '@/libs/avatars';
+import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, shallowRef, watch } from 'vue';
+import { avatarOf, discardAvatar } from '@/libs/avatars';
 import { monogram } from '@/libs/validators';
 import { countsOf, sharesOf, turnoutOf, type Counts, type Thresholds } from '@/libs/gov';
 import { LOBBIES, lobbyWidths, namedIn, seatsOf, type Lobby, type Option, type Seat } from '@/libs/floor';
@@ -201,12 +201,7 @@ function optionText(seat: Seat): string {
 
 /* ---------- names and logos ---------- */
 
-// Logos that would not load, which get the initials instead of a blank badge.
-const broken = reactive(new Set<string>());
-const logo = (seat: Seat) => {
-  const path = avatarOf(seat.validator.description?.identity);
-  return path && !broken.has(path) ? path : '';
-};
+const logo = (seat: Seat) => avatarOf(seat.validator.description?.identity);
 const link = (seat: Seat) => `/${props.chain}/staking/${seat.validator.operator_address}`;
 
 /* ---------- the tally against the bonded stake ---------- */
@@ -441,7 +436,13 @@ const lit = ref<Lobby | null>(null);
               @blur="held = null"
             >
               <span class="floor-face">
-                <img v-if="logo(seat)" class="floor-logo" :src="logo(seat)" alt="" @error="broken.add(logo(seat))" />
+                <img
+                  v-if="logo(seat)"
+                  class="floor-logo"
+                  :src="logo(seat)"
+                  alt=""
+                  @error="discardAvatar(seat.validator.description?.identity, $event)"
+                />
                 <span v-else class="floor-mark">{{ monogram(seat.validator.description?.moniker) }}</span>
               </span>
             </a>
@@ -519,7 +520,13 @@ const lit = ref<Lobby | null>(null);
     <div v-if="held" ref="card" class="floor-card" :style="cardAt" role="tooltip">
       <span class="floor-seat" :style="{ '--d': '26px', '--ring': ring(held.seat) }"
         ><span class="floor-face">
-          <img v-if="logo(held.seat)" class="floor-logo" :src="logo(held.seat)" alt="" />
+          <img
+            v-if="logo(held.seat)"
+            class="floor-logo"
+            :src="logo(held.seat)"
+            alt=""
+            @error="discardAvatar(held.seat.validator.description?.identity, $event)"
+          />
           <span v-else class="floor-mark">{{ monogram(held.seat.validator.description?.moniker) }}</span> </span
       ></span>
       <span class="floor-card-text">

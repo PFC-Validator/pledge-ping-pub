@@ -62,6 +62,22 @@ export default defineConfig({
       '@chains': fileURLToPath(new URL(`./chains/${edition.chains}`, import.meta.url)),
     },
   },
+  server: {
+    proxy: {
+      '^/validator-avatar/[a-fA-F0-9]{16,40}$': {
+        target: 'https://keybase.io',
+        changeOrigin: true,
+        rewrite: (path) =>
+          path.replace('/validator-avatar/', '/_/api/1.0/user/lookup.json?fields=pictures&key_suffix='),
+        configure: (proxy) => {
+          proxy.on('proxyReq', (request) => {
+            request.removeHeader('cookie');
+            request.removeHeader('authorization');
+          });
+        },
+      },
+    },
+  },
   optimizeDeps: {
     entries: ['./src/**/*.vue'],
   },

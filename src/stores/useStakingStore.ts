@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
 import { useBlockchain } from './useBlockchain';
 
-import { get } from '@/libs/http';
 import type { StakingParam, StakingPool, Validator } from '@/types';
 import { CosmosRestClient } from '@/libs/client';
 import {
@@ -55,9 +54,6 @@ export const useStakingStore = defineStore('stakingStore', {
       this.fetchPool();
       this.fetchAcitveValdiators();
       return await this.fetchParams();
-    },
-    async keybase(identity: string) {
-      return get(`https://keybase.io/_/api/1.0/user/lookup.json?key_suffix=${identity}&fields=pictures`);
     },
     async fetchParams() {
       const client = this.blockchain.rpc;

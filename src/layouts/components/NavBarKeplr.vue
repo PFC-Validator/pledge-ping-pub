@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBlockchain, useWalletStore } from '@/stores';
 import { useKeplr } from '@/stores/useKeplr';
 import { useLanes } from '@/stores/useLanes';

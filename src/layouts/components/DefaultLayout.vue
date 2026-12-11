@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import dayjs from 'dayjs';
 

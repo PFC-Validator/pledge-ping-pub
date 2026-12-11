@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useRouter } from 'vue-router';
 import { int, short } from '@/libs/format';
 import { useWasmStore } from './WasmStore';

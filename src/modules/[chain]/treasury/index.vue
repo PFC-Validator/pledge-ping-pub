@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBlockchain } from '@/stores';
 import { int, pct } from '@/libs/format';
 import { tintOf, worth } from '@/libs/tokens';

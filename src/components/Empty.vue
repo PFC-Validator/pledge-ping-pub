@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 
 // The state of a panel that has nothing to show: why, in a line, and what can be done instead.
 defineProps<{

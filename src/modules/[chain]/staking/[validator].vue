@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { parseCoins } from '@cosmjs/stargate';
 import { fromBase64 } from '@cosmjs/encoding';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useBaseStore, useBlockchain, useBookmarks, useFormatter, useNotice, useStakingStore, useWalletStore } from '@/stores';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useCopy } from '@/composables/useCopy';
@@ -10,7 +10,7 @@ import { useWorth } from '@/composables/useWorth';
 import { stringToUint8Array, uint8ArrayToString } from '@/libs/utils';
 import { consensusPubkeyToHexAddress, operatorAddressToAccount, pubKeyToValcons } from '@/libs/address';
 import { consensusAddress, monogram } from '@/libs/validators';
-import { avatarOf } from '@/libs/avatars';
+import { avatarOf, discardAvatar } from '@/libs/avatars';
 import { ago, clock, int, percent, short, span } from '@/libs/format';
 import { rowOfResponse } from '@/libs/tx';
 import { isCommit } from '@/libs/misc';
@@ -314,7 +314,13 @@ const details = computed(() => v.value?.description?.details?.trim() || '');
   <div>
     <PageHead>
       <template #default>
-        <img v-if="logo" class="mg mg--img mg--lg" :src="logo" alt="" />
+        <img
+          v-if="logo"
+          class="mg mg--img mg--lg"
+          :src="logo"
+          alt=""
+          @error="discardAvatar(v?.description?.identity, $event)"
+        />
         <span v-else class="mg mg--lg">{{ monogram(v?.description?.moniker) }}</span>
         <span class="status" :class="{ 'status--danger': v?.jailed, 'status--idle': v && !isActive }">
           <span class="led" :class="{ 'led--danger': v?.jailed, 'led--idle': v && !isActive }"></span>

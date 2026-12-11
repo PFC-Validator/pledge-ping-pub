@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router';
 import { useBaseStore, useBlockchain, useWalletStore, useStorageStore } from '@/stores';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { ref, computed } from 'vue';
 
 const route = useRoute();

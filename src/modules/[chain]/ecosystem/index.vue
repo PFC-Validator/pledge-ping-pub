@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { int } from '@/libs/format';
 import { kindsOf, projects } from '@/data/ecosystem';
 import PageHead from '@/components/PageHead.vue';

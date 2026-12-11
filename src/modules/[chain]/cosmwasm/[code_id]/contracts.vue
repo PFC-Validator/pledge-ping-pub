@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useCopy } from '@/composables/useCopy';
 import { int } from '@/libs/format';
 import { PageRequest } from '@/types';

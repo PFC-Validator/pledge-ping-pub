@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Icon } from '@/plugins/icons';
 import { useQRCode } from '@vueuse/integrations/useQRCode';
 import { useBlockchain, useBookmarks, useMarket, useNotice, useStakingStore, useTokens, useWalletStore } from '@/stores';
 import { operatorAddressToAccount } from '@/libs/address';
