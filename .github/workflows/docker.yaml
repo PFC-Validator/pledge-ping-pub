@@ -34,7 +34,21 @@ jobs:
             version="$(git describe --tags --match 'v[0-9]*' --always HEAD)"
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Select the BuildKit image
+        id: builder
+        shell: bash
+        run: |
+          image=moby/buildkit:buildx-stable-1
+          if timeout 15s docker buildx imagetools inspect "mirror.gcr.io/$image" >/dev/null 2>&1; then
+            image="mirror.gcr.io/$image"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=${{ steps.builder.outputs.image }}
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with:
