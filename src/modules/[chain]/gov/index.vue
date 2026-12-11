@@ -8,6 +8,7 @@ import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import TallyBar from '@/components/TallyBar.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -57,7 +58,7 @@ const expedited = computed(() => span(params.value.voting?.expedited_voting_peri
 
 // The module's rules in a line, from what the lane carries.
 const sub = computed(() => {
-  if (!votingPeriod.value.value || !deposit.value) return 'Proposals as this lane carries them, in vote and finished.';
+  if (!votingPeriod.value.value || !deposit.value) return `Proposals as this ${edition.noun} carries them, in vote and finished.`;
   const text = `A regular vote lasts ${votingPeriod.value.value} ${votingPeriod.value.unit} and needs ${deposit.value} to reach the ballot.`;
   return expedited.value.value ? `${text} An expedited vote lasts ${expedited.value.value} ${expedited.value.unit}.` : text;
 });
@@ -118,8 +119,8 @@ const option = (p: (typeof rows.value)[number]) => LABEL[tab.value];
         </div>
 
         <Empty v-if="!rows.length" icon="mdi:vote-outline" :title="list ? `No ${LABEL[tab].toLowerCase()} proposals` : 'Proposals not returned'">
-          <template v-if="list">No proposal on this lane is in that state.</template>
-          <template v-else>This lane’s API has not returned the proposals. Its figures may be stale or missing until it answers.</template>
+          <template v-if="list">No proposal on this {{ edition.noun }} is in that state.</template>
+          <template v-else>This {{ edition.noun }}’s nodes and its API have not returned the proposals. Its figures may be stale or missing until one of them does.</template>
         </Empty>
 
         <div v-else class="tscroll">

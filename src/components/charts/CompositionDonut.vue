@@ -5,6 +5,7 @@ import TokenFace from '@/components/TokenFace.vue';
 import { pct } from '@/libs/format';
 import { figure, tintOf, worth } from '@/libs/tokens';
 import type { Slice } from '@/composables/useHoldings';
+import { edition } from '@/libs/edition';
 
 // What an address holds, counted in each token, as a ring: one colour for each token, the same wherever that
 // token is shown, and the largest few named beside it.
@@ -112,6 +113,6 @@ const label = computed(
   <div v-else class="empty">
     <Icon icon="mdi:chart-donut" class="text-xl dim" />
     <div class="empty-title">Nothing to show by value</div>
-    <p>No pool on this lane trades what is held for the staking token, so nothing can be valued.</p>
+    <p>No pool on this {{ edition.noun }} trades what is held for the staking token, so nothing can be valued.</p>
   </div>
 </template>

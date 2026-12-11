@@ -7,6 +7,7 @@ import { useWasmStore } from './WasmStore';
 import type { PaginabledCodeInfos } from './types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -19,6 +20,11 @@ const reading = ref(true);
 const keys = ref<string[]>(['']);
 const page = ref(0);
 const nextKey = computed(() => codes.value?.pagination?.next_key || '');
+// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and is
+// said so.
+const sub = edition.rehearsal
+  ? 'Code stored on the lane. Permissions and contract state are carried from the fork.'
+  : 'Code stored on the chain, with the permission each was stored under.';
 
 async function pageload(p: number) {
   reading.value = true;
@@ -96,13 +102,13 @@ const recent = computed<string[]>(() => {
 
 <template>
   <div>
-    <PageHead page="CosmWasm" sub="Code stored on the lane. Permissions and contract state are carried from the fork." />
+    <PageHead page="CosmWasm" :sub="sub" />
 
     <div class="cols">
       <section class="panel">
         <div class="panel-h"><h2>Code</h2><span class="meta">{{ rows.length ? `page ${page + 1} · ${rows.length} codes` : '' }}</span></div>
         <Empty v-if="!reading && !rows.length" icon="mdi:code-braces" title="No code returned">
-          This lane’s API has not returned the code it stores. Nothing here is live until it answers.
+          This {{ edition.noun }}’s API has not returned the code it stores. Nothing here is live until it answers.
         </Empty>
         <div v-else-if="rows.length" class="tscroll">
           <table class="tbl">
@@ -158,7 +164,7 @@ const recent = computed<string[]>(() => {
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>Recent contracts</h2><span class="meta">on this lane, kept by this browser</span></div>
+        <div class="panel-h"><h2>Recent contracts</h2><span class="meta">on this {{ edition.noun }}, kept by this browser</span></div>
         <Empty v-if="!recent.length" icon="mdi:history" title="None opened yet" />
         <ul v-else class="list">
           <li v-for="item in recent" :key="item" class="li">

@@ -6,6 +6,7 @@ import { useLanes } from '@/stores/useLanes';
 import { laneLed, laneStatus } from '@/libs/lanes';
 import { useLaneContext } from '@/composables/useLaneContext';
 import { usePopover } from '@/composables/usePopover';
+import { edition } from '@/libs/edition';
 
 const blockchain = useBlockchain();
 const lanes = useLanes();
@@ -19,7 +20,13 @@ const swatch = (tint: string) => ({ '--sw': `hsl(var(--lane-${tint}))` });
 </script>
 
 <template>
+  <!-- An edition of one chain has nothing to switch between: the plate names it and is not a control. -->
+  <span v-if="!edition.lineage" class="laneplate laneplate--all laneplate--still" :title="blockchain.current?.chainId">
+    {{ blockchain.current?.prettyName || blockchain.chainName }}<span>· {{ blockchain.current?.chainId }}</span>
+  </span>
+
   <button
+    v-else
     ref="anchor"
     type="button"
     class="laneplate"
@@ -38,7 +45,7 @@ const swatch = (tint: string) => ({ '--sw': `hsl(var(--lane-${tint}))` });
   <div v-if="open" ref="panel" class="pop" :style="place">
     <div class="pop-h">
       <div class="pop-title">Lanes</div>
-      <div class="pop-sub">Three rehearsals of one chain, each read from its own API.</div>
+      <div class="pop-sub">Three rehearsals of one chain, each read from its own node.</div>
     </div>
     <div class="pop-list">
       <RouterLink

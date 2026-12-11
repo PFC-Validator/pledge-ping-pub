@@ -14,6 +14,7 @@ import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import TxTable from '@/components/TxTable.vue';
 import JsonTree from '@/components/JsonTree.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -29,7 +30,12 @@ const balances = ref<{ balances: Coin[]; pagination?: Pagination } | null>(null)
 const txRows = ref<TxRow[]>([]);
 const txPage = ref<Pagination | undefined>();
 const models = ref<{ key: string; value: string }[]>([]);
-const statePage = ref<Pagination | undefined>();
+// The state is asked for a page at a time, each with the key the page before returned: the API counts none of it
+// and takes no offset to it. So which page is on show is kept here, with the keys of those reached before and
+// the key to the one after.
+const statePage = ref(0);
+const stateKeys = ref<string[]>(['']);
+const stateNext = ref('');
 const reading = ref(true);
 
 // The query sent to the contract, and what came back.
@@ -40,6 +46,7 @@ const querying = ref(false);
 
 const txRequest = new PageRequest();
 const stateRequest = new PageRequest();
+stateRequest.count_total = false;
 
 // The lane and the contract a read was asked for. Another lane, or another contract, opened while it was out
 // leaves what answered unread.
@@ -91,20 +98,25 @@ function loadTxs(p: number) {
     });
 }
 
-function loadState(p: number) {
+// Forward is a page whose key was kept when it was first reached; back is one already loaded.
+function loadState(to: number) {
+  if (!contract.value || to < 0) return;
+  if (to > statePage.value && !stateNext.value) return;
+  if (stateKeys.value.length <= to) stateKeys.value = [...stateKeys.value.slice(0, statePage.value + 1), stateNext.value];
   const key = opened();
-  stateRequest.setPage(p);
+  stateRequest.key = stateKeys.value[to];
+  statePage.value = to;
+  stateNext.value = '';
   wasmStore.wasmClient
     .getWasmContractStates(contract.value, stateRequest)
     .then((x: PaginabledContractStates) => {
       if (key !== opened()) return;
       models.value = x.models || [];
-      statePage.value = x.pagination;
+      stateNext.value = x.pagination?.next_key || '';
     })
     .catch(() => {
       if (key !== opened()) return;
       models.value = [];
-      statePage.value = undefined;
     });
 }
 
@@ -164,7 +176,9 @@ watch(
     txRows.value = [];
     txPage.value = undefined;
     models.value = [];
-    statePage.value = undefined;
+    statePage.value = 0;
+    stateKeys.value = [''];
+    stateNext.value = '';
     result.value = null;
     queries.value = [];
     query.value = '';
@@ -172,7 +186,7 @@ watch(
     remember();
     void loadInfo();
     loadTxs(1);
-    loadState(1);
+    loadState(0);
   },
   { immediate: true },
 );
@@ -181,7 +195,7 @@ watch(
 
 <template>
   <div>
-    <PageHead page="CosmWasm" :sub="contract ? `The contract at ${contract} on this lane.` : 'No contract was named.'">
+    <PageHead page="CosmWasm" :sub="contract ? `The contract at ${contract} on this ${edition.noun}.` : 'No contract was named.'">
       <template #actions>
         <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
         <RouterLink v-if="contract" class="btn" :to="`/${chain}/account/${contract}`">Account</RouterLink>
@@ -241,7 +255,7 @@ watch(
         <section class="panel">
           <div class="panel-h"><h2>Transactions</h2><span class="meta">{{ txRows.length ? int(txPage?.total || txRows.length) : 0 }} executions</span></div>
           <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" title="No execution returned">
-            This lane’s API has returned no transaction that executed this contract.
+            This {{ edition.noun }}’s API has returned no transaction that executed this contract.
           </Empty>
           <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
           <PaginationBar v-if="txPage?.total && Number(txPage.total) > txRequest.limit" :total="txPage.total" :limit="txRequest.limit" :callback="loadTxs" />
@@ -267,8 +281,8 @@ watch(
             <div v-if="resultError" class="banner" role="status">
               <span class="led led--warn"></span>
               <div class="banner-body">
-                <strong>The lane’s node could not answer the query.</strong>
-                <p>It changes nothing on the lane. The node’s own words are below.</p>
+                <strong>The {{ edition.noun }}’s node could not answer the query.</strong>
+                <p>It changes nothing on the {{ edition.noun }}. The node’s own words are below.</p>
               </div>
             </div>
             <JsonTree :data="result" :deep="2" />
@@ -276,7 +290,10 @@ watch(
         </section>
 
         <section class="panel">
-          <div class="panel-h"><h2>State</h2><span class="meta">{{ models.length ? int(statePage?.total || models.length) : 0 }} entries</span></div>
+          <div class="panel-h">
+            <h2>State</h2>
+            <span class="meta">{{ models.length ? `${int(models.length)} on this page` : '' }}</span>
+          </div>
           <Empty v-if="!models.length" icon="mdi:database-outline" title="No state returned" />
           <div v-else class="tscroll">
             <table class="tbl">
@@ -294,7 +311,18 @@ watch(
               </tbody>
             </table>
           </div>
-          <PaginationBar v-if="statePage?.total && Number(statePage.total) > stateRequest.limit" :total="statePage.total" :limit="stateRequest.limit" :callback="loadState" />
+          <!-- The API counts none of the state, so the pages are turned one at a time. -->
+          <div v-if="models.length && (statePage > 0 || stateNext)" class="panel-f">
+            <span>Page {{ int(statePage + 1) }}<template v-if="!stateNext"> · the last</template></span>
+            <span class="inline-flex gap-1">
+              <button type="button" class="btn btn-sm" :disabled="statePage === 0" @click="loadState(statePage - 1)">
+                <Icon icon="mdi:chevron-left" class="text-base" />Previous
+              </button>
+              <button type="button" class="btn btn-sm" :disabled="!stateNext" @click="loadState(statePage + 1)">
+                Next<Icon icon="mdi:chevron-right" class="text-base" />
+              </button>
+            </span>
+          </div>
         </section>
       </div>
     </template>

@@ -1,0 +1,16 @@
+{
+  "edition": "phoenix",
+  "chains": "phoenix",
+  "name": "Terra",
+  "title": "Terra Explorer",
+  "description": "Read-only explorer for Terra's Phoenix network.",
+  "icon": "/luna.svg",
+  "iconAlt": "Terra",
+  "mark": "/luna.svg",
+  "brand": "Terra",
+  "noun": "chain",
+  "lineage": false,
+  "sharedChainId": false,
+  "rehearsal": false,
+  "sites": []
+}

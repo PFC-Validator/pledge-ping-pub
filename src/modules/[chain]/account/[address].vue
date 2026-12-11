@@ -2,12 +2,14 @@
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useQRCode } from '@vueuse/integrations/useQRCode';
-import { useBlockchain, useStakingStore, useTokens, useWalletStore } from '@/stores';
+import { useBlockchain, useBookmarks, useMarket, useNotice, useStakingStore, useTokens, useWalletStore } from '@/stores';
 import { operatorAddressToAccount } from '@/libs/address';
+import { couldBeContract } from '@/libs/contracts';
+import { addressLabel, moduleOf, moduleName } from '@/libs/labels';
 import { byOperator } from '@/libs/validators';
 import { rowOfResponse } from '@/libs/tx';
 import { ago, amount, clock, int } from '@/libs/format';
-import { figure as quantity, worth, type Pool } from '@/libs/tokens';
+import { dollars, figure as quantity, worth, type Pool } from '@/libs/tokens';
 import { useCopy } from '@/composables/useCopy';
 import { useHoldings } from '@/composables/useHoldings';
 import { isOfacSanctionedEvm } from '@/libs/ofac';
@@ -21,6 +23,7 @@ import { DEFAULT_VERSION, WasmRestClient } from '@/modules/[chain]/cosmwasm/Wasm
 import type { TokenInfo } from '@/stores/useTokens';
 import { PageRequest } from '@/types';
 import type { AuthAccount, Delegation, DelegatorRewards, TxResponse, UnbondingResponses } from '@/types';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['address', 'chain']);
 
@@ -29,6 +32,9 @@ const staking = useStakingStore();
 const wallet = useWalletStore();
 const copy = useCopy();
 const catalog = useTokens();
+const market = useMarket();
+const bookmarks = useBookmarks();
+const notice = useNotice();
 
 const address = computed(() => String(props.address || ''));
 const qrCode = useQRCode(address);
@@ -48,6 +54,7 @@ const {
   holdings: tokenRows,
   rewards: earned,
   unvalued,
+  unpriced,
   outweighed,
 } = portfolio;
 
@@ -56,6 +63,9 @@ const rewards = ref<DelegatorRewards | null>(null);
 const unbonding = ref<UnbondingResponses[]>([]);
 const sent = ref<TxResponse[]>([]);
 const received = ref<TxResponse[]>([]);
+// Whether the lane answered both searches of the address's transactions, with lists or with nothing. One that did
+// not leaves the lists empty without that saying the address has no history.
+const historyAnswered = ref(false);
 const tab = ref<'sent' | 'received'>('sent');
 const qrOpen = ref(false);
 const ofacSanctioned = ref(false);
@@ -73,6 +83,7 @@ function reset() {
   unbonding.value = [];
   sent.value = [];
   received.value = [];
+  historyAnswered.value = false;
   earned.value = [];
   ofacSanctioned.value = false;
 
@@ -97,12 +108,19 @@ watch(
     const latest = new PageRequest();
     latest.limit = 5;
     latest.count_total = false;
+    const answered = [false, false];
+    const list =
+      (at: number) =>
+      (found: { tx_responses?: TxResponse[] } | null): TxResponse[] => {
+        answered[at] = true;
+        return found?.tx_responses || [];
+      };
     const [delegated, rewarded, releasing, outgoing, incoming] = await Promise.all([
       attempt(rpc.getStakingDelegations(target).then((x) => x.delegation_responses || []), [] as Delegation[]),
       attempt(rpc.getDistributionDelegatorRewards(target), null as DelegatorRewards | null),
       attempt(rpc.getStakingDelegatorUnbonding(target).then((x) => x.unbonding_responses || []), [] as UnbondingResponses[]),
-      attempt(rpc.getTxsBySender(target).then((x) => x.tx_responses || []), [] as TxResponse[]),
-      attempt(rpc.getTxs(`?events=coin_received.receiver='${target}'`, {}, latest).then((x) => x.tx_responses || []), [] as TxResponse[]),
+      attempt(rpc.getTxsBySender(target).then(list(0)), [] as TxResponse[]),
+      attempt(rpc.getTxs(`?events=coin_received.receiver='${target}'`, {}, latest).then(list(1)), [] as TxResponse[]),
     ]);
     if (target !== address.value || chain !== props.chain || state.value !== 'ready') return;
     delegations.value = delegated;
@@ -110,6 +128,7 @@ watch(
     unbonding.value = releasing;
     sent.value = outgoing;
     received.value = incoming;
+    historyAnswered.value = answered[0] && answered[1];
     // A reward is a token coming to the address: it is said beside the balance of the same token.
     earned.value = rewarded?.total || [];
   },
@@ -139,9 +158,13 @@ watch(
     const api = blockchain.endpoint?.address;
     if (!api) return;
     const stale = () => target !== address.value || chain !== props.chain || state.value !== 'ready';
-    const found = await new WasmRestClient(api, DEFAULT_VERSION)
-      .getWasmContracts(target)
-      .then((x) => x.contract_info, () => null);
+    // An account's or a validator's address is made from 20 bytes and a contract's from 32, so one of those is
+    // not asked of the chain: it would refuse it.
+    const found = couldBeContract(target)
+      ? await new WasmRestClient(api, DEFAULT_VERSION)
+          .getWasmContracts(target)
+          .then((x) => x.contract_info, () => null)
+      : null;
     if (stale()) return;
     contract.value = found;
     if (!found) return;
@@ -157,6 +180,9 @@ watch(
 
 const type = computed(() => (record.value?.['@type'] || '').split('.').pop() || '');
 const typeName = computed(() => type.value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
+// A module account is kept under a name of its own, and may be allowed to mint or burn.
+const moduleAccount = computed(() => moduleOf(record.value));
+const permissions = computed(() => (record.value as (AuthAccount & { permissions?: string[] }) | null)?.permissions || []);
 // A module account keeps its own fields around a base account; either way the record's address fields are read alike.
 const base = computed(() => {
   const source = record.value as (AuthAccount & { base_account?: AuthAccount }) | null;
@@ -174,17 +200,30 @@ const yours = computed(() => !!wallet.currentAddress && wallet.currentAddress ==
 // The lane's treasury is an address like any other, with a page of its own.
 const treasury = computed(() => blockchain.current?.treasury);
 const isTreasury = computed(() => !!treasury.value && treasury.value.address === address.value);
+// The name an address goes by where one is given for it.
+const label = computed(() => (state.value === 'ready' ? addressLabel(address.value) : ''));
 
 const sub = computed(() => {
   const parts: string[] = [];
   if (yours.value) parts.push('This is the address of your connected wallet.');
-  if (isTreasury.value) parts.push(`${treasury.value?.label} of this lane.`);
-  if (pool.value) parts.push(`A ${pool.value.protocol} pool, ${pool.value.assets.map((asset) => asset.token.symbol).join(' and ')}, on this lane.`);
-  else if (issued.value?.symbol) parts.push(`The contract of the ${issued.value.name || issued.value.symbol} token on this lane.`);
-  else if (contract.value) parts.push(contract.value.label ? `The contract “${contract.value.label}” on this lane.` : 'A contract on this lane.');
-  if (type.value && !contract.value) parts.push(`${typeName.value.charAt(0).toUpperCase()}${typeName.value.slice(1)} on this lane.`);
+  if (isTreasury.value) parts.push(`${treasury.value?.label} of this ${edition.noun}.`);
+  if (pool.value) parts.push(`A ${pool.value.protocol} pool, ${pool.value.assets.map((asset) => asset.token.symbol).join(' and ')}, on this ${edition.noun}.`);
+  else if (issued.value?.symbol) parts.push(`The contract of the ${issued.value.name || issued.value.symbol} token on this ${edition.noun}.`);
+  else if (contract.value) parts.push(contract.value.label ? `The contract “${contract.value.label}” on this ${edition.noun}.` : `A contract on this ${edition.noun}.`);
+  if (moduleAccount.value) parts.push(`The ${moduleName(moduleAccount.value)} module account on this ${edition.noun}.`);
+  else if (type.value && !contract.value) parts.push(`${typeName.value.charAt(0).toUpperCase()}${typeName.value.slice(1)} on this ${edition.noun}.`);
   return parts.join(' ');
 });
+
+/* ---------- kept at hand ---------- */
+
+const saved = computed(() => !!bookmarks.of(props.chain, address.value));
+// The address is kept under the name it goes by, and otherwise under its characters.
+function keep() {
+  const name = addressLabel(address.value) || contract.value?.label || address.value;
+  const kept = bookmarks.toggle(props.chain, address.value, name);
+  notice.show(kept ? 'Saved. Search lists it from now on.' : 'No longer saved.');
+}
 
 /* ---------- what it holds ---------- */
 
@@ -220,6 +259,17 @@ const splitLabel = computed(
   () => `Available ${figure(available.value)}, staked ${figure(staked.value)}, rewards ${figure(earnedBond.value)}, unbonding ${figure(releasing.value)} ${unit.value}`,
 );
 
+/* ---------- the same in dollars ---------- */
+
+// What one of the staking token goes for, where the market lists it.
+const bondPrice = computed(() => market.usd(market.coinOf(bond.value)?.id, 1));
+// What the address holds comes to in dollars: what is staked, earned and unbonding at that price, and the rest
+// as the holdings table prices it. Undefined where the market says nothing of the staking token.
+const value = computed(() => {
+  if (bondPrice.value === undefined) return undefined;
+  return ((staked.value + earnedBond.value + releasing.value) / scale.value) * bondPrice.value + portfolio.usdTotal.value;
+});
+
 /* ---------- staked and on its way back ---------- */
 
 const delegationRows = computed(() =>
@@ -234,6 +284,8 @@ const delegationRows = computed(() =>
     more: (rewards.value?.rewards?.find((r) => r.validator_address === x.delegation.validator_address)?.reward || []).filter(
       (coin) => coin.denom !== bond.value && Number(coin.amount) > 0,
     ).length,
+    // The delegation in dollars, where the market lists the staking token.
+    usd: bondPrice.value === undefined ? undefined : (inBond([x.balance]) / scale.value) * bondPrice.value,
   })),
 );
 
@@ -254,14 +306,24 @@ const releasingEntries = computed(() => unbondingRows.value.length);
 
 const txRows = computed(() => (tab.value === 'sent' ? sent.value : received.value).map(rowOfResponse));
 // The account has signed transactions, by its own sequence, yet the lane's index holds none of them.
-const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !received.value.length);
+const unindexed = computed(() => historyAnswered.value && sequence.value > 0 && !sent.value.length && !received.value.length);
+// The lane did not answer for the address's transactions: its API stands behind its nodes for a search by events,
+// and it is the API that did not answer.
+const historyMissing = computed(() => !historyAnswered.value);
 </script>
 
 <template>
   <div>
     <PageHead :sub="sub || undefined">
-      <template #default>Account <span class="mono">{{ address }}</span></template>
+      <template #default>
+        Account <span class="mono">{{ address }}</span>
+        <!-- The name an address goes by, where one is given for it. -->
+        <span v-if="label" class="chip chip--live">{{ label }}</span>
+      </template>
       <template #actions>
+        <button type="button" class="btn" :aria-pressed="saved" @click="keep">
+          <Icon :icon="saved ? 'mdi:star' : 'mdi:star-outline'" class="text-base" />{{ saved ? 'Saved' : 'Save' }}
+        </button>
         <RouterLink v-if="isTreasury" class="btn" :to="`/${chain}/treasury`">
           <Icon icon="mdi:bank-outline" class="text-base" />Treasury page
         </RouterLink>
@@ -281,9 +343,9 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
     <!-- A lane that has stayed silent says nothing about the address, so that is said first. -->
     <div v-if="quiet && state !== 'ready'" class="cols">
       <section class="panel">
-        <Empty icon="mdi:account-off-outline" title="This lane is not answering">
+        <Empty icon="mdi:account-off-outline" :title="`This ${edition.noun} is not answering`">
           Its API has stayed silent, so nothing can be said of this address until it answers, from this endpoint
-          or the lane's next one.
+          or the {{ edition.noun }}'s next one.
           <template #action>
             <button type="button" class="btn" @click="portfolio.reload()"><Icon icon="mdi:refresh" class="text-base" />Read again</button>
           </template>
@@ -297,14 +359,14 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
 
     <div v-else-if="state === 'unknown'" class="cols">
       <section class="panel">
-        <Empty icon="mdi:account-cancel-outline" title="Not an account on this lane">
+        <Empty icon="mdi:account-cancel-outline" :title="`Not an account on this ${edition.noun}`">
           <template v-if="validator">
             This is the operator address of <b>{{ validator.description?.moniker }}</b
             >. Its account is <span class="mono">{{ validatorAccount }}</span
             >.
           </template>
           <template v-else>
-            This lane's API returned nothing for the address. It may be mistyped, or belong to another chain.
+            This {{ edition.noun }}'s API returned nothing for the address. It may be mistyped, or belong to another chain.
           </template>
           <template #action>
             <RouterLink v-if="validator" class="btn btn-primary" :to="`/${chain}/staking/${validator.operator_address}`">Open validator</RouterLink>
@@ -322,7 +384,10 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
         </div>
         <div>
           <dt>Staked</dt>
-          <dd class="lead">{{ figure(staked) }}<small v-if="unit">{{ unit }}</small></dd>
+          <dd class="lead">
+            {{ figure(staked) }}<small v-if="unit">{{ unit }}</small>
+            <small v-if="delegations.length">· {{ int(delegations.length) }} validator{{ delegations.length === 1 ? '' : 's' }}</small>
+          </dd>
         </div>
         <div>
           <dt>Rewards</dt>
@@ -332,29 +397,40 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
           <dt>Unbonding</dt>
           <dd class="lead">{{ figure(releasing) }}<small v-if="unit">{{ unit }}</small></dd>
         </div>
-        <div v-if="inPools.count">
-          <dt>In pools</dt>
-          <dd>
-            {{ int(inPools.count) }}<small>pool{{ inPools.count === 1 ? '' : 's' }}</small>
-            <small v-if="inPools.value">· ≈ {{ worth(inPools.value) }} {{ unit }}</small>
-          </dd>
-        </div>
+        <!-- How many of the tokens are pool tokens is said under their count, so that the row keeps to six cells
+             and none is left alone on a second row. -->
         <div>
           <dt>Tokens</dt>
-          <dd>{{ int(tokensCount) }}<small>on this lane</small></dd>
+          <dd>
+            {{ int(tokensCount) }}<small>on this {{ edition.noun }}</small>
+            <small v-if="inPools.count">· {{ int(inPools.count) }} in pool{{ inPools.count === 1 ? '' : 's' }}<template v-if="inPools.value"> ≈ {{ worth(inPools.value) }} {{ unit }}</template></small>
+          </dd>
         </div>
-        <div>
-          <dt>Delegated to</dt>
-          <dd>{{ int(delegations.length) }}<small>validator{{ delegations.length === 1 ? '' : 's' }}</small></dd>
+        <!-- What everything comes to in dollars, where the market lists the staking token. The lines no price was
+             found for are counted beside it, so that the figure is not read as covering them. -->
+        <div v-if="value !== undefined">
+          <dt>Value</dt>
+          <dd class="lead">≈ {{ dollars(value) }}<small v-if="unpriced">{{ unpriced }} not priced</small></dd>
         </div>
       </dl>
 
-      <div v-if="unindexed" class="banner banner--info">
+      <div v-if="historyMissing" class="banner banner--info">
         <Icon icon="mdi:information-outline" class="text-base" />
         <div class="banner-body">
-          <strong>The transaction history of this address is not on this lane.</strong>
+          <strong>The transaction history of this address was not returned.</strong>
           <p>
-            Its sequence is {{ int(sequence) }}, so it has signed transactions, but the lane's transaction index returns none. The lists
+            The {{ edition.noun }}'s API did not answer the search for it. The lists below are empty for that reason, and not because the
+            address has sent or received nothing.
+          </p>
+        </div>
+      </div>
+
+      <div v-else-if="unindexed" class="banner banner--info">
+        <Icon icon="mdi:information-outline" class="text-base" />
+        <div class="banner-body">
+          <strong>The transaction history of this address is not on this {{ edition.noun }}.</strong>
+          <p>
+            Its sequence is {{ int(sequence) }}, so it has signed transactions, but the {{ edition.noun }}'s transaction index returns none. The lists
             below stay empty whatever this address has done.
           </p>
         </div>
@@ -364,7 +440,7 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
         <section class="panel">
           <div class="panel-h">
             <h2>Holdings</h2>
-            <span class="meta">{{ int(tokensCount) }} on this lane · in {{ unit }}</span>
+            <span class="meta">{{ int(tokensCount) }} on this {{ edition.noun }} · in {{ unit }}</span>
           </div>
           <div class="panel-b panel-b--tight">
             <span class="split" role="img" :aria-label="splitLabel">
@@ -381,12 +457,12 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
             </div>
           </div>
           <Empty v-if="!groups.length" icon="mdi:wallet-outline" title="Nothing held at this address">
-            This lane's API returns no balance and no reward for the address. It may never have been funded.
+            This {{ edition.noun }}'s API returns no balance and no reward for the address. It may never have been funded.
           </Empty>
           <HoldingsTable v-else class="holdings--panel" :groups="groups" :unit="unit" />
           <div class="panel-f">
             <span>
-              A pool token is shown as its share of what its pool holds. Values are in {{ unit }} at the rate of the lane's
+              A pool token is shown as its share of what its pool holds. Values are in {{ unit }} at the rate of the {{ edition.noun }}'s
               pools<template v-if="unvalued">; {{ unvalued }} {{ unvalued === 1 ? 'line is' : 'lines are' }} not valued</template
               ><template v-if="outweighed">; <Icon icon="mdi:alert-outline" class="hold-warn" /> {{ outweighed }}
                 {{ outweighed === 1 ? 'line is' : 'lines are' }} worth more than the pools behind {{ outweighed === 1 ? 'it' : 'them' }} hold</template
@@ -400,7 +476,9 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
           <section v-if="contract" class="panel">
             <div class="panel-h">
               <h2>Contract</h2>
-              <span class="meta">{{ pool ? `${pool.protocol} pool` : issued?.symbol ? 'Token contract' : reading ? 'Reading…' : 'On this lane' }}</span>
+              <span class="meta">{{
+                pool ? `${pool.protocol} pool` : issued?.symbol ? 'Token contract' : reading ? 'Reading…' : `On this ${edition.noun}`
+              }}</span>
             </div>
             <dl class="kv panel-b">
               <template v-if="pool">
@@ -451,7 +529,7 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
               <dt>Label</dt>
               <dd>{{ contract.label || '—' }}</dd>
               <dt>Code</dt>
-              <dd><RouterLink :to="`/${chain}/cosmwasm/${contract.code_id}`">#{{ int(contract.code_id) }}</RouterLink></dd>
+              <dd><RouterLink :to="`/${chain}/cosmwasm/${contract.code_id}/contracts`">#{{ int(contract.code_id) }}</RouterLink></dd>
               <dt>Creator</dt>
               <dd><RouterLink class="hash" :to="`/${chain}/account/${contract.creator}`"><span>{{ contract.creator }}</span></RouterLink></dd>
               <template v-if="contract.admin">
@@ -462,7 +540,7 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
           </section>
 
         <section class="panel">
-          <div class="panel-h"><h2>Account</h2><span class="meta">{{ typeName }}</span></div>
+          <div class="panel-h"><h2>Account</h2><span class="meta">{{ moduleAccount ? 'Module account' : typeName }}</span></div>
           <dl class="kv panel-b">
             <dt>Account</dt>
             <dd>
@@ -473,6 +551,15 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
                 </button>
               </span>
             </dd>
+            <!-- A module account is kept under a name, and is allowed only what its permissions say. -->
+            <template v-if="moduleAccount">
+              <dt>Module</dt>
+              <dd>{{ moduleName(moduleAccount) }}<span class="dim"> · {{ moduleAccount }}</span></dd>
+              <template v-if="permissions.length">
+                <dt>Permissions</dt>
+                <dd>{{ permissions.join(', ') }}</dd>
+              </template>
+            </template>
             <dt>Number</dt>
             <dd>#{{ int(base?.account_number) }}</dd>
             <dt>Sequence</dt>
@@ -495,9 +582,9 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
 
       <div class="cols">
         <section class="panel">
-          <div class="panel-h"><h2>Delegations</h2><span class="meta">{{ delegations.length }} on this lane</span></div>
+          <div class="panel-h"><h2>Delegations</h2><span class="meta">{{ delegations.length }} on this {{ edition.noun }}</span></div>
           <Empty v-if="!delegations.length" icon="mdi:account-switch-outline" title="No delegations">
-            Nothing of this address is staked with a validator on this lane.
+            Nothing of this address is staked with a validator on this {{ edition.noun }}.
             <template #action>
               <RouterLink class="btn" :to="`/${chain}/staking`">See the validators</RouterLink>
             </template>
@@ -508,6 +595,7 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
                 <tr>
                   <th scope="col">Validator</th>
                   <th scope="col" class="r">Delegation</th>
+                  <th v-if="market.priced" scope="col" class="r">Value</th>
                   <th scope="col" class="r">Reward</th>
                   <th scope="col" class="r"><span class="sr-only">Open</span></th>
                 </tr>
@@ -519,6 +607,10 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
                     <RouterLink v-else class="mono" :to="`/${chain}/staking/${item.address}`">{{ item.address }}</RouterLink>
                   </td>
                   <td class="r num">{{ figure(item.staked) }} <span class="dim">{{ unit }}</span></td>
+                  <td v-if="market.priced" class="r num">
+                    <span v-if="item.usd !== undefined">≈ {{ dollars(item.usd) }}</span>
+                    <span v-else class="dim">—</span>
+                  </td>
                   <td class="r num">{{ figure(item.reward) }} <span class="dim">{{ unit }}</span><span v-if="item.more" class="dim"> +{{ item.more }} token{{ item.more === 1 ? '' : 's' }}</span></td>
                   <td class="r"><RouterLink class="btn btn-sm" :to="`/${chain}/staking/${item.address}`">Validator</RouterLink></td>
                 </tr>
@@ -572,8 +664,8 @@ const unindexed = computed(() => sequence.value > 0 && !sent.value.length && !re
             </div>
           </div>
           <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" :title="tab === 'sent' ? 'No transactions sent' : 'No transactions received'">
-            <template v-if="unindexed">The lane's transaction index does not carry this address's history.</template>
-            <template v-else>This lane's API returns no {{ tab === 'sent' ? 'sent' : 'incoming' }} transaction for the address.</template>
+            <template v-if="unindexed">The {{ edition.noun }}'s transaction index does not carry this address's history.</template>
+            <template v-else>This {{ edition.noun }}'s API returns no {{ tab === 'sent' ? 'sent' : 'incoming' }} transaction for the address.</template>
           </Empty>
           <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
           <div class="panel-f">

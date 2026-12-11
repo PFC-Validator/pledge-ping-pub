@@ -14,6 +14,7 @@ import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import TallyBar from '@/components/TallyBar.vue';
 import ConnectButton from '@/components/ConnectButton.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['proposal_id', 'chain']);
 
@@ -266,7 +267,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
     <div v-if="missing" class="cols">
       <section class="panel">
         <Empty icon="mdi:ballot-recount-outline" title="Proposal not returned">
-          This lane’s API did not return proposal #{{ proposal_id }}. It may belong to another lane, or the lane may not be
+          This {{ edition.noun }}’s API did not return proposal #{{ proposal_id }}. It may belong to another {{ edition.noun }}, or the {{ edition.noun }} may not be
           answering.
           <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/gov`">All proposals</RouterLink></template>
         </Empty>
@@ -282,7 +283,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
           </div>
           <div class="panel-b">
             <MdPreview v-if="summary" :model-value="summary" :theme="base.theme || 'dark'" class="markdown" />
-            <p v-else class="muted">The proposal carries no summary on this lane.</p>
+            <p v-else class="muted">The proposal carries no summary on this {{ edition.noun }}.</p>
             <dl class="kv" style="margin-top: 12px">
               <dt>Submitted</dt>
               <dd>{{ clock(proposal.submit_time) }}</dd>
@@ -354,14 +355,14 @@ const voters = computed(() => deposits.value?.deposits?.length);
               </dl>
               <p class="note">
                 <template v-if="thresholds.veto">Passes above {{ percent(thresholds.threshold) }} yes and at or below {{ percent(thresholds.veto) }} veto, once {{ percent(thresholds.quorum) }} of the bonded tokens has voted. </template>
-                <template v-if="beyond">More was cast than the lane has bonded today: the vote was taken against a larger stake, so no share of today’s stake is given. </template>
+                <template v-if="beyond">More was cast than the {{ edition.noun }} has bonded today: the vote was taken against a larger stake, so no share of today’s stake is given. </template>
                 <template v-if="verdict"><span :class="{ 't-live': verdict.includes('meets every threshold') || verdict.includes('passes the vote'), 't-danger': verdict.includes('fails') || verdict.includes('fell short') }">{{ verdict }}</span></template>
               </p>
             </div>
           </template>
           <Empty v-else icon="mdi:vote-outline" :title="voting ? 'No votes cast yet' : 'No tally carried'">
             <template v-if="voting">Nobody has voted on this proposal so far.</template>
-            <template v-else>This lane carries the proposal without a tally of its votes.</template>
+            <template v-else>This {{ edition.noun }} carries the proposal without a tally of its votes.</template>
           </Empty>
         </section>
 
@@ -378,7 +379,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
           </div>
           <div v-else class="panel-b">
             <Empty icon="mdi:wallet-outline" title="Connect Keplr to see your vote">
-              The vote of your address on this proposal is read from this lane.
+              The vote of your address on this proposal is read from this {{ edition.noun }}.
               <template #action><ConnectButton /></template>
             </Empty>
           </div>
@@ -387,7 +388,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
         <section class="panel">
           <div class="panel-h"><h2>Votes</h2><span class="meta">{{ int(voteTotal) }}</span></div>
           <Empty v-if="!votes.length" icon="mdi:vote-outline" title="No votes returned">
-            {{ voteTotal ? 'This page of the list is empty.' : 'The lane’s API has returned no vote for this proposal.' }}
+            {{ voteTotal ? 'This page of the list is empty.' : `The ${edition.noun}’s API has returned no vote for this proposal.` }}
           </Empty>
           <div v-else class="tscroll">
             <table class="tbl">

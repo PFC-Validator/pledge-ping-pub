@@ -7,6 +7,7 @@ import { int } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -42,8 +43,8 @@ const seconds = computed(() =>
 );
 const sub = computed(() =>
   seconds.value
-    ? `Blocks arrive about every ${seconds.value.toFixed(1)} seconds on this lane. Open any block by its height through search.`
-    : 'The latest blocks on this lane. Open any block by its height through search.',
+    ? `Blocks arrive about every ${seconds.value.toFixed(1)} seconds on this ${edition.noun}. Open any block by its height through search.`
+    : `The latest blocks on this ${edition.noun}. Open any block by its height through search.`,
 );
 </script>
 
@@ -74,7 +75,7 @@ const sub = computed(() =>
         </div>
 
         <Empty v-if="!shown.length" icon="mdi:cube-outline" title="No block seen yet">
-          This lane’s API has not returned a block. Nothing here is live until it answers.
+          This {{ edition.noun }}’s node has not returned a block. Nothing here is live until it answers.
         </Empty>
 
         <template v-else>

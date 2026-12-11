@@ -1,6 +1,10 @@
+import { edition } from './edition';
+import type { ChainConfig } from '@/types/chaindata';
+
 // The Pledge lanes are three rehearsals of one chain. They share a chain-id and an account format, and differ in
-// what software runs and which endpoints serve them. The chain configs under chains/ name them `pledge-1` to
-// `pledge-3`; this table gives each the version, tag and role the shell shows, and the tint it lays over the page.
+// what software runs and which endpoints serve them. The chain configs under chains/pledge name them `pledge-1`
+// to `pledge-3`; this table gives each the version, tag and role the shell shows, and the tint it lays over the
+// page. No chain of another edition is in it, so a page falls back on the chain's own name for those.
 export interface Lane {
   chainName: string;
   version: string;
@@ -49,6 +53,31 @@ export const LANES: Lane[] = [
 
 export function laneOf(chainName: string): Lane | undefined {
   return LANES.find((lane) => lane.chainName === chainName);
+}
+
+// A tab of the rail under the top bar, which leads to a chain's overview.
+export interface RailTab {
+  chainName: string;
+  // The name on the tab: a lane's version, "Pledge v2", or the chain's own name.
+  name: string;
+  // What follows it: a lane's tag, or the chain's id.
+  note: string;
+}
+
+// The chains the rail lists. The Pledge edition lists its lanes; an edition with other chains lists those.
+export function railTabs(chains: Record<string, ChainConfig>): RailTab[] {
+  if (edition.lineage) {
+    return LANES.filter((lane) => chains[lane.chainName]).map((lane) => ({
+      chainName: lane.chainName,
+      name: `Pledge ${lane.version}`,
+      note: lane.tag,
+    }));
+  }
+  return Object.values(chains).map((chain) => ({
+    chainName: chain.chainName,
+    name: chain.prettyName || chain.chainName,
+    note: chain.chainId,
+  }));
 }
 
 // A lane is shown as "Pledge v1 · Baseline". Any other chain keeps its own name.

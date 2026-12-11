@@ -1,3 +1,4 @@
+import numeral from 'numeral';
 import { amount, pct } from '@/libs/format';
 
 // What a denomination is, and what sits behind a pool token. A token is known by its "ref": a bank denomination,
@@ -17,6 +18,8 @@ export interface Token {
   channel?: string;
   // An IBC token whose name comes from the list of those the ecosystem sends, and not from its path alone.
   listed?: boolean;
+  // The coin the market lists it under, where one does.
+  coin?: string;
 }
 export interface PoolAsset {
   token: Token;
@@ -44,41 +47,55 @@ export function pairOf(denom: string): string {
   return match ? match[1] : '';
 }
 
-// Tokens the Terra ecosystem sends over IBC, by the name each is sent under: how it is counted, and, where a
-// public logo exists, where that is. A token missing here is named from its path and counted as the lane says.
-export const ARRIVED: Record<string, { symbol: string; decimals: number; logo?: string }> = {
-  uatom: { symbol: 'ATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/cosmoshub/images/atom.svg' },
-  uosmo: { symbol: 'OSMO', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/osmosis/images/osmo.svg' },
-  utia: { symbol: 'TIA', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/celestia/images/celestia.svg' },
-  inj: { symbol: 'INJ', decimals: 18, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/injective/images/inj.svg' },
-  stuatom: { symbol: 'stATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/stride/images/statom.svg' },
+// Tokens the Terra ecosystem sends over IBC, by the name each is sent under: how it is counted, where a public
+// logo exists, and the coin the market lists it under where one does. A token missing here is named from its path
+// and counted as the lane says.
+export interface Arrived {
+  symbol: string;
+  decimals: number;
+  logo?: string;
+  coin?: string;
+}
+export const ARRIVED: Record<string, Arrived> = {
+  uatom: { symbol: 'ATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/cosmoshub/images/atom.svg', coin: 'cosmos' },
+  uosmo: { symbol: 'OSMO', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/osmosis/images/osmo.svg', coin: 'osmosis' },
+  utia: { symbol: 'TIA', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/celestia/images/celestia.svg', coin: 'celestia' },
+  inj: { symbol: 'INJ', decimals: 18, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/injective/images/inj.svg', coin: 'injective-protocol' },
+  stuatom: { symbol: 'stATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/stride/images/statom.svg', coin: 'stride-staked-atom' },
   udatom: { symbol: 'dATOM', decimals: 6 },
-  uusdc: { symbol: 'USDC', decimals: 6 },
-  uusdt: { symbol: 'USDt', decimals: 6 },
-  usdt: { symbol: 'USDt', decimals: 6 },
+  uusdc: { symbol: 'USDC', decimals: 6, coin: 'usd-coin' },
+  uusdt: { symbol: 'USDt', decimals: 6, coin: 'tether' },
+  usdt: { symbol: 'USDt', decimals: 6, coin: 'tether' },
   ueure: { symbol: 'EURe', decimals: 6 },
-  'wbnb-wei': { symbol: 'WBNB', decimals: 18, logo: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/wBNB.png' },
-  'weth-wei': { symbol: 'WETH', decimals: 18 },
-  swth: { symbol: 'SWTH', decimals: 8 },
+  'wbnb-wei': { symbol: 'WBNB', decimals: 18, logo: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/wBNB.png', coin: 'wbnb' },
+  'weth-wei': { symbol: 'WETH', decimals: 18, coin: 'weth' },
+  swth: { symbol: 'SWTH', decimals: 8, coin: 'switcheo' },
   uwhale: { symbol: 'WHALE', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/migaloo/images/white-whale.svg' },
   astro: { symbol: 'ASTRO', decimals: 6 },
   xASTRO: { symbol: 'xASTRO', decimals: 6 },
   wstETH: { symbol: 'wstETH', decimals: 18 },
   fuel: { symbol: 'FUEL', decimals: 6 },
   // Wrapped Bitcoin as it left Osmosis's wasm bridge.
-  '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599': { symbol: 'WBTC', decimals: 8 },
+  '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599': { symbol: 'WBTC', decimals: 8, coin: 'wrapped-bitcoin' },
   // USDC as Circle issues it on Injective, where its EVM is; named as the public registry names it, to tell it from
   // the USDC that arrives by other channels.
   'erc20:0xa00c59ff5a080d2b954d0c75e46e22a0c371235a': {
     symbol: 'USDC.inj',
     decimals: 6,
     logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/_non-cosmos/ethereum/images/usdc.svg',
+    coin: 'usd-coin',
   },
 };
 
+// What the issuer called a token it made through the token factory: the whole of what follows its address in the
+// denomination, which may itself hold a slash ("factory/<contract>/astroport/share"). Empty for any other token.
+export function issuedName(denom: string): string {
+  return denom.startsWith('factory/') ? denom.slice(denom.indexOf('/', 8) + 1) : '';
+}
+
 // Tokens that contracts of the Terra ecosystem issue through the token factory, by their sub-name. A lane keeps
 // no count for these, so the count they have where they were issued is used.
-export const ISSUED: Record<string, { symbol: string; name: string; decimals: number }> = {
+export const ISSUED: Record<string, { symbol: string; name: string; decimals: number; coin?: string }> = {
   ampCAPA: { symbol: 'ampCAPA', name: 'Amplified CAPA', decimals: 6 },
   ampROAR: { symbol: 'ampROAR', name: 'Amplified ROAR', decimals: 6 },
   ampLUNA: { symbol: 'ampLUNA', name: 'Amplified LUNA', decimals: 6 },
@@ -88,6 +105,13 @@ export const ISSUED: Record<string, { symbol: string; name: string; decimals: nu
 export const LOGOS: Record<string, string> = {
   LUNA: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/Luna.svg',
 };
+
+// How a chain's own file counts its token: the largest of the units it names. A file that names none is taken to
+// count its token in millionths, as most chains do.
+export function exponentOf(asset?: { denom_units?: { exponent?: number | string }[] }): number {
+  const places = (asset?.denom_units || []).map((x) => Number(x.exponent || 0)).filter(Number.isFinite);
+  return places.length ? Math.max(...places) : 6;
+}
 
 // The name of a token from the path it arrived by, when no list knows it: the last step of the path, read as a
 // word. A contract in that place names nothing, so the fallback stands.
@@ -204,6 +228,21 @@ export function worth(value?: number): string {
   return Math.abs(value) >= 1e9 ? figure(value) : amount(value, '0,0.[00]');
 }
 
+// A value in dollars: cents where they matter, and a shorter figure from a million.
+export function dollars(value?: number): string {
+  if (value === undefined || !Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.01) return '<$0.01';
+  return Math.abs(value) >= 1e6 ? `$${figure(value)}` : numeral(value).format('$0,0.00');
+}
+
+// The price of one of a token in dollars, to the places a small price needs: $0.0270, and not $0.03.
+export function price(value?: number): string {
+  if (value === undefined || !Number.isFinite(value)) return '—';
+  if (value === 0) return '$0';
+  const places = Math.max(2, -Math.floor(Math.log10(Math.abs(value))) + 2);
+  return numeral(value).format(`$0,0.${'0'.repeat(places)}`);
+}
+
 // How much of a pool a holding of its token is.
 export function shareText(amount: bigint, supply?: bigint): string {
   return supply && supply > 0n ? `${pct((Number(amount) / Number(supply)) * 100)} of pool` : '';
@@ -229,9 +268,10 @@ export function tagsOf(token: Token): string[] {
 }
 
 // The letters a token's badge carries: the telling part of its symbol, which in "ampROAR" or "arbLUNA" is the
-// word inside it rather than the prefix.
+// word inside it rather than the prefix. A symbol that starts with a capital letter, as "USDC" does, is its own
+// word, and keeps every letter of it.
 export function initialsOf(symbol: string): string {
-  const inner = /[A-Z0-9]/.exec(symbol.slice(1));
-  const letters = (inner ? symbol.slice(inner.index + 1) : symbol).replace(/[^A-Za-z0-9]/g, '');
+  const inner = /^[a-z]+([A-Z0-9].*)$/.exec(symbol);
+  const letters = (inner ? inner[1] : symbol).replace(/[^A-Za-z0-9]/g, '');
   return (letters.length <= 4 ? letters : letters.slice(0, 3)).toUpperCase();
 }

@@ -13,6 +13,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # One image for each edition of the explorer (see editions/). The Pledge edition keeps the tags it always
+      # had; the Phoenix edition's carry "-phoenix", and its moving tag is "phoenix".
+      matrix:
+        edition: [pledge, phoenix]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -22,18 +28,35 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags of this edition
+        id: edition
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          if [ "$EDITION" = phoenix ]; then
+            echo "suffix=-phoenix" >> "$GITHUB_OUTPUT"
+            echo "moving=phoenix" >> "$GITHUB_OUTPUT"
+            echo "cache=phoenix" >> "$GITHUB_OUTPUT"
+          else
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+            echo "moving=latest" >> "$GITHUB_OUTPUT"
+            echo "cache=buildkit" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/metadata-action@v5
         id: meta
         with:
           images: ghcr.io/pfc-validator/pledge-ping-pub
           tags: |
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,suffix=${{ steps.edition.outputs.suffix }}
+            type=raw,value=${{ steps.edition.outputs.moving }},enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: |
+            VITE_EDITION=${{ matrix.edition }}
+          # Each edition keeps a build cache of its own, as the two are built at the same time.
+          cache-from: type=gha,scope=${{ steps.edition.outputs.cache }}
+          cache-to: type=gha,mode=max,scope=${{ steps.edition.outputs.cache }}

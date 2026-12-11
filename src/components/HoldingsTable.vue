@@ -2,14 +2,18 @@
 import { computed, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import TokenFace from '@/components/TokenFace.vue';
-import { figure, worth } from '@/libs/tokens';
+import { useMarket } from '@/stores';
+import { dollars, figure, worth } from '@/libs/tokens';
 import type { Holding, HoldingGroup } from '@/composables/useHoldings';
+import { edition } from '@/libs/edition';
 
 // The holdings of an address as a table of lines: what is held, how much of it, what it is worth in the staking
 // token, and where it is kept. The lines are grouped by what they are, and a group closes to its head.
 const props = defineProps<{ groups: HoldingGroup[]; unit: string }>();
 // A line the lane did not describe is asked for again by the reader.
 const emit = defineEmits<{ retry: [ref: string] }>();
+// Whether anything is priced in dollars on this edition.
+const market = useMarket();
 
 // A group is open until its head closes it, and stays as the reader left it.
 const closed = ref<Record<string, boolean>>({});
@@ -34,9 +38,14 @@ const overTip = (row: Holding) =>
           <strong>{{ group.title }}</strong>
           <span class="hint">{{ count(group) }}</span>
         </span>
-        <span v-if="group.pending" class="hint hold-unvalued">reading the lane's pools…</span>
+        <span v-if="group.pending" class="hint hold-unvalued">reading the {{ edition.noun }}'s pools…</span>
         <span v-else-if="group.unvalued" class="hint hold-unvalued">{{ group.unvalued }} not valued</span>
         <span v-if="group.value" class="holdpill num">≈ {{ worth(group.value) }} {{ unitText }}</span>
+        <!-- In dollars, where the market or the pools put a price on a line. -->
+        <span v-if="group.usd" class="holdpill num">≈ {{ dollars(group.usd) }}</span>
+        <!-- Said only where a price is looked for at all: an edition that shows no dollar figures has nothing
+             that is "not priced". -->
+        <span v-else-if="market.priced && group.unpriced" class="hint hold-unvalued">{{ group.unpriced }} not priced</span>
         <Icon :icon="isOpen(group) ? 'mdi:chevron-up' : 'mdi:chevron-down'" class="chev text-base dim" />
       </button>
       <div v-if="isOpen(group)" class="tscroll">
@@ -90,20 +99,27 @@ const overTip = (row: Holding) =>
               <td class="r num hold-value">
                 <!-- A line worth more than its pools holds says so when rested on; a token no pool trades, valued as
                      another of its name, says whose rate it took. -->
-                <template v-if="row.value !== undefined"
-                  >{{ worth(row.value) }} <span class="dim">{{ unitText }}</span>
-                  <Icon v-if="row.over !== undefined" icon="mdi:alert-outline" class="hold-warn" :title="overTip(row)" />
+                <template v-if="row.value !== undefined || row.dollars !== undefined"
+                  ><template v-if="row.value !== undefined"
+                    >{{ worth(row.value) }} <span class="dim">{{ unitText }}</span>
+                    <Icon v-if="row.over !== undefined" icon="mdi:alert-outline" class="hold-warn" :title="overTip(row)" />
+                  </template>
+                  <!-- What the market gives for it, in dollars; where the market lists nothing under it, what the
+                       pools give for it in the staking token. -->
+                  <div v-if="row.dollars !== undefined" :class="row.value !== undefined ? 'hint' : ''">
+                    ≈ {{ dollars(row.dollars) }}
+                  </div>
                   <div
                     v-if="row.alike"
                     class="hint"
-                    title="No pool on this lane trades this token; it takes the rate of another of its name"
+                    :title="`No pool on this ${edition.noun} trades this token; it takes the rate of another of its name`"
                   >
                     at {{ row.alike }} rate
                   </div>
                 </template>
                 <span v-else-if="unread(row)" class="dim">—</span>
-                <span v-else-if="row.pending" class="dim" title="The lane's pools are still being read">…</span>
-                <span v-else class="dim" title="No pool on this lane trades this token for the staking token">Not valued</span>
+                <span v-else-if="row.pending" class="dim" :title="`The ${edition.noun}'s pools are still being read`">…</span>
+                <span v-else class="dim" :title="`No pool on this ${edition.noun} trades this token for the staking token`">Not valued</span>
               </td>
               <td class="hold-where">
                 <RouterLink v-if="row.to" :to="row.to">{{ row.protocol }}</RouterLink>

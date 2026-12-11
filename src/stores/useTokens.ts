@@ -6,6 +6,7 @@ import {
   ARRIVED,
   ISSUED,
   LOGOS,
+  issuedName,
   nameFromPath,
   pairKind,
   pairOf,
@@ -24,10 +25,11 @@ interface PairInfo {
   liquidity_token?: { native_token?: { denom: string }; token?: { contract_addr: string } };
 }
 // What the lane's bank knows of a denomination.
-interface Metadata {
+export interface Metadata {
   description: string;
   base: string;
   display: string;
+  name: string;
   symbol: string;
   exponent: number;
 }
@@ -98,6 +100,8 @@ export const useTokens = defineStore('tokens', {
     // The pool tokens the lane has, by lane, and how many of them have been described, or found not to be a pool.
     lanePools: {} as Record<string, string[]>,
     laneRead: {} as Record<string, number>,
+    // Everything the bank says there is and what it calls each, by lane, for the page that lists every asset.
+    bank: {} as Record<string, { at: number; coins: Coin[]; metadatas: Metadata[] }>,
   }),
   getters: {
     blockchain() {
@@ -207,6 +211,7 @@ export const useTokens = defineStore('tokens', {
             description: fieldText(list, 1),
             base: fieldText(list, 3),
             display: fieldText(list, 4),
+            name: fieldText(list, 5),
             symbol: fieldText(list, 6),
             exponent: places.length ? Math.max(...places) : 0,
           };
@@ -265,6 +270,17 @@ export const useTokens = defineStore('tokens', {
       return this.counted(key, token, decimals);
     },
     async readToken(denom: string, decimals?: number): Promise<Token> {
+      // A token the chain's own file names, and a pool's, need nothing from the bank. What arrived over IBC, and
+      // what a contract issued, are named by the bank's description of them.
+      const own = this.blockchain.current?.assets?.some((x) => x.base === denom);
+      const asked = !own && !pairOf(denom) && (denom.startsWith('ibc/') || denom.startsWith('factory/'));
+      const meta = asked ? await this.metadata(denom).catch(() => null) : null;
+      return this.tokenOf(denom, meta, decimals);
+    },
+    // What a denomination is. The chain's own file says it for its own token, and a pool's token is named by what
+    // the pool holds; the rest is the bank's to describe. The bank's description may be null: then the path a
+    // token arrived by is unknown too, and its name falls back to its denomination.
+    tokenOf(denom: string, meta: Metadata | null, decimals?: number): Token {
       const own = this.blockchain.current?.assets?.find((x) => x.base === denom);
       if (own) {
         // The chain counts its own token in the largest of the units it names.
@@ -276,12 +292,12 @@ export const useTokens = defineStore('tokens', {
           decimals: Number(largest?.exponent || 0),
           exact: true,
           logo: LOGOS[own.symbol],
+          coin: own.coingecko_id || undefined,
         };
       }
       // A pool token is named by what the pool holds, which the pool says.
       if (pairOf(denom)) return { ref: denom, kind: 'pool', symbol: 'LP', decimals: decimals ?? 6, exact: decimals !== undefined };
       if (denom.startsWith('ibc/')) {
-        const meta = await this.metadata(denom).catch(() => null);
         // The lane records where a token came from, as the path it took: "transfer/channel-0/uatom".
         const path = (meta?.display || meta?.description.replace(/^IBC token from\s*/i, '') || '').trim();
         // An address in the path may be written in either case.
@@ -294,24 +310,70 @@ export const useTokens = defineStore('tokens', {
           decimals: decimals ?? arrived?.decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!arrived || (meta?.exponent || 0) > 0,
           logo: arrived?.logo,
+          coin: arrived?.coin,
           path,
           channel: /channel-(\d+)/.exec(path)?.[1],
           listed: !!arrived,
         };
       }
       if (denom.startsWith('factory/')) {
-        const issued = ISSUED[denom.split('/').pop() || ''];
-        const meta = issued ? null : await this.metadata(denom).catch(() => null);
+        // The issuer's own name for it is the name the bank holds for it, where it holds one, and otherwise the
+        // whole of what follows its address in the denomination, not the last piece of that.
+        const called = issuedName(denom);
+        const issued = ISSUED[called];
         return {
           ref: denom,
           kind: 'issued',
-          symbol: issued?.symbol || denom.split('/').pop() || denom,
-          name: issued?.name,
+          symbol: issued?.symbol || meta?.symbol || called || denom,
+          name: issued?.name || meta?.name || meta?.description || undefined,
           decimals: decimals ?? issued?.decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!issued || (meta?.exponent || 0) > 0,
+          coin: issued?.coin,
         };
       }
-      return { ref: denom, kind: 'native', symbol: denom.toUpperCase(), decimals: decimals ?? 0, exact: decimals !== undefined };
+      return {
+        ref: denom,
+        kind: 'native',
+        symbol: denom.toUpperCase(),
+        decimals: decimals ?? meta?.exponent ?? 0,
+        exact: decimals !== undefined || (meta?.exponent || 0) > 0,
+      };
+    },
+    // Names every denomination of a list at once, from the bank's own list of what it calls each, so that a page
+    // listing every asset does not ask once per denomination. What is known already stays as it is.
+    seed(coins: Coin[], metadatas: Metadata[]) {
+      const byDenom = new Map(metadatas.filter((x) => x?.base).map((x) => [x.base, x]));
+      for (const coin of coins) {
+        const key = this.key(coin.denom);
+        if (!this.tokens[key]) this.tokens[key] = this.tokenOf(coin.denom, byDenom.get(coin.denom) || null);
+      }
+    },
+    // Everything the bank says there is, and what it calls each: for the page that lists every asset. It is read
+    // in a few large pages, and kept from one visit to the next for as long as the pool lists are.
+    async bankOfLane(): Promise<{ coins: Coin[]; metadatas: Metadata[] }> {
+      const lane = this.blockchain.chainName;
+      const kept = this.bank[lane];
+      if (kept && Date.now() - kept.at < POOLS_KEEP) return kept;
+      const every = async <T,>(path: string, field: string): Promise<T[]> => {
+        const all: T[] = [];
+        let key = '';
+        for (let page = 0; page < 50; page++) {
+          const page = `pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`;
+          const answer: Record<string, unknown> = await this.rest(`${path}?${page}`);
+          all.push(...((answer[field] as T[]) || []));
+          key = (answer.pagination as { next_key?: string } | undefined)?.next_key || '';
+          if (!key) break;
+        }
+        return all;
+      };
+      const [coins, metadatas] = await Promise.all([
+        every<Coin>('/cosmos/bank/v1beta1/supply', 'supply'),
+        every<Metadata>('/cosmos/bank/v1beta1/denoms_metadata', 'metadatas'),
+      ]);
+      const read = { at: Date.now(), coins, metadatas };
+      // Another chain was opened while this one's bank was being read.
+      if (lane === this.blockchain.chainName) this.bank[lane] = read;
+      return read;
     },
     // A token contract's own account of its token, or null for an address that is not one.
     async tokenInfo(address: string): Promise<TokenInfo | null> {

@@ -46,7 +46,7 @@ export const useBaseStore = defineStore('baseStore', {
       return useBlockchain();
     },
     hasRpc(): boolean {
-      return this.blockchain?.rpc as unknown as boolean;
+      return !!this.blockchain?.node;
     },
     currentChainId(): string {
       return this.latest.block?.header.chain_id || '';
@@ -92,9 +92,10 @@ export const useBaseStore = defineStore('baseStore', {
       if (!this.hasRpc) return this.latest;
       // The lane, or its endpoint, can be changed while the block is being read. What answers then is another's,
       // and its arriving or failing says nothing about the lane open now.
-      const client = this.blockchain.rpc;
+      const client = this.blockchain.node;
       try {
-        const latest = await client?.getBaseBlockLatest();
+        // The latest block is read from the lane's node itself: the API would only pass it on.
+        const latest = await client?.block();
         // A malformed 200 - an error body, a rate-limit page, a truncated
         // response - would otherwise be stored as `latest`. The chain_id
         // comparison below would then see undefined against the previous chain,
@@ -108,12 +109,12 @@ export const useBaseStore = defineStore('baseStore', {
         if (!header?.height || !header?.chain_id) {
           throw new Error('malformed blocks/latest payload');
         }
-        if (client !== this.blockchain.rpc) return this.latest;
+        if (client !== this.blockchain.node) return this.latest;
         this.latest = latest;
         this.connected = true;
       } catch (error) {
         console.error('Error fetching latest block:', error);
-        if (client !== this.blockchain.rpc) return this.latest;
+        if (client !== this.blockchain.node) return this.latest;
         this.connected = false;
       }
       const laneChanged = recentsChain !== this.blockchain.chainName;
@@ -156,21 +157,22 @@ export const useBaseStore = defineStore('baseStore', {
       newBlocks.push(this.latest);
       return newBlocks;
     },
-    async fetchValidatorByHeight(height?: number, offset = 0) {
-      return this.blockchain.rpc.getBaseValidatorsetAt(String(height), offset);
+    // The validators at a height, or the latest set, by voting power.
+    async fetchValidatorByHeight(height?: number) {
+      return this.blockchain.node?.validatorset(height);
     },
-    async fetchLatestValidators(offset = 0) {
-      return this.blockchain.rpc.getBaseValidatorsetLatest(offset);
+    async fetchLatestValidators() {
+      return this.blockchain.node?.validatorset();
     },
     async fetchBlock(height?: number | string) {
-      const client = this.blockchain.rpc;
+      const client = this.blockchain.node;
       try {
-        const block = await client?.getBaseBlockAt(String(height));
-        if (client === this.blockchain.rpc) this.connected = true;
+        const block = await client?.block(height);
+        if (client === this.blockchain.node) this.connected = true;
         return block;
       } catch (error) {
         console.error('Error fetching latest block:', error);
-        if (client === this.blockchain.rpc) this.connected = false;
+        if (client === this.blockchain.node) this.connected = false;
       }
       return {} as Block;
     },

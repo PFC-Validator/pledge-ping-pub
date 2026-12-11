@@ -3,7 +3,6 @@ import { get } from '@/libs/http';
 import type { ChainConfig, DirectoryChainConfig, Endpoint, LocalChainConfig } from '@/types/chaindata';
 import { ConfigSource, NetworkType } from '@/types/chaindata';
 import { useBlockchain } from './useBlockchain';
-import { coingeckoUrl } from '@/stores';
 
 function apiConverter(api: any[]) {
   if (!api) return [];
@@ -61,6 +60,7 @@ export function convertFromLocal(lc: LocalChainConfig): ChainConfig {
   }
   conf.features = lc.features;
   conf.treasury = lc.treasury;
+  conf.labels = lc.labels;
   conf.logo = lc.logo;
   conf.keplrFeatures = lc.keplr_features;
   conf.keplrPriceStep = lc.keplr_price_step;
@@ -151,6 +151,7 @@ export const useDashboard = defineStore('dashboard', {
       networkType: NetworkType.Mainnet,
       favoriteMap: favMap as Record<string, boolean>,
       chains: {} as Record<string, ChainConfig>,
+      // Kept for the older pages that read it. The redesigned pages take their prices from the market store.
       prices: {} as Record<string, any>,
       coingecko: {} as Record<string, { coinId: string; exponent: number; symbol: string }>,
     };
@@ -162,18 +163,20 @@ export const useDashboard = defineStore('dashboard', {
   },
   actions: {
     async initial() {
+      // The chains are read once. A second ask at the same moment, as from the shell and from the home page's
+      // redirect, finds them read.
+      if (this.status !== LoadingStatus.Empty) return;
       await this.loadingFromLocal();
       //await this.loadingFromRegistry()
     },
-    loadingPrices() {
-      const coinIds = [] as string[];
+    // Which market coin each of the chains' tokens is listed under, by every unit the token is named in. The
+    // market itself is asked by the market store, and only once a page shows a price.
+    listingCoins() {
       const keys = Object.keys(this.chains); // load all blockchain
-      // Object.keys(this.favoriteMap) //only load favorite once it has too many chains
       keys.forEach((k) => {
         if (Array.isArray(this.chains[k]?.assets))
           this.chains[k].assets.forEach((a) => {
             if (a.coingecko_id !== undefined && a.coingecko_id.length > 0) {
-              coinIds.push(a.coingecko_id);
               a.denom_units.forEach((u) => {
                 this.coingecko[u.denom] = {
                   coinId: a.coingecko_id || '',
@@ -183,15 +186,6 @@ export const useDashboard = defineStore('dashboard', {
               });
             }
           });
-      });
-
-      const currencies = ['usd, cny']; // usd,cny,eur,jpy,krw,sgd,hkd
-      get(
-        `${coingeckoUrl}/api/v3/simple/price?include_24hr_change=true&vs_currencies=${currencies.join(
-          ','
-        )}&ids=${coinIds.join(',')}`
-      ).then((x) => {
-        this.prices = x;
       });
     },
     async loadingFromRegistry() {
@@ -205,14 +199,10 @@ export const useDashboard = defineStore('dashboard', {
         });
       }
     },
+    // The chains of this edition, one file each in the folder the edition names. Which folder that is, is set
+    // by the build.
     async loadingFromLocal() {
-      if (window.location.hostname.search('testnet') > -1) {
-        this.networkType = NetworkType.Testnet;
-      }
-      const source: Record<string, LocalChainConfig> =
-        this.networkType === NetworkType.Mainnet
-          ? import.meta.glob('../../chains/mainnet/*.json', { eager: true })
-          : import.meta.glob('../../chains/testnet/*.json', { eager: true });
+      const source: Record<string, LocalChainConfig> = import.meta.glob('@chains/*.json', { eager: true });
       Object.values<LocalChainConfig>(source).forEach((x: LocalChainConfig) => {
         this.chains[x.chain_name] = convertFromLocal(x);
         if (!this.chains[x.chain_name].networkType) {
@@ -221,20 +211,6 @@ export const useDashboard = defineStore('dashboard', {
       });
       this.setupDefault();
       this.status = LoadingStatus.Loaded;
-    },
-    async loadLocalConfig(network: NetworkType) {
-      const config: Record<string, ChainConfig> = {};
-      const source: Record<string, LocalChainConfig> =
-        network === NetworkType.Mainnet
-          ? import.meta.glob('../../chains/mainnet/*.json', { eager: true })
-          : import.meta.glob('../../chains/testnet/*.json', { eager: true });
-      Object.values<LocalChainConfig>(source).forEach((x: LocalChainConfig) => {
-        config[x.chain_name] = convertFromLocal(x);
-        if (!config[x.chain_name].networkType) {
-          config[x.chain_name].networkType = network.toString().toLowerCase();
-        }
-      });
-      return config;
     },
     setupDefault() {
       if (this.length > 0) {
@@ -250,11 +226,12 @@ export const useDashboard = defineStore('dashboard', {
           const [first] = Object.keys(this.chains);
           blockchain.setCurrent(first);
         }
-        this.loadingPrices();
+        this.listingCoins();
       }
     },
     setConfigSource(newSource: ConfigSource) {
       this.source = newSource;
+      this.status = LoadingStatus.Empty;
       this.initial();
     },
   },

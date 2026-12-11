@@ -10,6 +10,8 @@
     "consensus": "共识引擎",
     "supply": "资产供应量",
     "account": "账户列表",
+    "community-pool": "社区资金池",
+    "assets": "资产",
     "cosmwasm": "Cosmwasm",
     "tx": "交易",
     "ibc": "IBC",

@@ -3,10 +3,14 @@ import { Icon } from '@iconify/vue';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { useBlockchain } from '@/stores';
+import { useBlockchain, useBookmarks } from '@/stores';
 import { useSearch } from '@/stores/useSearch';
+import type { Bookmark } from '@/stores/useBookmarks';
+import { edition } from '@/libs/edition';
 const router = useRouter();
 const blockchain = useBlockchain();
+// The addresses a reader saved from an account's or a validator's page.
+const bookmarks = useBookmarks();
 // A page can open the search as well, through the store.
 const search = useSearch();
 const show = computed(() => search.open);
@@ -16,6 +20,12 @@ const input = ref<HTMLInputElement | null>(null);
 const keys = /Mac/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K';
 
 const chain = computed(() => blockchain.chainName);
+
+// Where a saved address leads: a validator's operator address to the validator, any other to its account.
+function openSaved(row: Bookmark) {
+  close();
+  router.push(row.address.includes('valoper') ? `/${row.chain}/staking/${row.address}` : `/${row.chain}/account/${row.address}`);
+}
 
 async function open() {
   error.value = '';
@@ -43,7 +53,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 function confirm() {
   error.value = '';
   if (!chain.value) {
-    error.value = 'Open a lane first. Search covers one lane at a time.';
+    error.value = `Open a ${edition.noun} first. Search covers one ${edition.noun} at a time.`;
     return;
   }
   // Trim, and drop the leading '#' or '0x' that people copy with a height.
@@ -83,10 +93,34 @@ function confirm() {
           type="text"
           autocomplete="off"
           spellcheck="false"
-          :placeholder="chain ? `Search ${chain} for a block height, transaction hash or address` : 'Open a lane first: search covers one lane at a time'"
+          :placeholder="
+            chain
+              ? `Search ${chain} for a block height, transaction hash or address`
+              : `Open a ${edition.noun} first: search covers one ${edition.noun} at a time`
+          "
           aria-label="Search"
         />
         <span class="keycap">Esc</span>
+      </div>
+      <!-- What the reader saved, kept in their browser. -->
+      <div v-if="bookmarks.rows.length" class="dialog-list">
+        <button
+          v-for="row in bookmarks.rows"
+          :key="`${row.chain}|${row.address}`"
+          type="button"
+          class="dialog-row"
+          @click="openSaved(row)"
+        >
+          <Icon icon="mdi:star" class="text-sm t-warn" />
+          <span class="li-main">
+            <span class="li-title">{{ row.name }}</span>
+            <span class="li-sub mono">{{ row.address }}</span>
+          </span>
+          <span class="chip">{{ row.chain }}</span>
+          <span role="button" class="copy" title="Stop keeping this address" @click.stop="bookmarks.toggle(row.chain, row.address, row.name)">
+            <Icon icon="mdi:close" class="text-sm" />
+          </span>
+        </button>
       </div>
       <div v-if="error" class="px-4 pt-3 t-warn">{{ error }}</div>
       <div class="dialog-b">
@@ -96,7 +130,8 @@ function confirm() {
           account.
         </p>
         <p v-else>
-          Search covers one lane at a time. Open a lane from the rail, or search from a lane’s page.
+          Search covers one {{ edition.noun }} at a time. Open a {{ edition.noun }} from the rail, or search from
+          its page.
         </p>
       </div>
     </form>

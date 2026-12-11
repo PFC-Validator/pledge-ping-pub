@@ -21,6 +21,7 @@ import { useLanes } from '@/stores/useLanes';
 import { useNotice } from '@/stores/useNotice';
 import { useLaneContext } from '@/composables/useLaneContext';
 import { laneName } from '@/libs/lanes';
+import { edition, wordmark } from '@/libs/edition';
 import BrandMark from '@/components/BrandMark.vue';
 
 const dashboard = useDashboard();
@@ -113,9 +114,9 @@ onUnmounted(() => {
   endpoint.stop();
 });
 
-// A lane that has not answered its API for a few seconds. The endpoint store counts that time, and says what
-// it is doing about it.
-const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connected);
+// A lane that has gone a few seconds without a block from its node or an answer from its API. The endpoint store
+// counts that time, and says what it is doing about it.
+const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.connected && !endpoint.apiOut));
 </script>
 
 <template>
@@ -124,20 +125,23 @@ const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connec
 
     <header class="topbar">
       <div class="topbar-in">
-        <RouterLink to="/" class="brand" aria-label="Pledge Explorer home">
+        <RouterLink to="/" class="brand" :aria-label="`${wordmark} home`">
           <BrandMark />
-          <span class="name">Pledge</span>
+          <span class="name">{{ edition.name }}</span>
           <span class="lite">Explorer</span>
         </RouterLink>
 
         <NavBarLaneSwitcher />
 
-        <nav class="topnav" aria-label="Pledgeway sites">
-          <a href="https://join.pledge.pfc.zone/" target="_blank" rel="noopener noreferrer">
-            Join a network<Icon icon="mdi:open-in-new" class="text-sm" />
-          </a>
-          <a href="https://join.pledge.pfc.zone/liquid-staking/" target="_blank" rel="noopener noreferrer">
-            Liquid staking<Icon icon="mdi:open-in-new" class="text-sm" />
+        <nav class="topnav" :aria-label="`${edition.brand} sites`">
+          <a
+            v-for="site in edition.sites"
+            :key="site.href"
+            :href="site.href"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ site.label }}<Icon icon="mdi:open-in-new" class="text-sm" />
           </a>
           <a href="https://github.com/PFC-Validator/pledge-ping-pub" target="_blank" rel="noopener noreferrer">
             Source<Icon icon="mdi:open-in-new" class="text-sm" />
@@ -162,26 +166,35 @@ const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connec
       <div v-if="quiet && lane?.staged" class="banner banner--info" role="status">
         <span class="led led--idle"></span>
         <span
-          ><strong>Public launch pending.</strong> This lane’s endpoints are announced but do not answer yet.
-          Nothing on this page is live.</span
+          ><strong>Public launch pending.</strong> This {{ edition.noun }}’s endpoints are announced but do not answer
+          yet. Nothing on this page is live.</span
         >
       </div>
       <div v-else-if="quiet && endpoint.status === 'exhausted'" class="banner" role="alert">
         <span class="led led--danger"></span>
-        <span
-          >None of this lane’s API endpoints is answering from here. Figures on this page may be stale or missing.
+        <span v-if="endpoint.apiOut"
+          >None of this {{ edition.noun }}’s API endpoints is answering from here. Figures on this page may be stale
+          or missing.
+        </span>
+        <span v-else
+          >This {{ edition.noun }}’s node is not answering from here, so no block is being read. Figures on this page
+          may be stale.
         </span>
       </div>
       <div v-else-if="quiet && endpoint.status === 'trying'" class="banner" role="alert">
         <span class="led led--warn"></span>
-        <span>This endpoint is not answering. The explorer is trying the lane’s next one.</span>
+        <span>This endpoint is not answering. The explorer is trying the {{ edition.noun }}’s next one.</span>
       </div>
       <div v-else-if="quiet" class="banner" role="alert">
         <span class="led led--warn"></span>
-        <span
-          >This lane’s API is not answering from here. Figures on this page may be stale or missing. Another
-          endpoint can be chosen from the rail above.
+        <span v-if="endpoint.apiOut"
+          >This {{ edition.noun }}’s API is not answering from here. Figures on this page may be stale or missing.
+          Another endpoint can be chosen from the rail above.
         </span>
+        <span v-else
+          >This {{ edition.noun }}’s node is not answering from here, so no block is being read. It is being asked
+          again.</span
+        >
       </div>
       <div v-else-if="behind && baseStore.connected" class="banner" role="alert">
         <span class="led led--warn"></span>
@@ -191,13 +204,13 @@ const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connec
       </div>
       <!-- Keplr holds one entry for every lane, since they share a chain-id. When that entry is another lane's,
            the wallet looks at another network than the page does. -->
-      <div v-if="!home && keplr.holdsThisLane === 'no'" class="banner" role="status">
+      <div v-if="edition.sharedChainId && !home && keplr.holdsThisLane === 'no'" class="banner" role="status">
         <span class="led led--warn"></span>
         <span class="banner-body">
           <strong v-if="keplr.heldLane">Keplr is on {{ keplr.heldTitle }}.</strong>
           <strong v-else>Keplr holds this chain-id under another name, {{ keplr.heldTitle }}.</strong>
-          This page is {{ laneTitle }}. Figures here are read from this lane, so they can differ from what Keplr
-          shows.
+          This page is {{ laneTitle }}. Figures here are read from this {{ edition.noun }}, so they can differ from
+          what Keplr shows.
           <p v-if="quiet">{{ laneTitle }} is not answering from here, so Keplr would not reach it either.</p>
           <!-- Keplr keeps an entry it holds, so the lane takes only once the other one has been removed there. -->
           <p>
@@ -208,7 +221,11 @@ const quiet = computed(() => !home.value && endpoint.silent && !baseStore.connec
         <button type="button" class="btn" :disabled="keplr.busy" @click="addKeplr">Add this lane to Keplr</button>
       </div>
       <!-- A wallet connected before Keplr was ever asked which lane its entry came from is invited to ask. -->
-      <div v-else-if="!home && walletConnected && !keplr.asked" class="banner banner--info" role="status">
+      <div
+        v-else-if="edition.sharedChainId && !home && walletConnected && !keplr.asked"
+        class="banner banner--info"
+        role="status"
+      >
         <span class="led led--idle"></span>
         <span class="banner-body">
           <strong>Keplr holds one entry for every lane, since they share a chain-id.</strong>

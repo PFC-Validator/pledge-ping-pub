@@ -17,4 +17,6 @@ export * from './useKeplr';
 export * from './useNotice';
 export * from './useSearch';
 export * from './useEndpoint';
+export * from './useBookmarks';
+export * from './useMarket';
 export * from './useTokens';

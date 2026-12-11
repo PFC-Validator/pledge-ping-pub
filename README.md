@@ -17,10 +17,30 @@ docker run --rm -p 8080:8080 pledge-ping-pub:local
 
 The health endpoint is `/healthz`.
 
+## Editions
+
+One codebase builds two explorers. The build picks one by `VITE_EDITION`, and
+each has its own chains, wordmark and vocabulary:
+
+| Edition | `VITE_EDITION` | Site | Chains | Image tags |
+| --- | --- | --- | --- | --- |
+| Pledge (the default) | `pledge` | `ping.pledge.pfc.zone` | `chains/pledge/` | `sha-<sha>`, `latest` |
+| Terra, Phoenix-1 | `phoenix` | `ping.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix` |
+
+The image is `ghcr.io/pfc-validator/pledge-ping-pub`; the workflow builds and
+pushes one for each edition. What else differs between them, such as the title,
+the mark and the links in the top bar, is set in `editions/<edition>.json`.
+
+```sh
+VITE_EDITION=phoenix yarn build
+docker build --build-arg VITE_EDITION=phoenix -t phoenix-ping-pub:local .
+```
+
 ## Network configuration
 
-Network definitions live in `chains/mainnet/pledge-{1,2,3}.json`. Pledge-3 is
-listed as staged until its public LCD and RPC services are live.
+Network definitions live in `chains/<edition>/`, one file to a chain:
+`chains/pledge/pledge-{1,2,3}.json` and `chains/phoenix/terra.json`. Pledge-3
+is listed as staged until its public LCD and RPC services are live.
 
 ## Upstream
 

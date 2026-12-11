@@ -23,6 +23,6 @@
   "assets": [
     { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/pledgeway.svg" }
   ],
-  "features": ["dashboard", "governance", "staking", "blocks", "tx", "uptime", "ibc", "supply", "parameters", "consensus", "cosmwasm", "account", "treasury"],
+  "features": ["dashboard", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "treasury"],
   "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"]
 }

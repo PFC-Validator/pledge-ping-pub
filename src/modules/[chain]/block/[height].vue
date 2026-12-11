@@ -3,23 +3,28 @@ import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { decodeTxRaw } from '@cosmjs/proto-signing';
 import { fromBase64 } from '@cosmjs/encoding';
-import { useBaseStore } from '@/stores';
+import { useBaseStore, useBlockchain } from '@/stores';
 import { hashTx, isCommit } from '@/libs/misc';
 import { rowOfDecoded } from '@/libs/tx';
 import { duration } from '@/libs/lanes';
 import { consensusAddress } from '@/libs/validators';
+import { readEvents, type NodeEvent } from '@/libs/rpc';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int } from '@/libs/format';
 import ValidatorWho from '@/components/ValidatorWho.vue';
+import EventLog from '@/components/EventLog.vue';
+import type { Event } from '@/components/EventLog.vue';
 import type { Block } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import TxTable from '@/components/TxTable.vue';
+import { edition, emptyBlocks } from '@/libs/edition';
 
 const props = defineProps(['height', 'chain']);
 
 const store = useBaseStore();
+const blockchain = useBlockchain();
 const copy = useCopy();
 const { active } = useActiveSet();
 
@@ -53,12 +58,56 @@ async function load() {
   if (block?.block?.header?.height) {
     current.value = block;
     state.value = 'ready';
+    readResults(height, chain);
   } else {
     state.value = 'missing';
   }
 }
 // The same height on another lane is another page: the block is read again for it.
 watch(() => [props.height, props.chain], load, { immediate: true });
+
+/* ---------- what the node says of the block ---------- */
+
+// What its API does not carry: the gas the block's transactions used, and the events the chain recorded as it made
+// the block. Null until the node has answered, or where it did not.
+interface Results {
+  round: number;
+  gasUsed: number;
+  gasWanted: number;
+  // The events of the block's start and of its end.
+  begin: Event[];
+  end: Event[];
+  // Whether the node keeps the two in one list, as one has since the consensus of 0.38: it is read as the start's,
+  // and shown as the block's own events rather than as the start's alone.
+  together: boolean;
+}
+const results = ref<Results | null>(null);
+
+async function readResults(height: number, chain: string) {
+  results.value = null;
+  try {
+    const outcome = await blockchain.node?.call<{
+      txs_results?: { gas_used?: string | number; gas_wanted?: string | number }[];
+      begin_block_events?: NodeEvent[];
+      end_block_events?: NodeEvent[];
+      finalize_block_events?: NodeEvent[];
+    }>('block_results', { height: String(height) });
+    // Another block, or another chain, was opened while this one's results were being read.
+    if (height !== target.value || chain !== props.chain) return;
+    // A round left out of the header is the first.
+    const round = (current.value?.block?.header as (Block['block']['header'] & { round?: number }) | undefined)?.round;
+    results.value = {
+      round: Number(round || 0),
+      gasUsed: (outcome?.txs_results || []).reduce((sum, one) => sum + Number(one.gas_used || 0), 0),
+      gasWanted: (outcome?.txs_results || []).reduce((sum, one) => sum + Number(one.gas_wanted || 0), 0),
+      together: !outcome?.begin_block_events?.length && !!outcome?.finalize_block_events?.length,
+      begin: readEvents(outcome?.begin_block_events?.length ? outcome.begin_block_events : outcome?.finalize_block_events),
+      end: readEvents(outcome?.end_block_events),
+    };
+  } catch (error) {
+    // The node did not say. The block is shown without these.
+  }
+}
 
 /* ---------- the block ---------- */
 
@@ -87,13 +136,13 @@ const hashes = computed(() => [
   { label: 'Previous block', value: header.value?.last_block_id?.hash || '' },
 ]);
 
-// The transactions the block carries, decoded out of it.
+// The transactions the block carries, decoded out of it. A transaction's time is the block's that carries it.
 const txRows = computed(() =>
   (current.value?.block?.data?.txs || [])
     .map((tx) => {
       try {
         const raw = fromBase64(tx);
-        return rowOfDecoded(String(header.value?.height), hashTx(raw), decodeTxRaw(raw));
+        return { ...rowOfDecoded(String(header.value?.height), hashTx(raw), decodeTxRaw(raw)), time: header.value?.time };
       } catch (error) {
         // A transaction that does not decode cannot be listed; its row is left out.
         return null;
@@ -123,7 +172,7 @@ function goTo() {
     <PageHead>
       <template #default>Block <span class="mono">#{{ int(target) }}</span></template>
       <template #sub>
-        <template v-if="state === 'ready'">{{ String(target) === String(head) ? 'The latest block' : 'A block' }} on this lane.</template>
+        <template v-if="state === 'ready'">{{ String(target) === String(head) ? 'The latest block' : 'A block' }} on this {{ edition.noun }}.</template>
         <template v-else-if="state === 'future'">This block has not been produced yet.</template>
       </template>
       <template #actions>
@@ -157,6 +206,16 @@ function goTo() {
         <div>
           <dt>Transactions</dt>
           <dd>{{ int(txRows.length) }}</dd>
+        </div>
+        <div>
+          <dt>Round</dt>
+          <dd>{{ results ? int(results.round) : '—' }}</dd>
+        </div>
+        <!-- What the block's transactions used, out of what they offered. -->
+        <div>
+          <dt>Gas used</dt>
+          <dd v-if="results">{{ int(results.gasUsed) }}<small v-if="results.gasWanted"> of {{ int(results.gasWanted) }}</small></dd>
+          <dd v-else>{{ txRows.length ? '…' : '—' }}</dd>
         </div>
         <div>
           <dt>Signatures</dt>
@@ -201,8 +260,8 @@ function goTo() {
             </li>
           </ul>
           <Empty v-else icon="mdi:check-decagram-outline" title="Validator set not returned">
-            {{ signed }} of {{ signatures.length }} signatures are on this block. The lane’s API has not returned which
-            validator each belongs to.
+            {{ signed }} of {{ signatures.length }} signatures are on this block. The {{ edition.noun }}’s nodes and its API have not
+            returned which validator each belongs to.
           </Empty>
         </section>
       </div>
@@ -211,9 +270,26 @@ function goTo() {
         <section class="panel">
           <div class="panel-h"><h2>Transactions</h2><span class="meta">{{ txRows.length }} in this block</span></div>
           <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" title="No transactions in this block">
-            Most blocks on a rehearsal lane are empty.
+            {{ emptyBlocks }}
           </Empty>
           <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
+        </section>
+      </div>
+
+      <!-- What the chain recorded as the block started and as it ended. A block that carries none of its own shows
+           nothing here. -->
+      <div
+        v-if="results && (results.begin.length || results.end.length)"
+        class="cols"
+        :class="{ 'cols-2': results.begin.length && results.end.length }"
+      >
+        <section v-if="results.begin.length" class="panel">
+          <div class="panel-h"><h2>{{ results.together ? 'As the block was made' : 'At the start of the block' }}</h2><span class="meta">{{ int(results.begin.length) }} events</span></div>
+          <EventLog :events="results.begin" />
+        </section>
+        <section v-if="results.end.length" class="panel">
+          <div class="panel-h"><h2>At the end of the block</h2><span class="meta">{{ int(results.end.length) }} events</span></div>
+          <EventLog :events="results.end" />
         </section>
       </div>
     </template>
@@ -222,11 +298,11 @@ function goTo() {
       <section class="panel">
         <Empty icon="mdi:cube-outline" :title="`Block #${int(target)} has not been produced yet`">
           <template v-if="seconds">
-            At {{ seconds.toFixed(1) }} seconds per block it is about {{ eta || 'now' }} away, around {{ etaClock }}. This lane is at
+            At {{ seconds.toFixed(1) }} seconds per block it is about {{ eta || 'now' }} away, around {{ etaClock }}. This {{ edition.noun }} is at
             <RouterLink class="id" :to="`/${chain}/block/${head}`">#{{ int(head) }}</RouterLink
             >, {{ int(remaining) }} blocks behind.
           </template>
-          <template v-else>This lane is at #{{ int(head) }}, {{ int(remaining) }} blocks behind.</template>
+          <template v-else>This {{ edition.noun }} is at #{{ int(head) }}, {{ int(remaining) }} blocks behind.</template>
           <template #action>
             <RouterLink class="btn btn-primary" :to="`/${chain}/block/${head}`">Open the latest block</RouterLink>
           </template>
@@ -237,7 +313,7 @@ function goTo() {
     <div v-else class="cols">
       <section class="panel">
         <Empty icon="mdi:cube-off-outline" :title="`Block #${int(target)} not returned`">
-          This lane’s API did not return this block. Its node may no longer hold blocks this old, or the height may be
+          This {{ edition.noun }}’s node did not return this block. It may no longer hold blocks this old, or the height may be
           mistyped.
           <template #action>
             <form class="jump" @submit.prevent="goTo">
