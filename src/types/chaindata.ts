@@ -141,6 +141,9 @@ export interface ChainConfig {
     average: number;
     high: number;
   };
+  // The least a chain's file says a unit of gas costs, in millionths of the staking token's smallest part: "15000"
+  // is 0.015. A fee is worked out from this where the file gives Keplr no price step.
+  minTxFee?: string;
   faucet?: {
     amount: string;
     ip_limit: number;

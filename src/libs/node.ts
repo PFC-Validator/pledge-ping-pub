@@ -263,6 +263,17 @@ export class NodeClient {
     const passedOn = await this.rescue((api) => api.txs(query, page, per), new Error('No node answered'));
     return { found: passedOn.txs.map((api) => ({ api })), total: passedOn.total, relayed: true };
   }
+
+  // A signed transaction, offered to a node. The node answers at once: with the hash the transaction goes by, and
+  // with whether it took it. One that did not take it names why, and one that says nothing at all is not answered
+  // for by the next, so each is asked in turn. A transaction is the same bytes every time it is offered, so one that
+  // was taken by a node that then fell silent is known to the next by its hash.
+  async broadcast(tx: Uint8Array): Promise<{ hash: string; code: number; log: string }> {
+    const result = await this.call<{ hash?: string; code?: number; log?: string }>('broadcast_tx_sync', {
+      tx: toBase64(tx),
+    });
+    return { hash: (result.hash || '').toUpperCase(), code: Number(result.code || 0), log: result.log || '' };
+  }
 }
 
 // A validator as a node lists it: its address in hex, and its key by the name a node gives its type.

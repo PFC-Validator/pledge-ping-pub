@@ -3,7 +3,7 @@
   "chains": "phoenix",
   "name": "Terra",
   "title": "Terra Explorer",
-  "description": "Read-only explorer for Terra's Phoenix network.",
+  "description": "Explorer for Terra's Phoenix network. A vote is signed in Keplr; everything else is read.",
   "icon": "/luna.svg",
   "iconAlt": "Terra",
   "mark": "/luna.svg",

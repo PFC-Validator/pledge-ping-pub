@@ -64,6 +64,7 @@ export function convertFromLocal(lc: LocalChainConfig): ChainConfig {
   conf.logo = lc.logo;
   conf.keplrFeatures = lc.keplr_features;
   conf.keplrPriceStep = lc.keplr_price_step;
+  conf.minTxFee = lc.min_tx_fee;
   conf.themeColor = lc.theme_color;
   conf.faucet = lc.faucet;
   return conf;

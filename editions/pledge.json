@@ -3,7 +3,7 @@
   "chains": "pledge",
   "name": "Pledge",
   "title": "Pledgeway Explorer",
-  "description": "Read-only explorer for the Pledgeway network lanes: practical finance, carefully operated.",
+  "description": "Explorer for the Pledgeway network lanes: practical finance, carefully operated. A vote is signed in Keplr; everything else is read.",
   "icon": "/pledgeway.svg",
   "iconAlt": "Pledgeway",
   "brand": "Pledgeway",

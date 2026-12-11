@@ -1,4 +1,4 @@
-import { fetchData, get } from '@/libs';
+import { fetchData, get, post } from '@/libs';
 import { DEFAULT } from '@/libs';
 import {
   adapter,
@@ -11,7 +11,7 @@ import {
   registryVersionProfile,
   withCustomRequest,
 } from './api/registry';
-import { fromBase64 } from '@cosmjs/encoding';
+import { fromBase64, toBase64 } from '@cosmjs/encoding';
 import { PageRequest, type Block, type Channel, type Coin, type NodeInfo, type Tx, type TxResponse } from '@/types';
 import type { GovParams } from '@/types/gov';
 import { byPower, type NodeClient, type NodeTx, type Relay, type ValidatorSet } from '@/libs/node';
@@ -497,6 +497,58 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
       if (read?.responses.length) return fromNode();
       throw error;
     }
+  }
+
+  // A signed transaction, sent. A node is asked first, and the API where no node answered. What comes back is the
+  // chain's own: the hash the transaction goes by, and, where it was not taken, why it was not.
+  async broadcastTx(bytes: Uint8Array): Promise<{ hash: string; code: number; log: string }> {
+    const viaApi = async () => {
+      const answer = await post(`${this.endpoint}/cosmos/tx/v1beta1/txs`, {
+        tx_bytes: toBase64(bytes),
+        mode: 'BROADCAST_MODE_SYNC',
+      });
+      // An API that will not pass a transaction on says so beside a code, where one that does gives its response.
+      const response = answer?.tx_response || (answer?.code ? { code: answer.code, raw_log: answer.message } : {});
+      return {
+        hash: String(response.txhash || '').toUpperCase(),
+        code: Number(response.code || 0),
+        log: String(response.raw_log || ''),
+      };
+    };
+    if (!this.node) return viaApi();
+    try {
+      return await this.node.broadcast(bytes);
+    } catch (error) {
+      // No node answered, which is not a node refusing. The same bytes go to the API, and go by the same hash.
+      return viaApi();
+    }
+  }
+
+  // A transaction waited for by its hash until it is in a block: the height that carries it, and how it ended.
+  // Nothing where it is in none by the end. A node's index is asked, and the API where no node answered.
+  async waitTx(hash: string, patience = 90_000): Promise<{ height: string; code: number; log: string } | null> {
+    const until = Date.now() + patience;
+    while (Date.now() < until) {
+      const found = await this.inBlock(hash).catch(() => null);
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    return null;
+  }
+
+  private async inBlock(hash: string): Promise<{ height: string; code: number; log: string } | null> {
+    const indexed = this.node ? await this.node.indexed(`tx.hash='${hash}'`, 1, 1) : null;
+    if (indexed) {
+      const result = indexed.items[0]?.tx_result;
+      // A node that answered and holds nothing for the hash has been asked: the API is not asked behind it.
+      if (!result) return null;
+      return { height: String(indexed.items[0].height), code: Number(result.code || 0), log: result.log || '' };
+    }
+    const answer = await this.request<{ tx_response?: TxResponse }>(this.registry.tx_hash, { hash });
+    const response = answer?.tx_response;
+    return response?.height && Number(response.height) > 0
+      ? { height: String(response.height), code: Number(response.code || 0), log: String(response.raw_log || '') }
+      : null;
   }
   // tx
   async getTxsBySender(sender: string, page?: PageRequest) {

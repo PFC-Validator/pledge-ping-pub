@@ -1,12 +1,14 @@
 # Pledgeway Explorer
 
-Read-only block explorer for the three Pledgeway network lanes. The application
+Block explorer for the three Pledgeway network lanes. The application
 is deployed at `https://ping.pledge.pfc.zone` and reads public LCD and RPC
 endpoints directly; it does not cache chain state.
 
-The signing UI is deliberately removed. Pledge-1, Pledge-2 and Pledge-3 are
-independent forks that share an account prefix and chain identifier, so a wallet
-cannot reliably communicate which fork will receive a transaction.
+The one transaction it signs is a vote, and Keplr signs it: the explorer sends it
+to the lane being viewed and to nothing else. Pledge-1, Pledge-2 and Pledge-3 are
+independent forks that share an account prefix and chain identifier, so a
+signature for one lane is a valid vote on any of them. The review of a vote says
+so, and asks for it to be acknowledged before Keplr is asked to sign.
 
 ## Local verification
 

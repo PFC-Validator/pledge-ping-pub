@@ -241,7 +241,9 @@ export const STAKING = {
 /* ---------- governance ---------- */
 
 // The options of a vote, in the order Terra's chains count them: yes comes first, where the Cosmos SDK has no.
-const VOTES = ['VOTE_OPTION_UNSPECIFIED', 'VOTE_OPTION_YES', 'VOTE_OPTION_ABSTAIN', 'VOTE_OPTION_NO', 'VOTE_OPTION_VETO'];
+// The options by the name each is read under, in the order the chain numbers them. The codec writes an option by
+// these names alone; the chain's own name for the last is VOTE_OPTION_NO_WITH_VETO.
+export const VOTE_OPTIONS = ['VOTE_OPTION_UNSPECIFIED', 'VOTE_OPTION_YES', 'VOTE_OPTION_ABSTAIN', 'VOTE_OPTION_NO', 'VOTE_OPTION_VETO'];
 const STATUSES = [
   'PROPOSAL_STATUS_UNSPECIFIED',
   'PROPOSAL_STATUS_DEPOSIT_PERIOD',
@@ -252,7 +254,7 @@ const STATUSES = [
 ];
 // What Phoenix and the Pledge lanes name their tallies and their vote options: Terra's fork of the module.
 const TALLY: Shape = { 1: ['yes_count', 'text'], 2: ['abstain_count', 'text'], 3: ['no_count', 'text'], 4: ['no_with_veto_count', 'text'] };
-const WEIGHTED: Shape = { 1: ['option', { names: VOTES }], 2: ['weight', 'dec'] };
+const WEIGHTED: Shape = { 1: ['option', { names: VOTE_OPTIONS }], 2: ['weight', 'dec'] };
 const VOTE: Shape = { 1: ['proposal_id', 'count'], 2: ['voter', 'text'], 4: ['options', many(WEIGHTED)], 5: ['metadata', 'text'] };
 const PLAN: Shape = {
   1: ['name', 'text'],
@@ -541,7 +543,14 @@ const MODES: Record<number, string> = {
   129: 'SIGN_MODE_DIRECT_AUX',
   195: 'SIGN_MODE_EIP_191',
 };
-const SIGNED: Shape = { 1: ['public_key', one(KEYS)], 2: ['mode_info', { 1: ['single', { 1: ['mode', { names: MODES }] }] }], 3: ['sequence', 'count'] };
+// How one signer signed a transaction: its public key, the way it signed and the sequence it signed at. A vote is
+// written into this too, as into the parts of the transaction below; see libs/vote.ts.
+export const MODE_INFO: Shape = { 1: ['single', { 1: ['mode', { names: MODES }] }] };
+export const SIGNER: Shape = {
+  1: ['public_key', one(KEYS)],
+  2: ['mode_info', MODE_INFO],
+  3: ['sequence', 'count'],
+};
 
 // The header an IBC client is brought up to date with: the block it names, the commit for the block before it, and
 // the validators who could have signed either. An API prints these as the chain's own JSON does, in which a field
@@ -601,11 +610,11 @@ Object.assign(MESSAGES, {
   '/cosmos.staking.v1beta1.MsgUndelegate': { 1: ['delegator_address', 'text'], 2: ['validator_address', 'text'], 3: ['amount', COIN] },
   '/cosmwasm.wasm.v1.MsgStoreCode': { 1: ['sender', 'text'], 2: ['wasm_byte_code', 'bytes'], 5: ['instantiate_permission', ACCESS] },
   // The governance module's older vote, which an authorization still carries inside it.
-  '/cosmos.gov.v1beta1.MsgVote': { 1: ['proposal_id', 'count'], 2: ['voter', 'text'], 3: ['option', { names: VOTES }] },
+  '/cosmos.gov.v1beta1.MsgVote': { 1: ['proposal_id', 'count'], 2: ['voter', 'text'], 3: ['option', { names: VOTE_OPTIONS }] },
   '/cosmos.gov.v1.MsgVote': {
     1: ['proposal_id', 'count'],
     2: ['voter', 'text'],
-    3: ['option', { names: VOTES }],
+    3: ['option', { names: VOTE_OPTIONS }],
     4: ['options', { many: WEIGHTED, absent: true }],
     5: ['metadata', 'text'],
   },
@@ -624,19 +633,28 @@ Object.assign(MESSAGES, {
   },
 });
 
-// A transaction as an API passes it on: what it says, and what it took to sign it.
+// A transaction as an API passes it on: what it says, and what it took to sign it. The three parts are named
+// apart, as Keplr signs the first two and the third is made from them.
+export const TX_BODY: Shape = {
+  1: ['messages', many(one(MESSAGES))],
+  2: ['memo', 'text'],
+  3: ['timeout_height', 'count'],
+  4: ['extension_options', many(one({}))],
+  5: ['non_critical_extension_options', many(one({}))],
+};
+export const FEE: Shape = {
+  1: ['amount', coins],
+  2: ['gas_limit', 'count'],
+  3: ['payer', 'text'],
+  4: ['granter', 'text'],
+};
+export const AUTH_INFO: Shape = {
+  1: ['signer_infos', many(SIGNER)],
+  2: ['fee', FEE],
+  3: ['tip', { oneOf: {} }],
+};
 export const TRANSACTION: Shape = {
-  1: ['body', {
-    1: ['messages', many(one(MESSAGES))],
-    2: ['memo', 'text'],
-    3: ['timeout_height', 'count'],
-    4: ['extension_options', many(one({}))],
-    5: ['non_critical_extension_options', many(one({}))],
-  }],
-  2: ['auth_info', {
-    1: ['signer_infos', many(SIGNED)],
-    2: ['fee', { 1: ['amount', coins], 2: ['gas_limit', 'count'], 3: ['payer', 'text'], 4: ['granter', 'text'] }],
-    3: ['tip', { oneOf: {} }],
-  }],
+  1: ['body', TX_BODY],
+  2: ['auth_info', AUTH_INFO],
   3: ['signatures', many('bytes')],
 };
