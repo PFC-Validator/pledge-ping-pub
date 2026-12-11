@@ -7,7 +7,6 @@ import { operatorAddressToAccount } from '@/libs/address';
 import { couldBeContract } from '@/libs/contracts';
 import { addressLabel, moduleOf, moduleName } from '@/libs/labels';
 import { byOperator } from '@/libs/validators';
-import { rowOfResponse } from '@/libs/tx';
 import { ago, amount, clock, int } from '@/libs/format';
 import { dollars, figure as quantity, worth, type Pool } from '@/libs/tokens';
 import { useCopy } from '@/composables/useCopy';
@@ -18,11 +17,10 @@ import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import HoldingsTable from '@/components/HoldingsTable.vue';
 import TokenFace from '@/components/TokenFace.vue';
-import TxTable from '@/components/TxTable.vue';
+import AccountTransactions from '@/components/AccountTransactions.vue';
 import { DEFAULT_VERSION, WasmRestClient } from '@/modules/[chain]/cosmwasm/WasmClient';
 import type { TokenInfo } from '@/stores/useTokens';
-import { PageRequest } from '@/types';
-import type { AuthAccount, Delegation, DelegatorRewards, TxResponse, UnbondingResponses } from '@/types';
+import type { AuthAccount, Delegation, DelegatorRewards, UnbondingResponses } from '@/types';
 import { edition } from '@/libs/edition';
 
 const props = defineProps(['address', 'chain']);
@@ -61,12 +59,6 @@ const {
 const delegations = ref<Delegation[]>([]);
 const rewards = ref<DelegatorRewards | null>(null);
 const unbonding = ref<UnbondingResponses[]>([]);
-const sent = ref<TxResponse[]>([]);
-const received = ref<TxResponse[]>([]);
-// Whether the lane answered both searches of the address's transactions, with lists or with nothing. One that did
-// not leaves the lists empty without that saying the address has no history.
-const historyAnswered = ref(false);
-const tab = ref<'sent' | 'received'>('sent');
 const qrOpen = ref(false);
 const ofacSanctioned = ref(false);
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -81,9 +73,6 @@ function reset() {
   delegations.value = [];
   rewards.value = null;
   unbonding.value = [];
-  sent.value = [];
-  received.value = [];
-  historyAnswered.value = false;
   earned.value = [];
   ofacSanctioned.value = false;
 
@@ -97,7 +86,7 @@ function reset() {
 }
 watch(() => [props.address, props.chain], reset, { immediate: true });
 
-// The stake and the transaction lists are read once the lane has said the address is an account.
+// Load stake independently of the transaction index.
 watch(
   state,
   async (now) => {
@@ -105,30 +94,15 @@ watch(
     const target = address.value;
     const chain = props.chain;
     const rpc = blockchain.rpc;
-    const latest = new PageRequest();
-    latest.limit = 5;
-    latest.count_total = false;
-    const answered = [false, false];
-    const list =
-      (at: number) =>
-      (found: { tx_responses?: TxResponse[] } | null): TxResponse[] => {
-        answered[at] = true;
-        return found?.tx_responses || [];
-      };
-    const [delegated, rewarded, releasing, outgoing, incoming] = await Promise.all([
+    const [delegated, rewarded, releasing] = await Promise.all([
       attempt(rpc.getStakingDelegations(target).then((x) => x.delegation_responses || []), [] as Delegation[]),
       attempt(rpc.getDistributionDelegatorRewards(target), null as DelegatorRewards | null),
       attempt(rpc.getStakingDelegatorUnbonding(target).then((x) => x.unbonding_responses || []), [] as UnbondingResponses[]),
-      attempt(rpc.getTxsBySender(target).then(list(0)), [] as TxResponse[]),
-      attempt(rpc.getTxs(`?events=coin_received.receiver='${target}'`, {}, latest).then(list(1)), [] as TxResponse[]),
     ]);
     if (target !== address.value || chain !== props.chain || state.value !== 'ready') return;
     delegations.value = delegated;
     rewards.value = rewarded;
     unbonding.value = releasing;
-    sent.value = outgoing;
-    received.value = incoming;
-    historyAnswered.value = answered[0] && answered[1];
     // A reward is a token coming to the address: it is said beside the balance of the same token.
     earned.value = rewarded?.total || [];
   },
@@ -302,14 +276,6 @@ const unbondingRows = computed(() =>
 );
 const releasingEntries = computed(() => unbondingRows.value.length);
 
-/* ---------- transactions ---------- */
-
-const txRows = computed(() => (tab.value === 'sent' ? sent.value : received.value).map(rowOfResponse));
-// The account has signed transactions, by its own sequence, yet the lane's index holds none of them.
-const unindexed = computed(() => historyAnswered.value && sequence.value > 0 && !sent.value.length && !received.value.length);
-// The lane did not answer for the address's transactions: its API stands behind its nodes for a search by events,
-// and it is the API that did not answer.
-const historyMissing = computed(() => !historyAnswered.value);
 </script>
 
 <template>
@@ -321,6 +287,7 @@ const historyMissing = computed(() => !historyAnswered.value);
         <span v-if="label" class="chip chip--live">{{ label }}</span>
       </template>
       <template #actions>
+        <a v-if="state === 'ready'" class="btn" href="#transactions">Transactions</a>
         <button type="button" class="btn" :aria-pressed="saved" @click="keep">
           <Icon :icon="saved ? 'mdi:star' : 'mdi:star-outline'" class="text-base" />{{ saved ? 'Saved' : 'Save' }}
         </button>
@@ -414,28 +381,6 @@ const historyMissing = computed(() => !historyAnswered.value);
         </div>
       </dl>
 
-      <div v-if="historyMissing" class="banner banner--info">
-        <Icon icon="mdi:information-outline" class="text-base" />
-        <div class="banner-body">
-          <strong>The transaction history of this address was not returned.</strong>
-          <p>
-            The {{ edition.noun }}'s API did not answer the search for it. The lists below are empty for that reason, and not because the
-            address has sent or received nothing.
-          </p>
-        </div>
-      </div>
-
-      <div v-else-if="unindexed" class="banner banner--info">
-        <Icon icon="mdi:information-outline" class="text-base" />
-        <div class="banner-body">
-          <strong>The transaction history of this address is not on this {{ edition.noun }}.</strong>
-          <p>
-            Its sequence is {{ int(sequence) }}, so it has signed transactions, but the {{ edition.noun }}'s transaction index returns none. The lists
-            below stay empty whatever this address has done.
-          </p>
-        </div>
-      </div>
-
       <div class="cols cols-split">
         <section class="panel">
           <div class="panel-h">
@@ -517,7 +462,12 @@ const historyMissing = computed(() => !historyAnswered.value);
                 <dt>Name</dt>
                 <dd>{{ issued.name || '—' }}</dd>
                 <dt>Symbol</dt>
-                <dd>{{ issued.symbol }}<span class="dim"> · {{ issued.decimals ?? 0 }} decimals</span></dd>
+                <dd>
+                  <span class="asset">
+                    <TokenFace :token="{ ref: address, symbol: issued.symbol, name: issued.name }" />
+                    {{ issued.symbol }} <span class="dim">{{ issued.decimals ?? 0 }} decimals</span>
+                  </span>
+                </dd>
                 <dt>Supply</dt>
                 <dd><span class="num">{{ quantity(Number(issued.total_supply || 0) / 10 ** (issued.decimals ?? 0)) }}</span> {{ issued.symbol }}</dd>
                 <dt>Minter</dt>
@@ -655,23 +605,7 @@ const historyMissing = computed(() => !historyAnswered.value);
       </div>
 
       <div class="cols">
-        <section class="panel">
-          <div class="panel-h">
-            <h2>Transactions</h2>
-            <div class="seg" role="group" aria-label="Transactions">
-              <button type="button" :aria-pressed="tab === 'sent'" @click="tab = 'sent'">Sent<span class="count">{{ sent.length }}</span></button>
-              <button type="button" :aria-pressed="tab === 'received'" @click="tab = 'received'">Received<span class="count">{{ received.length }}</span></button>
-            </div>
-          </div>
-          <Empty v-if="!txRows.length" icon="mdi:swap-horizontal" :title="tab === 'sent' ? 'No transactions sent' : 'No transactions received'">
-            <template v-if="unindexed">The {{ edition.noun }}'s transaction index does not carry this address's history.</template>
-            <template v-else>This {{ edition.noun }}'s API returns no {{ tab === 'sent' ? 'sent' : 'incoming' }} transaction for the address.</template>
-          </Empty>
-          <div v-else class="tscroll"><TxTable :rows="txRows" :chain="chain" /></div>
-          <div class="panel-f">
-            <span>Sent lists the latest transactions the address signed; received, the latest that paid it.</span>
-          </div>
-        </section>
+        <AccountTransactions :key="chain + address" :chain="chain" :address="address" :sequence="sequence" />
       </div>
     </template>
 

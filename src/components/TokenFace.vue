@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { initialsOf, tintOf, type Token } from '@/libs/tokens';
+import terraLogos from '@/data/terra-logos.json';
 
 // A token's badge: its logo where one is public, and otherwise its initials, on the colour its symbol gives it.
-const props = defineProps<{ token: Token; small?: boolean }>();
+const props = defineProps<{ token: Pick<Token, 'ref' | 'symbol' | 'name' | 'logo'>; small?: boolean }>();
+// Match the complete IBC denom, factory denom or CW20 contract, never the ticker.
+const registry: Record<string, string> = terraLogos;
+const logo = computed(() => {
+  const path = registry[props.token.ref];
+  return path ? 'https://raw.githubusercontent.com/cosmos/chain-registry/master/' + path : props.token.logo;
+});
 // A logo that fails to load gives way to the initials underneath it.
 const broken = ref(false);
 watch(
-  () => props.token.logo,
+  logo,
   () => {
     broken.value = false;
   },
@@ -24,6 +31,6 @@ const initials = computed(() => initialsOf(props.token.symbol));
     aria-hidden="true"
   >
     <span class="face-text" :class="{ 'face-text--four': initials.length === 4 }">{{ initials }}</span>
-    <img v-if="token.logo && !broken" :src="token.logo" alt="" loading="lazy" decoding="async" @error="broken = true" />
+    <img v-if="logo && !broken" :src="logo" alt="" loading="lazy" decoding="async" @error="broken = true" />
   </span>
 </template>
