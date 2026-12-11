@@ -1,9 +1,11 @@
+import { markRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { ChainConfig, Endpoint } from '@/types/chaindata';
 import { useDashboard} from './useDashboard';
 import type { NavLink } from '@/layouts/types';
 import { useRouter } from 'vue-router';
 import { CosmosRestClient } from '@/libs/client';
+import { NodeClient, nodesOf } from '@/libs/node';
 import {
   useBankStore,
   useBaseStore,
@@ -16,6 +18,7 @@ import {
 } from '.';
 import { useBlockModule } from '@/modules/[chain]/block/block';
 import { DEFAULT } from '@/libs';
+import { projects } from '@/data/ecosystem';
 import type { Block } from '@/types';
 
 // The tab order of the module pages. A module that is not named goes after these, in the order of its route.
@@ -24,14 +27,17 @@ const TAB_ORDER = [
   'staking',
   'treasury',
   'governance',
+  'community-pool',
   'blocks',
   'tx',
   'uptime',
   'parameters',
   'ibc',
+  'assets',
   'supply',
   'consensus',
   'cosmwasm',
+  'ecosystem',
 ];
 const tabPosition = (key: string) => {
   const index = TAB_ORDER.indexOf(key);
@@ -79,7 +85,8 @@ export const useBlockchain = defineStore('blockchain', {
     },
     // The chain's module pages, as module tabs. A route is a module when its meta names an i18n key and the
     // chain's feature list includes it. They follow the tab order of the console; a module not named there
-    // follows in the order of its route. The treasury page needs an address to open, so the lane names one.
+    // follows in the order of its route. The treasury page needs an address to open, so the lane names one. The
+    // ecosystem page needs a list of projects, which an edition may not keep.
     modules(): NavLink[] {
       const router = useRouter();
       const routes = router?.getRoutes() || [];
@@ -87,6 +94,7 @@ export const useBlockchain = defineStore('blockchain', {
         .filter((x) => x.meta.i18n) // defined menu name
         .filter((x) => !this.current?.features || this.current.features.includes(String(x.meta.i18n))) // filter none-custom module
         .filter((x) => String(x.meta.i18n) !== 'treasury' || !!this.current?.treasury)
+        .filter((x) => String(x.meta.i18n) !== 'ecosystem' || projects.length > 0)
         .map((x) => ({
           title: MODULE_LABEL[String(x.meta.i18n)] || `module.${x.meta.i18n}`,
           key: String(x.meta.i18n),
@@ -158,7 +166,13 @@ export const useBlockchain = defineStore('blockchain', {
     async setRestEndpoint(endpoint: Endpoint) {
       this.connErr = '';
       this.endpoint = endpoint;
-      this.rpc = CosmosRestClient.newStrategy(endpoint.address, this.current);
+      const api = CosmosRestClient.newStrategy(endpoint.address, this.current);
+      const node = new NodeClient(this.chainName, nodesOf(this.current), this.current?.bech32ConsensusPrefix || 'cosmosvalcons', api);
+      // The chain's nodes and its API are opened together, so that what is read belongs to the same opening. A node
+      // is asked first, for the chain's state as for its blocks, and the API stands behind it.
+      api.node = node;
+      this.rpc = api;
+      this.node = markRaw(node);
       localStorage.setItem(`endpoint-${this.chainName}`, JSON.stringify(endpoint));
     },
     async setCurrent(name: string) {

@@ -30,3 +30,11 @@ jobs:
         run: yarn build
         env:
           NODE_OPTIONS: --max_old_space_size=4096
+
+      # The Phoenix edition is the same code built with another edition (see editions/). The type-check ran with
+      # the first build, so this one only builds.
+      - name: Build the Phoenix edition
+        run: yarn build-only
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+          VITE_EDITION: phoenix

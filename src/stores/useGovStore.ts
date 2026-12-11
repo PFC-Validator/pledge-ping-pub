@@ -84,18 +84,19 @@ export const useGovStore = defineStore('govStore', {
     async fetchParams() {
       const client = this.blockchain.rpc;
       try {
-        const res = (await client?.getGovParamsDeposit()) as GovParams & {
-          params?: Record<string, unknown>;
-        };
+        // The three sets are asked for one at a time: a node answers only the set asked for, as this chain's API
+        // does, so none of them can be had from another's answer.
+        const [voting, deposit, tally] = await Promise.all([
+          client?.getGovParamsVoting(),
+          client?.getGovParamsDeposit(),
+          client?.getGovParamsTally(),
+        ]);
         // The lane, or its endpoint, was changed while these were being read: what answered is another's.
         if (client !== this.blockchain.rpc) return;
-        // This chain's API answers the request for the tally parameters with an error and carries every parameter
-        // in one object instead; another chain answers each request on its own.
         const all = {
-          ...(res?.voting_params || {}),
-          ...(res?.deposit_params || {}),
-          ...(res?.tally_params || {}),
-          ...(res?.params || {}),
+          ...(voting?.voting_params || {}),
+          ...(deposit?.deposit_params || {}),
+          ...(tally?.tally_params || {}),
         } as Record<string, unknown>;
         this.params = {
           voting: {

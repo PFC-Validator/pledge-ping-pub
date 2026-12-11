@@ -5,12 +5,13 @@ import { useBlockchain, useDashboard } from '@/stores';
 import { CosmosRestClient } from '@/libs/client';
 import { valconsToBase64 } from '@/libs/address';
 import { consensusAddress } from '@/libs/validators';
-import { chainTitle, laneOf } from '@/libs/lanes';
+import { chainTitle } from '@/libs/lanes';
 import { clock, int, percent } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import type { SigningInfo, Validator } from '@/types';
+import { Noun, edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -36,7 +37,8 @@ function save() {
   localStorage.setItem(STORE, JSON.stringify(watched.value));
 }
 
-const lanes = computed(() => Object.keys(dashboard.chains).filter((name) => laneOf(name)));
+// Every chain of the edition, that a validator can be watched from any of them.
+const lanes = computed(() => Object.keys(dashboard.chains));
 const isWatched = (chain: string, address: string) => (watched.value[chain] || []).includes(address);
 
 interface Watched {
@@ -219,7 +221,7 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
 
 <template>
   <div>
-    <PageHead sub="Validators from any lane, watched in one list. The list is kept in this browser, not on the chain.">
+    <PageHead :sub="`Validators from any ${edition.noun}, watched in one list. The list is kept in this browser, not on the chain.`">
       <template #default>My validators</template>
       <template #actions>
         <button type="button" class="btn btn-primary" @click="open"><Icon icon="mdi:plus" class="text-base" />Add validators</button>
@@ -232,7 +234,7 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
         <dd class="lead">{{ int(rows.length) }}<small> validator{{ rows.length === 1 ? '' : 's' }}</small></dd>
       </div>
       <div>
-        <dt>Lanes</dt>
+        <dt>{{ Noun }}s</dt>
         <dd>{{ int(laneCount) }}</dd>
       </div>
       <div>
@@ -249,10 +251,12 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
       <section class="panel">
         <div class="panel-h">
           <h2>Watched</h2>
-          <span class="meta">{{ reading ? 'Reading each lane…' : 'Read from each lane’s slashing module' }}</span>
+          <span class="meta">{{
+            reading ? `Reading each ${edition.noun}…` : `Read from each ${edition.noun}’s slashing module`
+          }}</span>
         </div>
         <Empty v-if="!rows.length" icon="mdi:star-outline" title="No validators watched yet">
-          Add validators from any lane and their signing is kept in one list here.
+          Add validators from any {{ edition.noun }} and their signing is kept in one list here.
           <template #action>
             <button type="button" class="btn" @click="open"><Icon icon="mdi:plus" class="text-base" />Add validators</button>
           </template>
@@ -261,7 +265,7 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
           <table class="tbl">
             <thead>
               <tr>
-                <th scope="col">Lane</th>
+                <th scope="col">{{ Noun }}</th>
                 <th scope="col">Validator</th>
                 <th scope="col">Status</th>
                 <th scope="col" class="r">Missed</th>
@@ -298,7 +302,7 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
         </div>
         <div class="panel-f">
           <span>
-            <template v-if="missedTotal || jailed">{{ missedTotal }} missed in the lanes’ windows · {{ jailed }} jailed. </template>Open a lane to see its validators block by block.
+            <template v-if="missedTotal || jailed">{{ missedTotal }} missed in the {{ edition.noun }}s’ windows · {{ jailed }} jailed. </template>Open a {{ edition.noun }} to see its validators block by block.
           </span>
           <button type="button" class="linklike" @click="load">Read again</button>
         </div>
@@ -314,7 +318,7 @@ const jailed = computed(() => rows.value.filter((row) => row.until > Date.now() 
             <Icon icon="mdi:close" class="text-base" />
           </button>
         </div>
-        <div class="seg self-start" role="group" aria-label="Lane">
+        <div class="seg self-start" role="group" :aria-label="Noun">
           <button v-for="name in lanes" :key="name" type="button" :aria-pressed="lane === name" @click="choose(name)">
             {{ chainTitle(dashboard.chains[name]) }}
           </button>

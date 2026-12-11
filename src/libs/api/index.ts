@@ -114,6 +114,8 @@ export const DEFAULT: RequestRegistry = {
     url: '/cosmos/base/tendermint/v1beta1/abci_query',
     adapter,
   },
+  // Blocks and validator sets are read from the node itself; an API only passes on what its own node says
+  // (libs/node.ts). These are asked of the API where none of the chain's nodes answers a browser.
   base_tendermint_block_latest: {
     url: '/cosmos/base/tendermint/v1beta1/blocks/latest',
     adapter,
@@ -122,16 +124,17 @@ export const DEFAULT: RequestRegistry = {
     url: '/cosmos/base/tendermint/v1beta1/blocks/{height}',
     adapter,
   },
-  base_tendermint_node_info: {
-    url: '/cosmos/base/tendermint/v1beta1/node_info',
-    adapter,
-  },
   base_tendermint_validatorsets_latest: {
     url: '/cosmos/base/tendermint/v1beta1/validatorsets/latest',
     adapter,
   },
   base_tendermint_validatorsets_height: {
     url: '/cosmos/base/tendermint/v1beta1/validatorsets/{height}',
+    adapter,
+  },
+  // What only the API serves: the node's own account of itself, with the software the application runs.
+  base_tendermint_node_info: {
+    url: '/cosmos/base/tendermint/v1beta1/node_info',
     adapter,
   },
   tx_txs: { url: '/cosmos/tx/v1beta1/txs', adapter },

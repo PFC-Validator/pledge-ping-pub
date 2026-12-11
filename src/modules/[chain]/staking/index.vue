@@ -8,6 +8,7 @@ import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import type { SlashingParam, Validator } from '@/types';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -68,16 +69,13 @@ const dayInBlocks = computed(() => {
   return ms > 0 && blocks > 0 ? Math.round((86400 * 1000 * blocks) / ms) : 0;
 });
 
-// The voting power at a height, by consensus key. The API pages it a hundred validators at a time.
+// The voting power at a height, by consensus key, read from the lane's node.
 async function powerAt(height: string) {
   const out: Record<string, number> = {};
-  for (let offset = 0; ; offset += 100) {
-    const page = height ? await base.fetchValidatorByHeight(Number(height), offset) : await base.fetchLatestValidators(offset);
-    (page?.validators || []).forEach((v) => {
-      out[v.pub_key.key] = Number(v.voting_power);
-    });
-    if ((page?.validators || []).length < 100) break;
-  }
+  const set = height ? await base.fetchValidatorByHeight(Number(height)) : await base.fetchLatestValidators();
+  (set?.validators || []).forEach((v) => {
+    out[v.pub_key.key] = Number(v.voting_power);
+  });
   return out;
 }
 
@@ -168,7 +166,7 @@ const sub = computed(() => {
   const parts: string[] = [];
   if (active.value.length) {
     parts.push(
-      `${active.value.length} validator${active.value.length === 1 ? '' : 's'} hold${active.value.length === 1 ? 's' : ''} the active set on this lane.`,
+      `${active.value.length} validator${active.value.length === 1 ? '' : 's'} hold${active.value.length === 1 ? 's' : ''} the active set on this ${edition.noun}.`,
     );
   }
   if (staking.params.min_commission_rate) {
@@ -244,9 +242,9 @@ const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
           :title="tab === 'active' ? 'No validators returned' : `No ${tab} validators`"
         >
           <template v-if="tab === 'active'">
-            This lane's API has not returned the active set. Its figures may be stale or missing until it answers.
+            This {{ edition.noun }}'s nodes and its API have not returned the active set. Its figures may be stale or missing until one of them does.
           </template>
-          <template v-else>Every validator on this lane is in another set.</template>
+          <template v-else>Every validator on this {{ edition.noun }} is in another set.</template>
         </Empty>
 
         <div v-else class="tscroll">
@@ -310,7 +308,7 @@ const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
           <span class="dim">Uptime is the share of the last {{ int(window) }} blocks a validator signed.</span>
         </div>
         <div v-else class="panel-f">
-          <span>{{ rows.length }} {{ tab }} validator{{ rows.length === 1 ? '' : 's' }} on this lane</span>
+          <span>{{ rows.length }} {{ tab }} validator{{ rows.length === 1 ? '' : 's' }} on this {{ edition.noun }}</span>
         </div>
       </section>
     </div>

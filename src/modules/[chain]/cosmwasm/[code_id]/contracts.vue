@@ -8,6 +8,7 @@ import { useWasmStore } from '../WasmStore';
 import type { ContractInfo, PaginabledContracts } from '../types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['code_id', 'chain']);
 
@@ -69,7 +70,7 @@ async function showInfo(address: string) {
 
 <template>
   <div>
-    <PageHead page="CosmWasm" :sub="byCode ? `Contracts instantiated from code #${code_id} on this lane.` : `Contracts whose code ${code_id} uploaded on this lane.`">
+    <PageHead page="CosmWasm" :sub="byCode ? `Contracts instantiated from code #${code_id} on this ${edition.noun}.` : `Contracts whose code ${code_id} uploaded on this ${edition.noun}.`">
       <template #actions>
         <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
       </template>
@@ -106,10 +107,13 @@ async function showInfo(address: string) {
 
     <div class="cols">
       <section class="panel">
-        <div class="panel-h"><h2>Contracts</h2><span class="meta">{{ contracts.length ? `${contracts.length} on this lane` : '' }}</span></div>
+        <div class="panel-h">
+          <h2>Contracts</h2>
+          <span class="meta">{{ contracts.length ? `${contracts.length} on this ${edition.noun}` : '' }}</span>
+        </div>
         <Empty v-if="!reading && !contracts.length" icon="mdi:file-document-multiple-outline" title="No contract returned">
-          <template v-if="byCode">No contract on this lane was instantiated from code #{{ code_id }}.</template>
-          <template v-else>No contract on this lane runs code that {{ code_id }} uploaded.</template>
+          <template v-if="byCode">No contract on this {{ edition.noun }} was instantiated from code #{{ code_id }}.</template>
+          <template v-else>No contract on this {{ edition.noun }} runs code that {{ code_id }} uploaded.</template>
         </Empty>
         <div v-else-if="contracts.length" class="tscroll">
           <table class="tbl">

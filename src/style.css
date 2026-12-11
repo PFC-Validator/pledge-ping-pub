@@ -123,6 +123,10 @@
     border-color: hsl(var(--shell-btn-line));
     color: hsl(var(--shell-text));
   }
+  /* The plate of an edition with one chain. It names the chain and is not a control, so it does not lift. */
+  .laneplate--still:hover {
+    background: transparent;
+  }
   .topnav {
     display: flex;
     gap: 2px;
@@ -618,6 +622,8 @@
   /* ---------- grid and panels ---------- */
   .cols {
     display: grid;
+    /* One column that cannot be widened by what is in it: a row of panels that does not fit runs on inside its panel. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     margin-top: 12px;
   }
@@ -1087,6 +1093,11 @@
     min-height: 1.75rem;
     font-size: var(--fs-12);
   }
+  .input::placeholder,
+  .textarea::placeholder {
+    color: hsl(var(--text-3));
+    opacity: 1;
+  }
   .input-xs,
   .select-xs {
     height: 1.5rem;
@@ -1403,6 +1414,21 @@
     max-height: min(52vh, 420px);
     overflow: auto;
     padding: 6px;
+  }
+  /* A saved address in the search dialog: one to a line, opening where it leads. */
+  .dialog-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    text-align: left;
+    color: hsl(var(--text));
+    font-size: var(--fs-13);
+  }
+  .dialog-row:hover {
+    background: hsl(var(--raise));
   }
   .dialog-h {
     padding: 16px 16px 0;
@@ -2211,10 +2237,13 @@
     font-size: var(--fs-12);
     color: hsl(var(--text-2));
   }
-  /* Segmented control: text buttons, the chosen one filled. It sits in panel headers, so it carries no frame of its own. */
+  /* Segmented control: text buttons, the chosen one filled. It sits in panel headers, so it carries no frame of its own.
+     Where it is wider than its panel it runs on sideways, as the tabs above do. */
   .seg {
     display: inline-flex;
     gap: 2px;
+    max-width: 100%;
+    overflow-x: auto;
   }
   .seg button {
     height: 28px;
@@ -2352,6 +2381,22 @@
   .tbl td .hash {
     max-width: 250px;
   }
+  /* An event log: one event to a line, its attributes stacked under one another, a long value wrapping rather
+     than running the table sideways. */
+  table.events td {
+    vertical-align: top;
+  }
+  table.events td:last-child {
+    min-width: 300px;
+    overflow-wrap: anywhere;
+  }
+  .events .attr {
+    font-size: var(--fs-12);
+    line-height: 1.7;
+  }
+  .events .attr .mono {
+    color: hsl(var(--text));
+  }
   /* A scale with a marker: where a value sits between zero and its maximum. */
   .scale {
     position: relative;
@@ -2451,6 +2496,46 @@
   .spark-bar--none {
     fill: hsl(var(--line-strong));
   }
+  /* The market's price of the staking token, and its change over a day, on one line. */
+  .market {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .market-price {
+    font-size: var(--fs-20);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: hsl(var(--text));
+  }
+  .market small {
+    font-size: var(--fs-12);
+    font-weight: 400;
+  }
+  /* The week's price as a line, drawn in the colour of its change. */
+  .market-line {
+    height: 44px;
+    margin-top: 10px;
+    color: hsl(var(--live));
+  }
+  .market-line.is-down {
+    color: hsl(var(--danger));
+  }
+  /* The stake of a chain in two parts, bonded and the rest of what there is, as one bar. */
+  .bonded {
+    position: relative;
+    height: 8px;
+    border-radius: 4px;
+    background: hsl(var(--well));
+    overflow: hidden;
+  }
+  .bonded > i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 4px;
+    background: hsl(var(--live));
+  }
   .ubars-wrap {
     overflow-x: auto;
   }
@@ -2479,11 +2564,15 @@
     background: hsl(var(--well));
     box-shadow: inset 0 0 0 1px hsl(var(--line-strong));
   }
+  /* One mark for each validator. A strip too long for its row takes the whole of the row and folds, rather than
+     running on under the panel beside it; a short one keeps its place beside the count that follows it. */
   .bits {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 3px;
     vertical-align: middle;
     margin-right: 8px;
+    max-width: 100%;
   }
   .bits i {
     width: 8px;

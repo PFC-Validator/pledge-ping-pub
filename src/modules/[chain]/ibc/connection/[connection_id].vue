@@ -10,6 +10,7 @@ import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import TxTable from '@/components/TxTable.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain', 'connection_id']);
 
@@ -102,20 +103,20 @@ watch(
           <span class="led" :class="{ 'led--danger': conn && !open }"></span>{{ id }}
         </span>
       </template>
-      <template #sub>Between this lane and {{ state?.chain_id || 'its counterparty' }}.</template>
+      <template #sub>Between this {{ edition.noun }} and {{ state?.chain_id || 'its counterparty' }}.</template>
       <template #actions>
         <RouterLink class="btn" :to="`/${chain}/ibc/connection`"><Icon icon="mdi:arrow-left" class="text-base" />All connections</RouterLink>
       </template>
     </PageHead>
 
     <Empty v-if="!reading && !conn" icon="mdi:link-variant" title="Connection not returned">
-      This lane’s API did not return {{ id }}. It may not exist on this lane, or the lane may not be answering.
+      This {{ edition.noun }}’s API did not return {{ id }}. It may not exist on this {{ edition.noun }}, or the {{ edition.noun }} may not be answering.
     </Empty>
 
     <template v-else>
       <dl class="readout">
         <div>
-          <dt>This lane</dt>
+          <dt>This {{ edition.noun }}</dt>
           <dd>{{ base.latest?.block?.header?.chain_id || '—' }}</dd>
         </div>
         <div>
@@ -190,7 +191,7 @@ watch(
         <section class="panel">
           <div class="panel-h"><h2>Client</h2><span class="meta">{{ client?.client_id || '' }}</span></div>
           <Empty icon="mdi:shield-key-outline" title="Client state not returned">
-            This lane’s API did not return the state of {{ client?.client_id || 'the client' }} behind this connection.
+            This {{ edition.noun }}’s API did not return the state of {{ client?.client_id || 'the client' }} behind this connection.
           </Empty>
         </section>
       </div>
@@ -246,7 +247,7 @@ watch(
             </span>
           </div>
           <Empty v-if="!packets.length" icon="mdi:package-down" :title="active.channel ? 'No packets returned' : 'Choose a channel'">
-            <template v-if="active.channel">This lane’s API has returned no packet for that channel and direction.</template>
+            <template v-if="active.channel">This {{ edition.noun }}’s API has returned no packet for that channel and direction.</template>
             <template v-else>The packets a channel sent or received are listed when one of its channels is asked.</template>
           </Empty>
           <div v-else class="tscroll"><TxTable :rows="packets" :chain="chain" /></div>

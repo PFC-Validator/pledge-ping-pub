@@ -7,6 +7,7 @@ import { PageRequest, type Channel, type Connection, type Pagination } from '@/t
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -17,6 +18,11 @@ const route = useRoute();
 const detail = computed(() => !!route.params.connection_id);
 
 // The two lists the lane keeps of its IBC traffic: its connections, and the channels that run over them.
+// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and
+// said so.
+const sub = edition.rehearsal
+  ? 'Connections and channels are part of the state each lane carried forward from the fork.'
+  : 'Connections and channels as the chain keeps them, and what has passed over each.';
 type View = 'connections' | 'channels';
 const view = ref<View>('connections');
 const reading = ref(true);
@@ -95,7 +101,7 @@ const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
     <PageHead
       v-if="!detail"
       page="IBC"
-      sub="Connections and channels are part of the state each lane carried forward from the fork."
+      :sub="sub"
     />
 
     <div v-if="!detail" class="cols">
@@ -113,7 +119,7 @@ const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
           icon="mdi:link-variant"
           :title="view === 'connections' ? 'Connections not returned' : 'Channels not returned'"
         >
-          This lane’s API has not returned its {{ view }}. Nothing here is live until it answers.
+          This {{ edition.noun }}’s nodes and its API have not returned its {{ view }}. Nothing here is live until one of them does.
         </Empty>
 
         <div v-else-if="rows.length && view === 'connections'" class="tscroll">

@@ -7,6 +7,7 @@ import type { AuthAccount, Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -72,7 +73,7 @@ const pubkeyOf = (account: AuthAccount) => {
   <div>
     <PageHead
       page="Accounts"
-      sub="Every account the lane’s auth module holds, in the order it keeps them. An account’s own page opens from its address."
+      :sub="`Every account the ${edition.noun}’s auth module holds, in the order it keeps them. An account’s own page opens from its address.`"
     />
 
     <dl class="readout">
@@ -97,7 +98,7 @@ const pubkeyOf = (account: AuthAccount) => {
       <section class="panel">
         <div class="panel-h"><h2>Accounts</h2><span class="meta">{{ accounts.length }} on this page</span></div>
         <Empty v-if="!reading && !accounts.length" icon="mdi:account-outline" title="No accounts returned">
-          This lane's API has not returned a page of accounts.
+          This {{ edition.noun }}'s nodes and its API have not returned a page of accounts.
         </Empty>
         <div v-else-if="accounts.length" class="tscroll">
           <table class="tbl">

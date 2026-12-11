@@ -2,11 +2,13 @@
 import { onMounted, ref, watch } from 'vue';
 import { useBlockchain, useFormatter, useStakingStore } from '@/stores';
 import { int } from '@/libs/format';
+import { issuedName } from '@/libs/tokens';
 import { PageRequest, type Coin, type DenomMetadata, type Pagination } from '@/types';
 import type { Asset } from '@/types/chaindata';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -38,7 +40,7 @@ function describe(coin: Coin, metadatas: DenomMetadata[]): Row {
   const metadata = metadatas.find((x) => x.base === coin.denom);
   const units = (metadata?.denom_units || asset?.denom_units || []).map((x) => `${x.denom} · 10^${x.exponent}`);
   return {
-    denom: asset?.symbol || metadata?.symbol || coin.denom.split('/').pop() || coin.denom,
+    denom: asset?.symbol || metadata?.symbol || issuedName(coin.denom) || coin.denom,
     amount: int(format.tokenAmountNumber({ amount: coin.amount, denom: coin.denom })),
     base: coin.denom,
     display: metadata?.display || metadata?.description || coin.denom,
@@ -56,8 +58,9 @@ async function pageload(p: number) {
     const metadatas = (await chainStore.rpc.getBankDenomMetadata()).metadatas || [];
     const [supply, own] = await Promise.all([
       chainStore.rpc.getBankSupply(pageRequest),
-      // The staking token is read on its own as well, so that it can lead whatever page is open.
-      chainStore.rpc.getBankSupplyByDenom(staking.params.bond_denom).catch(() => null),
+      // The staking token is read on its own as well, so that it can lead whatever page is open. The staking
+      // parameters name it, and may not be read yet: then the page holds what the bank returns, in its order.
+      staking.params.bond_denom ? chainStore.rpc.getBankSupplyByDenom(staking.params.bond_denom).catch(() => null) : null,
     ]);
     if (chain !== props.chain) return;
     const rows = (supply.supply || []).map((coin: Coin) => describe(coin, metadatas));
@@ -97,7 +100,7 @@ watch(
 
 <template>
   <div>
-    <PageHead page="Supply" sub="What the bank module holds on this lane, one denomination to a row." />
+    <PageHead page="Supply" :sub="`What the bank module holds on this ${edition.noun}, one denomination to a row.`" />
 
     <div class="cols">
       <section class="panel">
@@ -106,7 +109,7 @@ watch(
           <span class="meta">{{ int(page?.total) }} denominations · staking token first</span>
         </div>
         <Empty v-if="!reading && !list.length" icon="mdi:bank-outline" title="Supply not returned">
-          This lane’s API has not returned what it holds. Nothing here is live until it answers.
+          This {{ edition.noun }}’s nodes and its API have not returned what it holds. Nothing here is live until one of them does.
         </Empty>
         <div v-else-if="list.length" class="tscroll">
           <table class="tbl">

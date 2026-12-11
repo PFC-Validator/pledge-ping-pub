@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 
 import { defineConfig } from 'vite';
@@ -10,11 +11,24 @@ import Pages from 'vite-plugin-pages';
 
 import VueI18nPlugin from '@intlify/unplugin-vue-i18n/vite';
 
+// Which edition this build is, and so which chains it lists and what it calls itself. See editions/.
+const editionName = process.env.VITE_EDITION || 'pledge';
+const edition = JSON.parse(
+  readFileSync(fileURLToPath(new URL(`./editions/${editionName}.json`, import.meta.url)), 'utf-8'),
+) as { chains: string; name: string; title: string; description: string; icon: string; iconAlt: string };
+
 export default defineConfig({
   define: {
     'process.env': {},
   },
   plugins: [
+    // The page's title, description and icon are the edition's. They are set here, before any module loads.
+    {
+      name: 'edition',
+      transformIndexHtml(html) {
+        return html.replace(/%EDITION_([A-Z_]+)%/g, (_, key: string) => edition[key.toLowerCase() as keyof typeof edition]);
+      },
+    },
     vue({
       template: {
         compilerOptions: {
@@ -44,6 +58,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // The chains of this edition. The other edition's are not in the bundle.
+      '@chains': fileURLToPath(new URL(`./chains/${edition.chains}`, import.meta.url)),
     },
   },
   optimizeDeps: {

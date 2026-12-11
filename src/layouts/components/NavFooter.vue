@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import BrandMark from '@/components/BrandMark.vue';
+import { edition, wordmark } from '@/libs/edition';
 </script>
 
 <template>
   <footer class="sitefooter">
-    <RouterLink to="/" class="brand" aria-label="Pledge Explorer home">
-      <BrandMark />Pledgeway
+    <RouterLink to="/" class="brand" :aria-label="`${wordmark} home`">
+      <BrandMark />{{ edition.brand }}
     </RouterLink>
     <span class="footer-line"><b>P</b>ractical <b>f</b>inance, <b>c</b>arefully operated.</span>
     <span class="spacer"></span>

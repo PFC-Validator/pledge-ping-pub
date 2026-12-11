@@ -4,8 +4,9 @@ import { useRoute } from 'vue-router';
 import { useBlockchain, useDashboard } from '@/stores';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
-// An address that is no page. The first part of the path may still name a lane, and then that lane's shell is
+// An address that is no page. The first part of the path may still name a chain, and then that chain's shell is
 // shown, with its tabs, so the way back is one click.
 const route = useRoute();
 const blockchain = useBlockchain();
@@ -20,14 +21,18 @@ if (chain.value && chain.value !== blockchain.chainName) void blockchain.setCurr
 <template>
   <div>
     <PageHead>
-      <template #default>Not on this lane</template>
+      <template #default>Not on this {{ edition.noun }}</template>
       <template #sub><span class="mono">{{ route.path }}</span></template>
     </PageHead>
     <div class="cols">
       <section class="panel">
         <Empty icon="mdi:magnify-remove-outline" title="Page not found">
-          It may belong to another lane, or it may not exist yet.
-          <template #action><RouterLink class="btn btn-primary" to="/">Back to the lineage view</RouterLink></template>
+          It may belong to another {{ edition.noun }}, or it may not exist yet.
+          <template #action
+            ><RouterLink class="btn btn-primary" to="/">{{
+              edition.lineage ? 'Back to the lineage view' : 'Back to the overview'
+            }}</RouterLink></template
+          >
         </Empty>
       </section>
     </div>

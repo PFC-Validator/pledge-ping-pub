@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useBaseStore, useBlockchain } from '@/stores';
-import { isCommit } from '@/libs/misc';
+import { isCommit, isNil } from '@/libs/misc';
 import { valconsToBase64 } from '@/libs/address';
 import { consensusAddress } from '@/libs/validators';
 import { useActiveSet } from '@/composables/useActiveSet';
@@ -12,6 +12,7 @@ import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import type { Block, SigningInfo, SlashingParam } from '@/types';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -46,7 +47,9 @@ function mark(block: Block) {
   active.value.forEach((validator) => {
     const key = consensusAddress(validator);
     const signature = signatures.find((s) => s.validator_address === key);
-    ((marks.value[key] ||= {})[height] = !signature ? 'missed' : isCommit(signature.block_id_flag) ? 'signed' : 'nil');
+    // No answer in time is kept as an entry of its own, and is a miss the same as no entry.
+    const flag = signature?.block_id_flag;
+    ((marks.value[key] ||= {})[height] = !signature ? 'missed' : isCommit(flag) ? 'signed' : isNil(flag) ? 'nil' : 'missed');
   });
   seen.value[height] = true;
   // Only the latest blocks are kept.
@@ -58,7 +61,7 @@ function mark(block: Block) {
 
 /* ---------- what the lane does not load with the shell ---------- */
 
-// The blocks the explorer has not seen, the oldest first, are read from the lane ten at a time.
+// The blocks the explorer has not seen, the oldest first, are read from the lane's node ten at a time.
 let run = 0;
 async function backfill() {
   const mine = ++run;
@@ -73,7 +76,7 @@ async function backfill() {
   for (let i = 0; i < wanted.length; i += BATCH) {
     const blocks = await Promise.all(
       wanted.slice(i, i + BATCH).map((height) =>
-        blockchain.rpc?.getBaseBlockAt(String(height)).catch(
+        blockchain.node?.block(height).catch(
           // A block the lane no longer holds is left unread; its mark stays empty.
           () => null,
         ),
@@ -262,10 +265,10 @@ const sub = computed(() => {
         </div>
 
         <Empty v-if="!active.length" icon="mdi:account-supervisor-circle" title="No validators returned">
-          This lane's API has not returned the active set. Nothing can be marked until it answers.
+          This {{ edition.noun }}'s nodes and its API have not returned the active set. Nothing can be marked until one of them does.
         </Empty>
         <Empty v-else-if="!rows.length" icon="mdi:magnify" title="No validator matches">
-          No validator on this lane is named “{{ keyword }}”.
+          No validator on this {{ edition.noun }} is named “{{ keyword }}”.
         </Empty>
         <div v-else class="tscroll">
           <table class="tbl">

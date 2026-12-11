@@ -99,7 +99,7 @@ async function check() {
       <div class="pagehead-main">
         <h1 class="display">Pledge Explorer</h1>
         <p class="sub">
-          Live state of the three Pledge lanes, each read from its own API. One Phoenix lineage, three upgrade
+          Live state of the three Pledge lanes, each read from its own node. One Phoenix lineage, three upgrade
           rehearsals.
         </p>
         <p v-if="keplrStore.heldName" class="sub keplr-line">

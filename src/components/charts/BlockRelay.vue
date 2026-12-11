@@ -7,6 +7,7 @@ import { avatarOf } from '@/libs/avatars';
 import { consensusAddress, monogram } from '@/libs/validators';
 import { isCommit } from '@/libs/misc';
 import type { Block } from '@/types';
+import { edition } from '@/libs/edition';
 
 // The latest blocks as a stream of tiles, each carrying the logo of the validator that proposed it, coloured by it
 // and tied down to it on a line of the active set, where a validator stands taller for more voting power. What is
@@ -145,9 +146,9 @@ const runBefore = (blocks: Block[], height: number, most: number) => {
 const earlier = ref<Block[]>([]);
 let reading = false;
 // Another lane, or another endpoint, is another run of blocks.
-watch([() => blockchain.chainName, () => blockchain.rpc], () => (earlier.value = []), { flush: 'sync' });
+watch([() => blockchain.chainName, () => blockchain.node], () => (earlier.value = []), { flush: 'sync' });
 watch(
-  [() => blockchain.chainName, () => blockchain.rpc, held],
+  [() => blockchain.chainName, () => blockchain.node, held],
   async ([lane, client, list]) => {
     const first = list[0];
     const missing = SHOWN - list.length;
@@ -158,11 +159,9 @@ watch(
     // Read already, and all of them. Where some of the reads failed they are tried again as each block arrives.
     if (runBefore(earlier.value, height, count) === count) return;
     reading = true;
-    const read = await Promise.all(
-      Array.from({ length: count }, (_, i) => client.getBaseBlockAt(String(height - count + i)).catch(() => null)),
-    );
+    const read = await Promise.all(Array.from({ length: count }, (_, i) => client.block(height - count + i).catch(() => null)));
     reading = false;
-    if (lane !== blockchain.chainName || client !== blockchain.rpc) return;
+    if (lane !== blockchain.chainName || client !== blockchain.node) return;
     earlier.value = read.filter((b): b is Block => !!b?.block?.header?.height);
   },
   { immediate: true },
@@ -348,7 +347,7 @@ const tileTell = (tile: Tile) => {
 };
 const tell = computed(() => {
   const tiles = stream.value;
-  if (!tiles.length) return 'No block has been read from this lane yet.';
+  if (!tiles.length) return `No block has been read from this ${edition.noun} yet.`;
   const who = [...new Set(tiles.map((t) => (t.at === undefined ? '' : nodes.value[t.at].moniker)))].filter(Boolean);
   const latest = nodes.value.find((n) => n.proposer);
   const said = [`The last ${tiles.length} blocks, the oldest first.`];

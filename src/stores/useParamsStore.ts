@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { useBaseStore } from './useBaseStore';
 import { useBlockchain } from './useBlockchain';
 import { percent, formatNumber, formatTokenAmount } from '@/libs/utils';
 import type { GovParams } from '@/types';
@@ -92,17 +93,14 @@ export const useParamStore = defineStore('paramstore', {
     },
     async handleBaseBlockLatest() {
       try {
-        const res = await this.getBaseTendermintBlockLatest();
+        // The latest block, which the shell reads from the lane's node.
+        const block = await useBaseStore().fetchLatest();
+        const header = block?.block?.header;
+        if (!header?.height) throw new Error('No latest block');
         const height = this.chain.items.findIndex((x) => x.subtitle === 'height');
-        this.chain.title = `Chain ID: ${res.block.header.chain_id}`;
-        this.chain.items[height].value = res.block.header.height;
-        // if (timeIn(res.block.header.time, 3, 'm')) {
-        //   this.syncing = true
-        // } else {
-        //   this.syncing = false
-        // }
-        // this.latestTime = toDay(res.block.header.time, 'long')
-        this.latestTime = res.block.header.time;
+        this.chain.title = `Chain ID: ${header.chain_id}`;
+        this.chain.items[height].value = header.height;
+        this.latestTime = header.time;
       } catch (error) {
         console.warn(error);
       }
@@ -180,7 +178,10 @@ export const useParamStore = defineStore('paramstore', {
     async handleAbciInfo() {
       const res = await this.fetchAbciInfo();
 
-      localStorage.setItem(`sdk_version_${this.blockchain.chainName}`, res.application_version?.cosmos_sdk_version);
+      // Only an API says the SDK's version, so where none answered there is none to keep.
+      if (res.application_version?.cosmos_sdk_version) {
+        localStorage.setItem(`sdk_version_${this.blockchain.chainName}`, res.application_version.cosmos_sdk_version);
+      }
 
       this.appVersion.items = Object.entries(res.application_version).map(([key, value]) => ({
         subtitle: key,
@@ -198,9 +199,6 @@ export const useParamStore = defineStore('paramstore', {
       const res = await request(client);
       if (client !== this.blockchain.rpc) throw new Error('The lane was changed while it was being read');
       return res;
-    },
-    async getBaseTendermintBlockLatest() {
-      return this.read((client) => client.getBaseBlockLatest());
     },
     async getMintParam() {
       return this.read((client) => client.getMintParam());

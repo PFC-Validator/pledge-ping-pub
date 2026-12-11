@@ -51,6 +51,8 @@ export interface LocalChainConfig {
   registry_name?: string;
   features?: string[];
   treasury?: { label: string; address: string };
+  // What an address goes by on this chain, where a name is known for it: an exchange, a treasury, a contract.
+  labels?: Record<string, string>;
   keplr_price_step?: {
     low: number;
     average: number;
@@ -115,6 +117,7 @@ export interface ChainConfig {
   features?: string[];
   // The treasury the lane keeps an eye on, as an address and the name it goes by.
   treasury?: { label: string; address: string };
+  labels?: Record<string, string>;
   endpoints: {
     rest?: Endpoint[];
     rpc?: Endpoint[];

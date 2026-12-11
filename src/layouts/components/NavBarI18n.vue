@@ -3,6 +3,7 @@ import { ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useI18n } from 'vue-i18n';
 import { usePopover } from '@/composables/usePopover';
+import { edition } from '@/libs/edition';
 
 const i18nLangs: Array<{ label: string; i18nLang: string }> = [
   {
@@ -74,7 +75,10 @@ const handleLangChange = (lang: string) => {
   <div v-if="open" ref="panel" class="pop" :style="place">
     <div class="pop-h">
       <div class="pop-title">Language</div>
-      <div class="pop-sub">Lane names and figures stay in English. Untranslated text falls back to English.</div>
+      <div class="pop-sub">
+        {{ edition.noun === 'lane' ? 'Lane' : 'Chain' }} names and figures stay in English. Untranslated text falls
+        back to English.
+      </div>
     </div>
     <div class="pop-list">
       <button

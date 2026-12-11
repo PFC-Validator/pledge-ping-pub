@@ -8,6 +8,7 @@ import { useNotice } from '@/stores/useNotice';
 import { useLaneContext } from '@/composables/useLaneContext';
 import { usePopover } from '@/composables/usePopover';
 import { laneName } from '@/libs/lanes';
+import { edition } from '@/libs/edition';
 
 const blockchain = useBlockchain();
 const walletStore = useWalletStore();
@@ -33,18 +34,20 @@ function readNarrow(event: MediaQueryListEvent) {
 onMounted(() => narrowQuery.addEventListener('change', readNarrow));
 onUnmounted(() => narrowQuery.removeEventListener('change', readNarrow));
 
-// The lane of the page, by its whole name.
-const pageLane = computed(() => (lane.value ? laneName(lane.value) : blockchain.current?.prettyName || 'this lane'));
+// The chain of the page, by its whole name.
+const pageLane = computed(() =>
+  lane.value ? laneName(lane.value) : blockchain.current?.prettyName || `this ${edition.noun}`,
+);
 // Keplr's entry is another lane's than the page. It is said here too, because the bar stays while the banner
-// that says it scrolls away.
-const offLane = computed(() => !home.value && keplrStore.holdsThisLane === 'no');
+// that says it scrolls away. It can only be so where the chains share one chain-id.
+const offLane = computed(() => edition.sharedChainId && !home.value && keplrStore.holdsThisLane === 'no');
 const offLaneTitle = computed(() => (keplrStore.heldLane ? `Pledge ${keplrStore.heldLane.version}` : 'another entry'));
 
 async function connect() {
   close();
-  // All lanes share one chain-id, so Keplr connects to one lane at a time.
+  // The lanes share one chain-id, so Keplr connects to one of them at a time.
   if (home.value) {
-    notice.show('Open a lane first. Keplr connects to one lane at a time.', 'info');
+    notice.show(`Open a ${edition.noun} first. Keplr connects to one ${edition.noun} at a time.`, 'info');
     return;
   }
   const outcome = await keplrStore.connect();
@@ -136,7 +139,7 @@ async function copy() {
         <span class="n">!</span>
         <span>
           Keplr is on {{ keplrStore.heldTitle }}; this page is {{ pageLane }}. Balances here are read from this
-          lane either way, so they can differ from what Keplr shows.
+          {{ edition.noun }} either way, so they can differ from what Keplr shows.
         </span>
       </div>
       <div v-else-if="home && keplrStore.holdsThisLane === 'no'" class="pop-note">
@@ -150,9 +153,9 @@ async function copy() {
       </div>
       <div v-else-if="keplrStore.heldName === ''" class="pop-note pop-note--info">
         <span class="n">i</span>
-        <span>Keplr holds no entry for this chain-id. Connecting adds the lane of this page.</span>
+        <span>Keplr holds no entry for this chain-id. Connecting adds the {{ edition.noun }} of this page.</span>
       </div>
-      <div v-else-if="!keplrStore.asked" class="pop-note pop-note--info">
+      <div v-else-if="edition.sharedChainId && !keplrStore.asked" class="pop-note pop-note--info">
         <span class="n">i</span>
         <span>Keplr has not been asked which lane its entry came from in this browser.</span>
       </div>
@@ -173,13 +176,19 @@ async function copy() {
       </div>
       <div class="pop-list pop-list--div">
         <!-- Keplr is asked only because the user asked: it may ask to be unlocked. -->
-        <button v-if="!keplrStore.asked" type="button" class="pop-row" :disabled="keplrStore.busy" @click="check">
+        <button
+          v-if="edition.sharedChainId && !keplrStore.asked"
+          type="button"
+          class="pop-row"
+          :disabled="keplrStore.busy"
+          @click="check"
+        >
           <Icon icon="mdi:refresh" class="text-base dim" />
           <span>{{ keplrStore.busy ? 'Waiting for Keplr' : 'Check which lane Keplr is on' }}</span>
         </button>
         <!-- A lane is offered, and becomes Keplr's entry only when Keplr holds none for the chain-id. -->
         <button
-          v-else-if="offLane || keplrStore.heldName === ''"
+          v-else-if="edition.sharedChainId && (offLane || keplrStore.heldName === '')"
           type="button"
           class="pop-row"
           :disabled="keplrStore.busy"

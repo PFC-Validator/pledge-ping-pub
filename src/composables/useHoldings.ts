@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue';
-import { useBaseStore, useBlockchain, useEndpoint, useStakingStore, useTokens } from '@/stores';
+import { useBaseStore, useBlockchain, useEndpoint, useMarket, useStakingStore, useTokens } from '@/stores';
 import {
   figure,
   pairOf,
@@ -36,6 +36,9 @@ export interface Holding {
   underlying: { token: Token; amount: number }[];
   // In the staking token, through the lane's pools; left out where none of them says.
   value?: number;
+  // In dollars, where the market lists the token, or lists the staking token that the pools trade it for; left
+  // out where neither says.
+  dollars?: number;
   // The line is worth more than the pools behind its rate hold in all, which hold this much of the staking token
   // at most. Its value is that rate applied to the whole holding, not an amount a pool could pay.
   over?: number;
@@ -56,6 +59,9 @@ export interface HoldingGroup {
   rows: Holding[];
   value: number;
   unvalued: number;
+  // The same in dollars, and the lines neither the market nor the pools put a price on.
+  usd: number;
+  unpriced: number;
   // Lines still waiting for the lane's pools to say what they are worth.
   pending: number;
 }
@@ -119,6 +125,35 @@ export function useHoldings(source: () => string) {
     }
     return byName;
   });
+
+  /* ---------- the same in dollars ---------- */
+
+  const market = useMarket();
+  // What one of a token is worth in dollars: what the market gives for it or, through the lane's pools, what the
+  // market gives for the staking token it trades for. Nothing where neither says.
+  const dollarOf = (token: Token): number | undefined => {
+    const listed = market.usd(token.coin, 1);
+    if (listed !== undefined) return listed;
+    const inBond = prices.value[token.ref]?.price;
+    return inBond === undefined ? undefined : market.usd(market.coinOf(bond.value)?.id, inBond);
+  };
+  // What a holding's parts come to in dollars, or undefined where one of them has no price.
+  const dollarsOf = (parts: { token: Token; amount: number }[]): number | undefined => {
+    if (!market.priced || !parts.length) return undefined;
+    let sum = 0;
+    for (const part of parts) {
+      const unit = dollarOf(part.token);
+      if (unit === undefined || !Number.isFinite(part.amount)) return undefined;
+      sum += part.amount * unit;
+    }
+    return sum;
+  };
+  // The market is asked for the staking token's coin, and for the coins of the tokens met here.
+  watch(
+    () => [market.coinOf(bond.value)?.id, ...Object.values(tokens.tokens).map((token) => token.coin)],
+    (ids) => void market.load(ids.filter((id): id is string => !!id)),
+    { immediate: true },
+  );
   // How a line says whose rate it took.
   const whose = (token: Token) =>
     token.channel ? `channel ${token.channel}'s` : token.kind === 'contract' ? "the contract's" : "the lane's own";
@@ -306,6 +341,7 @@ export function useHoldings(source: () => string) {
           amount: Number(held) / 10 ** pool.lpDecimals,
           underlying,
           value,
+          dollars: dollarsOf(underlying),
           over: value === undefined ? undefined : behind(underlying),
           pending: value === undefined && underlying.some((part) => awaiting(part.token.ref)),
           note: whole ? shareText(held, whole) : 'The lane did not say how much of this pool there is',
@@ -334,6 +370,15 @@ export function useHoldings(source: () => string) {
         !prices.value[coin.denom] && token.listed && token.exact ? namesakes.value.get(token.symbol) : undefined;
       const at = prices.value[coin.denom] || namesake?.priced;
       const value = at ? amount * at.price : undefined;
+      // In dollars, the token goes for what the market gives for it; where the market lists nothing under it,
+      // for what it goes for in the staking token.
+      const listed = market.usd(token.coin, 1);
+      const dollars =
+        listed !== undefined
+          ? amount * listed
+          : at !== undefined
+            ? market.usd(market.coinOf(bond.value)?.id, amount * at.price)
+            : undefined;
       const earned = Number(reward?.amount || 0) / 10 ** token.decimals;
       return [
         {
@@ -346,6 +391,7 @@ export function useHoldings(source: () => string) {
           amount,
           underlying: [],
           value,
+          dollars,
           over: at && value !== undefined && value > at.depth ? at.depth : undefined,
           alike: namesake ? whose(namesake.token) : undefined,
           pending: value === undefined && awaiting(coin.denom),
@@ -385,11 +431,18 @@ export function useHoldings(source: () => string) {
         ...group,
         value: worthOf(group.rows),
         unvalued: group.rows.filter((row) => row.faces.length && row.value === undefined && !row.pending).length,
+        usd: group.rows.reduce((sum, row) => sum + (row.dollars || 0), 0),
+        unpriced: group.rows.filter((row) => row.faces.length && row.dollars === undefined && !row.pending).length,
         pending: group.rows.filter((row) => row.pending).length,
       })),
   );
   const all = computed(() => groups.value.flatMap((group) => group.rows));
   const total = computed(() => worthOf(all.value));
+  const usdTotal = computed(() => all.value.reduce((sum, row) => sum + (row.dollars || 0), 0));
+  // Lines the market and the lane's pools together put no price on.
+  const unpriced = computed(
+    () => all.value.filter((row) => row.faces.length && row.dollars === undefined && !row.pending).length,
+  );
   // Lines no pool on the lane leads to the staking token from.
   const unvalued = computed(
     () => all.value.filter((row) => row.faces.length && row.value === undefined && !row.pending).length,
@@ -510,6 +563,10 @@ export function useHoldings(source: () => string) {
     holdings,
     groups,
     total,
+    // What everything comes to in dollars, and what a holding's parts come to where a price is known.
+    usdTotal,
+    unpriced,
+    dollarsOf,
     unvalued,
     outweighed,
     inPools,

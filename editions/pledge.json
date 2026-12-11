@@ -1,0 +1,18 @@
+{
+  "edition": "pledge",
+  "chains": "pledge",
+  "name": "Pledge",
+  "title": "Pledgeway Explorer",
+  "description": "Read-only explorer for the Pledgeway network lanes: practical finance, carefully operated.",
+  "icon": "/pledgeway.svg",
+  "iconAlt": "Pledgeway",
+  "brand": "Pledgeway",
+  "noun": "lane",
+  "lineage": true,
+  "sharedChainId": true,
+  "rehearsal": true,
+  "sites": [
+    { "label": "Join a network", "href": "https://join.pledge.pfc.zone/" },
+    { "label": "Liquid staking", "href": "https://join.pledge.pfc.zone/liquid-staking/" }
+  ]
+}

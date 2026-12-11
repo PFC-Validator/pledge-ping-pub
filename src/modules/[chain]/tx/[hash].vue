@@ -9,6 +9,9 @@ import type { Tx, TxResponse } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import MessageList from '@/components/MessageList.vue';
+import EventLog from '@/components/EventLog.vue';
+import type { Event } from '@/components/EventLog.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['hash', 'chain']);
 
@@ -76,6 +79,14 @@ const facts = computed(() => {
   if (!ok.value) rows.push({ label: 'Code', value: `${r.code}${r.codespace ? ` · ${r.codespace}` : ''}`, mono: true });
   return rows;
 });
+
+// What the transaction ended with, as the chain recorded it. A transaction that failed carries none.
+const events = computed<Event[]>(() =>
+  (response.value?.events || []).map((event) => ({
+    type: event.type,
+    attributes: (event.attributes || []).map((attribute) => ({ key: attribute.key, value: attribute.value || '' })),
+  })),
+);
 </script>
 
 <template>
@@ -133,7 +144,7 @@ const facts = computed(() => {
         <span class="led led--danger"></span>
         <div class="banner-body">
           <strong>The transaction failed.</strong>
-          <p class="mono raw">{{ response.raw_log || 'The lane carried no reason for it.' }}</p>
+          <p class="mono raw">{{ response.raw_log || `The ${edition.noun} carried no reason for it.` }}</p>
         </div>
       </div>
 
@@ -164,6 +175,18 @@ const facts = computed(() => {
         </section>
       </div>
 
+      <!-- What the chain recorded of the transaction as it ran: the events each message and module emitted. -->
+      <div class="cols">
+        <section class="panel">
+          <div class="panel-h"><h2>Events</h2><span class="meta">{{ int(events.length) }} recorded</span></div>
+          <EventLog v-if="events.length" :events="events" />
+          <Empty v-else icon="mdi:timeline-text-outline" title="No events recorded">
+            <template v-if="!ok">A transaction that failed carries none. What it said as it failed is above.</template>
+            <template v-else>This {{ edition.noun }} recorded no event for the transaction.</template>
+          </Empty>
+        </section>
+      </div>
+
       <div class="cols">
         <section class="panel">
           <div class="panel-h"><h2>Raw</h2></div>
@@ -175,7 +198,7 @@ const facts = computed(() => {
     <div v-else class="cols">
       <section class="panel">
         <Empty icon="mdi:swap-horizontal" title="Transaction not returned">
-          This lane’s API did not return a transaction with this hash. It may belong to another lane, or the lane may not
+          This {{ edition.noun }}’s API did not return a transaction with this hash. It may belong to another {{ edition.noun }}, or the {{ edition.noun }} may not
           be answering.
           <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/tx`">All transactions</RouterLink></template>
         </Empty>

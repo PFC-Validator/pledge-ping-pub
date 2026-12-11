@@ -1,0 +1,22 @@
+{
+  "chain_name": "terra",
+  "chain_id": "phoenix-1",
+  "registry_name": "Terra",
+  "network_type": "mainnet",
+  "api": [{ "provider": "PFC", "address": "https://api.phoenix.pfc.zone" }],
+  "rpc": [{ "provider": "PFC", "address": "https://rpc.phoenix.pfc.zone" }],
+  "grpc": [],
+  "sdk_version": "0.50.15-terra.0",
+  "coin_type": "330",
+  "min_tx_fee": "15000",
+  "addr_prefix": "terra",
+  "consensus_prefix": "terravalcons",
+  "theme_color": "#172852",
+  "logo": "/luna.svg",
+  "assets": [
+    { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/luna.svg" }
+  ],
+  "features": ["dashboard", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "ecosystem"],
+  "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"],
+  "keplr_price_step": { "low": 0.015, "average": 0.02, "high": 0.04 }
+}

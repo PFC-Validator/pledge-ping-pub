@@ -9,6 +9,7 @@ import { ago, clock, int, pct, shortHash } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -151,8 +152,8 @@ onUnmounted(() => {
 
 /* ---------- who the votes belong to ---------- */
 
-// The addresses of the validator set in the order votes are counted in: by voting power, largest first. The lane's
-// API carries the same order as its RPC nodes.
+// The addresses of the validator set in the order votes are counted in: by voting power, largest first, as the
+// lane's node lists them.
 const order = ref<string[]>([]);
 watch(
   () => props.chain,
@@ -162,7 +163,7 @@ watch(
       const page = await base.fetchLatestValidators();
       if (chain === props.chain) order.value = (page?.validators || []).map((item) => item.address);
     } catch (error) {
-      // Votes stay numbered by position until the API answers.
+      // Votes stay numbered by position until the node answers.
     }
   },
   { immediate: true },
@@ -234,8 +235,8 @@ const commitRows = computed(() =>
 const host = computed(() => asked.value.replace(/^https?:\/\//, ''));
 
 const sub = computed(() => {
-  if (state.value === 'refused') return 'The lane’s RPC nodes are not letting this page read their round state. The latest block’s signatures are shown instead.';
-  return 'The round the lane is in, as its RPC node reports it. Voting lasts about half a second of each block, so the last round read with votes stays on show.';
+  if (state.value === 'refused') return `The ${edition.noun}’s RPC nodes are not letting this page read their round state. The latest block’s signatures are shown instead.`;
+  return `The round the ${edition.noun} is in, as its RPC node reports it. Voting lasts about half a second of each block, so the last round read with votes stays on show.`;
 });
 </script>
 
@@ -262,11 +263,11 @@ const sub = computed(() => {
     <div v-if="state === 'refused'" class="banner" role="status">
       <span class="led led--danger"></span>
       <div class="banner-body">
-        <strong>The lane’s RPC nodes do not answer this page.</strong>
+        <strong>The {{ edition.noun }}’s RPC nodes do not answer this page.</strong>
         <p>
           The last one asked was <span class="mono">{{ host }}</span>. An RPC node lets a browser read it only when its
-          <code>cors_allowed_origins</code> holds this site. Until the lane’s nodes do, this page can show the latest block’s
-          signatures, which come from the lane’s API, and not the round being worked.
+          <code>cors_allowed_origins</code> holds this site. Until the {{ edition.noun }}’s nodes do, this page can show the latest block’s
+          signatures, which come from the {{ edition.noun }}’s API, and not the round being worked.
         </p>
       </div>
     </div>
@@ -275,7 +276,7 @@ const sub = computed(() => {
       <dl class="readout">
         <div>
           <dt>Height / round</dt>
-          <dd class="lead">#{{ int(height) }} / {{ int(currentRound) }}</dd>
+          <dd class="lead wrap">#{{ int(height) }}<small> / {{ int(currentRound) }}</small></dd>
         </div>
         <div>
           <dt>Step</dt>
@@ -410,7 +411,7 @@ const sub = computed(() => {
 
       <div class="cols cols-2">
         <section class="panel">
-          <div class="panel-h"><h2>Latest block</h2><span class="meta">From the lane’s API</span></div>
+          <div class="panel-h"><h2>Latest block</h2><span class="meta">From the {{ edition.noun }}’s API</span></div>
           <dl class="kv panel-b">
             <dt>Height</dt>
             <dd><RouterLink class="id" :to="`/${chain}/block/${header.height}`">#{{ int(header.height) }}</RouterLink></dd>
@@ -435,14 +436,14 @@ const sub = computed(() => {
             </li>
           </ul>
           <Empty v-else icon="mdi:vote-outline" title="No validator set returned">
-            {{ signed }} of {{ signatures.length }} signatures are on the block. The lane’s API has not said which validator each belongs to.
+            {{ signed }} of {{ signatures.length }} signatures are on the block. The {{ edition.noun }}’s API has not said which validator each belongs to.
           </Empty>
         </section>
       </div>
     </template>
 
     <div v-else class="cols">
-      <section class="panel"><Empty icon="mdi:cube-outline" title="Waiting for the lane’s latest block…" /></section>
+      <section class="panel"><Empty icon="mdi:cube-outline" :title="`Waiting for the ${edition.noun}’s latest block…`" /></section>
     </div>
   </div>
 </template>

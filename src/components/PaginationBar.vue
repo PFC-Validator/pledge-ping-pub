@@ -6,9 +6,12 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({
   total: { type: String },
   limit: { type: Number },
+  // The page the list is on, where the list keeps track of it itself, as one read from a node's index does. Left
+  // out, the bar keeps track of the page.
+  page: { type: Number, default: 0 },
   callback: { type: Function, required: true },
 });
-const current = ref(1);
+const current = ref(props.page || 1);
 const showSize = 3;
 const pages = computed(() => {
   const pages: { on: boolean; page: number }[] = [];
@@ -29,11 +32,17 @@ const pages = computed(() => {
   return pages;
 });
 
-// A new list starts again at its first page.
+// A new list starts again at its first page, unless the list says which page it is on.
 watch(
   () => props.total,
   () => {
-    current.value = 1;
+    if (!props.page) current.value = 1;
+  },
+);
+watch(
+  () => props.page,
+  (page) => {
+    if (page) current.value = page;
   },
 );
 

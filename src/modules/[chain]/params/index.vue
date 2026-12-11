@@ -4,6 +4,7 @@ import { useBaseStore, useBlockchain, useFormatter, useMintStore, useParamStore,
 import { int, paramName, paramValue, percent } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
+import { edition } from '@/libs/edition';
 
 const props = defineProps(['chain']);
 
@@ -16,6 +17,11 @@ const format = useFormatter();
 const reading = ref(true);
 // The whole of the staking token in existence, in base units.
 const supply = ref('');
+// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and
+// said so.
+const sub = edition.rehearsal
+  ? 'Module parameters as this lane carries them. Governance sets them, so lanes can differ after a fork.'
+  : 'Module parameters as this chain carries them. Governance sets them.';
 
 // Everything the page shows is read for one lane: the module parameters, what the node says about itself, and
 // how much of the staking token there is.
@@ -102,7 +108,7 @@ const ratio = computed(() => (Number(bonded.value) && Number(supply.value) ? per
   <div>
     <PageHead
       page="Parameters"
-      sub="Module parameters as this lane carries them. Governance sets them, so lanes can differ after a fork."
+      :sub="sub"
     />
 
     <dl class="readout">
@@ -133,7 +139,7 @@ const ratio = computed(() => (Number(bonded.value) && Number(supply.value) ? per
     </dl>
 
     <Empty v-if="!reading && !groups.length" icon="mdi:sliders" title="Parameters not returned">
-      This lane’s API has not returned its module parameters. Nothing here is live until it answers.
+      This {{ edition.noun }}’s nodes and its API have not returned its module parameters. Nothing here is live until one of them does.
     </Empty>
 
     <div v-else class="pack">
