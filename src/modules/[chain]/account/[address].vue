@@ -17,6 +17,7 @@ import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import HoldingsTable from '@/components/HoldingsTable.vue';
 import TokenFace from '@/components/TokenFace.vue';
+import { archiveAddress, archiveFor } from '@/libs/archive';
 import AccountTransactions from '@/components/AccountTransactions.vue';
 import { DEFAULT_VERSION, WasmRestClient } from '@/modules/[chain]/cosmwasm/WasmClient';
 import type { TokenInfo } from '@/stores/useTokens';
@@ -55,6 +56,7 @@ const {
   unpriced,
   outweighed,
 } = portfolio;
+const showHistory = computed(() => state.value === 'ready' || (!!archiveFor(edition.edition, props.chain) && archiveAddress(address.value)));
 
 const delegations = ref<Delegation[]>([]);
 const rewards = ref<DelegatorRewards | null>(null);
@@ -287,7 +289,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
         <span v-if="label" class="chip chip--live">{{ label }}</span>
       </template>
       <template #actions>
-        <a v-if="state === 'ready'" class="btn" href="#transactions">Transactions</a>
+        <a v-if="showHistory" class="btn" href="#transactions">Transactions</a>
         <button type="button" class="btn" :aria-pressed="saved" @click="keep">
           <Icon :icon="saved ? 'mdi:star' : 'mdi:star-outline'" class="text-base" />{{ saved ? 'Saved' : 'Save' }}
         </button>
@@ -603,11 +605,11 @@ const releasingEntries = computed(() => unbondingRows.value.length);
           </div>
         </section>
       </div>
-
-      <div class="cols">
-        <AccountTransactions :key="chain + address" :chain="chain" :address="address" :sequence="sequence" />
-      </div>
     </template>
+
+    <div v-if="showHistory" class="cols">
+      <AccountTransactions :key="chain + address" :chain="chain" :address="address" :sequence="sequence" />
+    </div>
 
     <div class="modal" :class="{ 'modal-open': qrOpen }" role="dialog" aria-modal="true" aria-labelledby="address-qr-title">
       <div class="modal-box">

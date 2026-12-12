@@ -55,6 +55,10 @@ function asRead(field: string, value: unknown): unknown {
   return value;
 }
 
+export function readBlock(result: unknown): Block {
+  return asRead('', result) as Block;
+}
+
 // A transaction as a node keeps it in its index: its hash, the height that carries it, the transaction itself in
 // base64, and what it ended with.
 export interface NodeTx {
@@ -139,7 +143,7 @@ export class NodeClient {
   async block(height?: number | string): Promise<Block> {
     try {
       const result = await this.call<Record<string, unknown>>('block', height ? { height: String(height) } : {});
-      return asRead('', result) as Block;
+      return readBlock(result);
     } catch (error) {
       return this.rescue((api) => api.block(height), error);
     }

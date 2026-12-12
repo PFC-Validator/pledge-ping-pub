@@ -5,10 +5,12 @@ import { decodeTxRaw } from '@cosmjs/proto-signing';
 import { fromBase64 } from '@cosmjs/encoding';
 import { useBaseStore, useBlockchain } from '@/stores';
 import { hashTx, isCommit } from '@/libs/misc';
+import { archiveFor, type Results as BlockResults } from '@/libs/archive';
+import { readBlock } from '@/libs/node';
 import { rowOfDecoded } from '@/libs/tx';
 import { duration } from '@/libs/lanes';
 import { consensusAddress } from '@/libs/validators';
-import { readEvents, type NodeEvent } from '@/libs/rpc';
+import { readEvents } from '@/libs/rpc';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int } from '@/libs/format';
@@ -16,6 +18,7 @@ import ValidatorWho from '@/components/ValidatorWho.vue';
 import EventLog from '@/components/EventLog.vue';
 import type { Event } from '@/components/EventLog.vue';
 import type { Block } from '@/types';
+import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import TxTable from '@/components/TxTable.vue';
@@ -35,36 +38,61 @@ const jump = ref('');
 const target = computed(() => Number(props.height || 0));
 const head = computed(() => Number(store.latest?.block?.header?.height || 0));
 
-async function load() {
+const archived = ref(false);
+const results = ref<Results | null>(null);
+const outcomes = ref<BlockResults['txs_results']>();
+async function load(signal: AbortSignal) {
+  archived.value = false;
+  results.value = null;
+  outcomes.value = undefined;
   const height = target.value;
   const chain = props.chain;
   current.value = null;
   jump.value = '';
-  if (!Number.isInteger(height) || height <= 0) {
+  if (!Number.isSafeInteger(height) || height <= 0) {
     state.value = 'missing';
     return;
   }
   state.value = 'loading';
+  const api = archiveFor(edition.edition, chain);
+  if (api) {
+    try {
+      const data = await api.block(height, signal);
+      if (signal.aborted) return;
+      current.value = readBlock(data.raw);
+      archived.value = true;
+      state.value = 'ready';
+      readResults(signal, height, data.results);
+      return;
+    } catch {
+      // Fall back to the live node outside coverage or on an incomplete response.
+    }
+  }
+  if (signal.aborted) return;
   if (!head.value) await store.fetchLatest();
   // Another height, or another lane, was opened while this one was being read.
-  if (height !== target.value || chain !== props.chain) return;
+  if (signal.aborted) return;
   // A block above the lane's head has not been produced yet.
   if (head.value && height > head.value) {
     state.value = 'future';
     return;
   }
   const block = await store.fetchBlock(height);
-  if (height !== target.value || chain !== props.chain) return;
+  if (signal.aborted) return;
   if (block?.block?.header?.height) {
     current.value = block;
     state.value = 'ready';
-    readResults(height, chain);
+    readResults(signal, height);
   } else {
     state.value = 'missing';
   }
 }
 // The same height on another lane is another page: the block is read again for it.
-watch(() => [props.height, props.chain], load, { immediate: true });
+watch(() => [props.height, props.chain], (_, __, cleanup) => {
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  load(controller.signal);
+}, { immediate: true });
 
 /* ---------- what the node says of the block ---------- */
 
@@ -81,19 +109,12 @@ interface Results {
   // and shown as the block's own events rather than as the start's alone.
   together: boolean;
 }
-const results = ref<Results | null>(null);
-
-async function readResults(height: number, chain: string) {
-  results.value = null;
+async function readResults(signal: AbortSignal, height: number, stored?: BlockResults) {
   try {
-    const outcome = await blockchain.node?.call<{
-      txs_results?: { gas_used?: string | number; gas_wanted?: string | number }[];
-      begin_block_events?: NodeEvent[];
-      end_block_events?: NodeEvent[];
-      finalize_block_events?: NodeEvent[];
-    }>('block_results', { height: String(height) });
+    const outcome = stored ?? await blockchain.node?.call<BlockResults>('block_results', { height: String(height) });
     // Another block, or another chain, was opened while this one's results were being read.
-    if (height !== target.value || chain !== props.chain) return;
+    if (signal.aborted) return;
+    outcomes.value = outcome?.txs_results;
     // A round left out of the header is the first.
     const round = (current.value?.block?.header as (Block['block']['header'] & { round?: number }) | undefined)?.round;
     results.value = {
@@ -118,13 +139,14 @@ const proposer = computed(() =>
 const signatures = computed(() => current.value?.block?.last_commit?.signatures || []);
 const signed = computed(() => signatures.value.filter((s) => isCommit(s.block_id_flag)).length);
 
-// Each validator of the active set, and whether it signed this block.
+// A current validator absent from a historical commit may not have been in the set.
+// Use current names only when an archived entry actually identifies the validator.
 const set = computed(() => {
   const list = signatures.value;
   return active.value.map((v) => {
     const signature = list.find((s) => s.validator_address === consensusAddress(v));
-    return { validator: v, signed: !!signature && isCommit(signature.block_id_flag) };
-  });
+    return { validator: v, identified: !!signature, signed: !!signature && isCommit(signature.block_id_flag) };
+  }).filter((entry) => !archived.value || entry.identified);
 });
 
 const hashes = computed(() => [
@@ -139,13 +161,18 @@ const hashes = computed(() => [
 // The transactions the block carries, decoded out of it. A transaction's time is the block's that carries it.
 const txRows = computed(() =>
   (current.value?.block?.data?.txs || [])
-    .map((tx) => {
+    .map((tx, index) => {
+      const outcome = outcomes.value?.[index];
+      const ok = outcome ? Number(outcome.code ?? 0) === 0 : null;
+      const height = String(header.value?.height);
+      const time = header.value?.time;
+      let hash = '';
       try {
         const raw = fromBase64(tx);
-        return { ...rowOfDecoded(String(header.value?.height), hashTx(raw), decodeTxRaw(raw)), time: header.value?.time };
-      } catch (error) {
-        // A transaction that does not decode cannot be listed; its row is left out.
-        return null;
+        hash = hashTx(raw);
+        return { ...rowOfDecoded(height, hash, decodeTxRaw(raw)), ok, time };
+      } catch {
+        return hash ? { height, hash, messages: 'Undecoded', fee: '—', ok, time } : null;
       }
     })
     .filter((row): row is NonNullable<typeof row> => !!row),
@@ -185,6 +212,7 @@ function goTo() {
         </RouterLink>
       </template>
     </PageHead>
+    <ArchiveCoverage :chain="chain" :source="state === 'ready' ? (archived ? 'Archive' : 'Live node') : undefined" />
 
     <div v-if="state === 'loading'" class="cols">
       <section class="panel"><Empty icon="mdi:cube-outline" title="Reading the block…" /></section>
@@ -247,9 +275,10 @@ function goTo() {
 
         <section class="panel">
           <div class="panel-h">
-            <h2>Signatures</h2>
+            <h2>{{ archived ? 'Last commit' : 'Signatures' }}</h2>
             <span class="meta">{{ signed }} of {{ signatures.length }} signed</span>
           </div>
+          <p v-if="archived" class="panel-b muted">The count covers the previous block’s commit. Only signers matched to current validators are listed.</p>
           <ul v-if="set.length" class="list">
             <li v-for="item in set" :key="item.validator.operator_address" class="li">
               <ValidatorWho :validator="item.validator" :sub="item.validator.operator_address === proposer?.operator_address ? 'Proposer' : ''" />
@@ -259,7 +288,7 @@ function goTo() {
               </span>
             </li>
           </ul>
-          <Empty v-else icon="mdi:check-decagram-outline" title="Validator set not returned">
+          <Empty v-else-if="!archived" icon="mdi:check-decagram-outline" title="Validator set not returned">
             {{ signed }} of {{ signatures.length }} signatures are on this block. The {{ edition.noun }}’s nodes and its API have not
             returned which validator each belongs to.
           </Empty>
