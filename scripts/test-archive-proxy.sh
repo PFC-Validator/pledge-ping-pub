@@ -37,7 +37,19 @@ for edition in pledge phoenix; do
   done
   test -n "$port" || { docker logs "$network-$edition"; exit 1; }
   root=http://$port
-  curl --retry-connrefused --retry 4 -fsS "$root/healthz" >/dev/null
+  # Docker can accept TCP before the Nginx entrypoint finishes rendering its template.
+  ready=false
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if curl --max-time 2 -fs "$root/healthz" >/dev/null; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ready" != true ]; then
+    docker logs "$network-$edition"
+    exit 1
+  fi
   if [ "$edition" = phoenix ]; then target=$phoenix/v1/phoenix-1/1; else target=$pledge/v1/pledge-1/1; fi
   for path in coverage blocks/123 "transactions/$(printf '%064d' 1)" \
     'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=10' 'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=10&before=100%3A0'; do
