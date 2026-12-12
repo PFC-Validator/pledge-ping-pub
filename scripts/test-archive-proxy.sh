@@ -51,12 +51,20 @@ for edition in pledge phoenix; do
     exit 1
   fi
   if [ "$edition" = phoenix ]; then target=$phoenix/v1/phoenix-1/1; else target=$pledge/v1/pledge-1/1; fi
-  for path in coverage blocks/123 "transactions/$(printf '%064d' 1)" \
+  address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  flow="address=$address&direction=out&max_height=321"
+  month='from=2025-12-01T00%3A00%3A00Z&until=2026-01-01T00%3A00%3A00Z&denom=factory%2Fterra%2Funit'
+  for path in "transfer-totals?$flow&group_by=month&limit=25" \
+    "transfer-totals?$flow&$month&group_by=counterparty&limit=25&after=YWJj" \
+    "transfers?$flow&$month&counterparty=$address&limit=25&before=321%3A2%3A0" \
+    "transactions?proposal_id=42&status=success&expand=messages&limit=25&address=$address&before=321%3A2" \
+    "transactions?address=$address&role=sender&contract=$address&status=success&expand=messages&limit=25&before=321%3A0" \
+    "contract-cohorts?contract=$address" coverage blocks/123 "transactions/$(printf '%064d' 1)" \
     'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=10' 'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=10&before=100%3A0'; do
     result=$(curl -fsS -H 'Cookie: fixture=true' -H 'Authorization: fixture' "$root/archive/$path")
     test "$result" = "$target/$path||" || { echo "Unexpected route $result"; exit 1; }
   done
-  for path in lanes readyz transactions 'coverage?limit=1' 'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=200'; do
+  for path in "contract-cohorts?contract=$address&extra=1" "transfer-totals?$flow&group_by=month&limit=200" lanes readyz transactions 'coverage?limit=1' 'transactions?address=terra1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq&limit=200'; do
     test "$(curl -s -o /dev/null -w '%{http_code}' "$root/archive/$path")" = 404
   done
   test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/archive/coverage")" = 405
