@@ -6,6 +6,7 @@ import { useSearch } from '@/stores/useSearch';
 import { rowOfFound, type TxRow } from '@/libs/tx';
 import type { Found } from '@/libs/node';
 import { int } from '@/libs/format';
+import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import TxTable from '@/components/TxTable.vue';
 import Empty from '@/components/Empty.vue';
@@ -162,6 +163,7 @@ watch(
         </button>
       </template>
     </PageHead>
+    <ArchiveCoverage :chain="chain" />
 
     <div class="cols">
       <section class="panel">

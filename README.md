@@ -59,3 +59,11 @@ routes on Phoenix. The browser loads only the images it displays.
 This project is a Pledgeway-focused fork of
 [ping-pub/explorer](https://github.com/ping-pub/explorer). The upstream license
 and contributor history are retained.
+
+### Archive reads
+
+The Phoenix build uses the Terra route and the Pledge build uses only pledge-1. The other rehearsals share a chain ID but have different histories. The Archive tab lists account roles in indexed blocks, including fee payers and contract activity. Sent and Received keep their existing live searches. The coverage indicator refreshes every minute and preserves separate ranges during backfill. Transaction and block detail pages fall back to the node when an archive read fails or misses.
+
+The container build fixes the internal Service, lane and incarnation in the Nginx template. The browser uses same-origin GETs under `/archive/` for coverage, one transaction hash, one block height, or ten account rows with an optional cursor. These responses are public. The proxy omits request headers, cookies and bodies. Each replica shares 20 requests per second, a burst allowance of 20 and eight concurrent requests across clients. No database configuration belongs in the web image. A plain Vite server has no archive proxy and uses live fallback.
+
+Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --experimental-strip-types --test scripts/test-archive.mjs` (Node 22.18+) and `sh scripts/test-archive-proxy.sh` (Docker and curl).

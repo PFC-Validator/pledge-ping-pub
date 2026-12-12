@@ -4,6 +4,7 @@ import { Icon } from '@/plugins/icons';
 import { useBaseStore } from '@/stores';
 import { useSearch } from '@/stores/useSearch';
 import { int } from '@/libs/format';
+import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import Empty from '@/components/Empty.vue';
@@ -66,6 +67,7 @@ const sub = computed(() =>
         </button>
       </template>
     </PageHead>
+    <ArchiveCoverage :chain="chain" />
 
     <div class="cols">
       <section class="panel">

@@ -2,10 +2,13 @@
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useBlockchain, useFormatter } from '@/stores';
+import { archiveFor } from '@/libs/archive';
+import { carried, readTx } from '@/libs/transaction';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int, pct } from '@/libs/format';
 import JsonTree from '@/components/JsonTree.vue';
 import type { Tx, TxResponse } from '@/types';
+import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
 import MessageList from '@/components/MessageList.vue';
@@ -22,30 +25,47 @@ const copy = useCopy();
 const tx = ref<{ tx: Tx; tx_response: TxResponse } | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
 
-async function load() {
-  const hash = props.hash;
+const archived = ref(false);
+watch(() => [props.chain, props.hash], async ([chain, hash], _, cleanup) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  cleanup(() => controller.abort());
+  archived.value = false;
   tx.value = null;
   state.value = 'loading';
-  if (!hash) {
+  if (!/^[0-9a-fA-F]{64}$/.test(hash)) {
     state.value = 'missing';
     return;
   }
+  const api = archiveFor(edition.edition, chain);
+  if (api) {
+    try {
+      const { item, time } = await api.transaction(hash, signal);
+      if (signal.aborted) return;
+      const read = readTx(item, time);
+      if (read) {
+        tx.value = { tx: carried(read.response), tx_response: read.response } as unknown as { tx: Tx; tx_response: TxResponse };
+        archived.value = true;
+        state.value = 'ready';
+        if (read.whole) return;
+      }
+    } catch {
+      // An unindexed height or a reader outage falls through to the node.
+    }
+  }
+  if (signal.aborted) return;
   try {
     const res = await blockchain.rpc.getTx(hash);
-    // Another transaction was opened while this one was being read.
-    if (hash !== props.hash) return;
+    if (signal.aborted) return;
     if (res?.tx_response) {
       tx.value = res;
-      state.value = 'ready';
-    } else {
-      state.value = 'missing';
+      archived.value = false;
     }
-  } catch (error) {
-    if (hash === props.hash) state.value = 'missing';
+  } catch {
+    // Keep the archived details when the node cannot expand an unknown message.
   }
-}
-watch(() => props.hash, load, { immediate: true });
-watch(() => props.chain, load);
+  if (!signal.aborted) state.value = tx.value ? 'ready' : 'missing';
+}, { immediate: true });
 
 /* ---------- what is derived from the transaction ---------- */
 
@@ -111,6 +131,7 @@ const events = computed<Event[]>(() =>
         <button type="button" class="btn" @click="copy(hash)"><Icon icon="mdi:content-copy" class="text-base" />Copy hash</button>
       </template>
     </PageHead>
+    <ArchiveCoverage :chain="chain" :source="state === 'ready' ? (archived ? 'Archive' : 'Live node') : undefined" />
 
     <div v-if="state === 'loading'" class="cols">
       <section class="panel"><Empty icon="mdi:swap-horizontal" title="Reading the transaction…" /></section>

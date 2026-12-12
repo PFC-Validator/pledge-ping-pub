@@ -9,10 +9,10 @@ COPY . .
 ARG VITE_EDITION=pledge
 ARG VITE_BUILD_VERSION
 ENV VITE_EDITION=$VITE_EDITION VITE_BUILD_VERSION=$VITE_BUILD_VERSION
-RUN yarn build
+RUN yarn build && sh scripts/archive-nginx.sh "$VITE_EDITION" > /app/default.conf.template
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$
-COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY --from=build /app/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
