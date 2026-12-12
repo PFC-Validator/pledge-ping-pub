@@ -1,4 +1,7 @@
 <script lang="ts" setup>
+import ArchiveCashFlow from '@/components/ArchiveCashFlow.vue';
+import { archiveAddress, archiveFor } from '@/libs/archive';
+import { edition } from '@/libs/edition';
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useBlockchain } from '@/stores';
@@ -94,6 +97,9 @@ const share = (value: number) => (total.value > 0 ? (value / total.value) * 100 
         <RouterLink class="btn" :to="`/${chain}/account/${address}`"><Icon icon="mdi:account-outline" class="text-base" />Open as account</RouterLink>
       </template>
     </PageHead>
+    <div v-if="archiveFor(edition.edition, chain) && archiveAddress(address)" class="cols">
+      <ArchiveCashFlow :key="chain + address" :chain="chain" :address="address" />
+    </div>
 
     <div v-if="!treasury" class="cols">
       <section class="panel">

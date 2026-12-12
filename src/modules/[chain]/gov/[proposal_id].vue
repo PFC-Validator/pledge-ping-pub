@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ArchiveVotes from '@/components/ArchiveVotes.vue';
+import { archiveFor } from '@/libs/archive';
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MdPreview } from 'md-editor-v3';
 import 'md-editor-v3/lib/preview.css';
@@ -686,6 +688,9 @@ const voters = computed(() => deposits.value?.deposits?.length);
 
     <div v-else class="cols">
       <section class="panel"><Empty icon="mdi:ballot-recount-outline" title="Reading the proposal…" /></section>
+    </div>
+    <div v-if="archiveFor(edition.edition, chain)" class="cols">
+      <ArchiveVotes :key="chain + ':' + proposal_id" :chain="chain" :proposal="String(proposal_id)" />
     </div>
   </div>
 </template>

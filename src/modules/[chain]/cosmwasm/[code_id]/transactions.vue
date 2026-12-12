@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import ArchiveAdoption from '@/components/ArchiveAdoption.vue';
+import { archiveFor, archiveAddress } from '@/libs/archive';
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useRoute } from 'vue-router';
@@ -324,6 +326,9 @@ watch(
             </span>
           </div>
         </section>
+      </div>
+      <div v-if="archiveFor(edition.edition, chain) && archiveAddress(contract)" class="cols">
+        <ArchiveAdoption :key="chain + contract" :chain="chain" :contract="contract" />
       </div>
     </template>
   </div>

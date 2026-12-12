@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import ArchiveCashFlow from '@/components/ArchiveCashFlow.vue';
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useQRCode } from '@vueuse/integrations/useQRCode';
@@ -56,6 +57,7 @@ const {
   unpriced,
   outweighed,
 } = portfolio;
+const cashFlowOpen = ref(false);
 const showHistory = computed(() => state.value === 'ready' || (!!archiveFor(edition.edition, props.chain) && archiveAddress(address.value)));
 
 const delegations = ref<Delegation[]>([]);
@@ -72,6 +74,7 @@ function attempt<T>(request: Promise<T>, fallback: T): Promise<T> {
 
 // Everything is cleared when another address, or another lane, is opened.
 function reset() {
+  cashFlowOpen.value = false;
   delegations.value = [];
   rewards.value = null;
   unbonding.value = [];
@@ -608,6 +611,11 @@ const releasingEntries = computed(() => unbondingRows.value.length);
     </template>
 
     <div v-if="showHistory" class="cols">
+      <details v-if="archiveFor(edition.edition, chain) && archiveAddress(address)" :key="'flow' + chain + address" class="panel"
+        @toggle="cashFlowOpen = ($event.currentTarget as HTMLDetailsElement).open">
+        <summary class="panel-h cursor-pointer">Explore native cash flow</summary>
+        <ArchiveCashFlow v-if="cashFlowOpen" :chain="chain" :address="address" />
+      </details>
       <AccountTransactions :key="chain + address" :chain="chain" :address="address" :sequence="sequence" />
     </div>
 
