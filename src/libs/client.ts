@@ -474,14 +474,25 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
     const node = this.node;
     const indexed = node ? await node.indexed(search, Math.floor((page.offset || 0) / page.limit) + 1, page.limit) : null;
     const read = node && indexed?.items.length ? await this.passedOn(node, indexed.items) : null;
-    const fromNode = () => ({
-      txs: read!.responses.map(carried),
-      tx_responses: read!.responses,
+    const fromNode = (responses = read!.responses) => ({
+      txs: responses.map(carried),
+      tx_responses: responses,
       pagination: { next_key: null, total: String(indexed!.total) },
     });
     if (read?.whole) return fromNode();
     try {
-      return await viaApi();
+      const api = await viaApi();
+      if (!read?.responses.length) return api;
+      // A different node may serve the LCD with a shorter (or empty) event index.
+      // Use its decoded messages only for matching transactions on the RPC page.
+      const decoded = new Map<string, TxResponse>();
+      for (const tx of api?.tx_responses || []) {
+        if (tx.txhash && tx.tx) decoded.set(tx.txhash.toUpperCase(), tx);
+      }
+      return fromNode(read.responses.map((row) => {
+        const match = decoded.get(String(row.txhash).toUpperCase());
+        return match ? { ...row, tx: match.tx } : row;
+      }));
     } catch (error) {
       if (read?.responses.length) return fromNode();
       throw error;

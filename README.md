@@ -46,6 +46,14 @@ Network definitions live in `chains/<edition>/`, one file to a chain:
 `chains/pledge/pledge-{1,2,3}.json` and `chains/phoenix/terra.json`. Pledge-3
 is listed as staged until its public LCD and RPC services are live.
 
+## Token icons
+
+Run `node scripts/terra-logos.mjs` to refresh `src/data/terra-logos.json` from the
+[Terra asset list](https://github.com/cosmos/chain-registry/blob/master/terra2/assetlist.json).
+The explorer matches icons by full IBC denomination, factory denomination or
+CW20 contract address. The index also includes the Axelar USDC and Stride STRD
+routes on Phoenix. The browser loads only the images it displays.
+
 ## Upstream
 
 This project is a Pledgeway-focused fork of
