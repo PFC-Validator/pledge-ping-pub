@@ -6,7 +6,6 @@ import { clock, int, shortHash } from '@/libs/format';
 import Empty from './Empty.vue';
 
 const props = defineProps<{ address: string; chain: string }>();
-const emit = defineEmits<{ (event: 'unavailable'): void }>();
 // AccountTransactions is keyed by chain and address. Retain only cursors for older pages.
 const cursors = ref(['']);
 const page = ref<HistoryPage>();
@@ -26,7 +25,6 @@ watch([() => cursors.value.at(-1)!, retry], async ([before], _, cleanup) => {
   } catch {
     if (controller.signal.aborted) return;
     state.value = 'failed';
-    if (!before && !retry.value) emit('unavailable');
   }
 }, { immediate: true });
 </script>

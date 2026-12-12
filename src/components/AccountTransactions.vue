@@ -18,12 +18,7 @@ const limit = 10;
 const tabs = ['Sent', 'Received'] as const;
 type Direction = typeof tabs[number];
 const archived = archiveAddress(props.address) && !!archiveFor(edition.edition, props.chain);
-const selected = ref<Direction | 'Archive'>(archived ? 'Archive' : 'Sent');
-const unavailable = ref(false);
-function useLive() {
-  unavailable.value = true;
-  if (selected.value === 'Archive') selected.value = 'Sent';
-}
+const selected = ref<Direction | 'Archive'>('Sent');
 
 function history(direction: Direction) {
   const page = ref(1);
@@ -65,17 +60,16 @@ const start = computed(() => (active.value.page - 1) * limit);
     <div class="panel-h">
       <h2>Transactions</h2>
       <div class="seg" role="group" aria-label="Transactions">
-        <button v-if="archived" type="button" :aria-pressed="selected === 'Archive'" @click="selected = 'Archive'; unavailable = false">Archive</button>
         <button v-for="tab in tabs" :key="tab" type="button" :aria-pressed="selected === tab" @click="selected = tab">
           {{ tab }}<span class="count">{{ lists[tab].total === null ? '—' : int(lists[tab].total) }}</span>
         </button>
+        <button v-if="archived" type="button" :aria-pressed="selected === 'Archive'" @click="selected = 'Archive'">Archive</button>
       </div>
     </div>
-    <div v-if="archived" class="archive-info">
-      <ArchiveCoverage :chain="chain" />
-      <p v-if="unavailable" class="muted" role="status">Archive unavailable. Showing the live index.</p>
-    </div>
-    <ArchiveHistory v-if="archived" v-show="selected === 'Archive'" :address="address" :chain="chain" @unavailable="useLive" />
+    <div v-if="selected === 'Archive'" class="archive-info"><ArchiveCoverage :chain="chain" /></div>
+    <KeepAlive>
+      <ArchiveHistory v-if="selected === 'Archive'" :address="address" :chain="chain" />
+    </KeepAlive>
     <template v-if="selected !== 'Archive'">
       <p v-if="active.state === 'loading'" class="panel-b muted" role="status">Loading transactions…</p>
       <Empty v-else-if="active.state === 'failed'" title="Transaction history unavailable">
