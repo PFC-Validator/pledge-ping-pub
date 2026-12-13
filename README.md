@@ -75,3 +75,20 @@ The treasury and account pages show monthly native transfer totals by denominati
 These reports require an archive API serving `transfer-totals`, `transfers`, `contract-cohorts`, and proposal-filtered `transactions` with `expand=messages`. Older readers can continue to serve account, block, and transaction history while a report shows as unavailable.
 
 Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --experimental-strip-types --test scripts/test-archive.mjs` (Node 22.18+) and `sh scripts/test-archive-proxy.sh` (Docker and curl).
+
+### Phoenix Alliance liquidity
+
+Open `/terra/alliances?view=liquidity` in the Phoenix edition. The view reads
+`tlaLiquidity` from the public Phoenix GraphQL endpoint. The endpoint must
+allow browser POST requests from the explorer origin. Until that field is
+available, or if its main report fails validation, the view reads the
+[Alliance DAO snapshots](https://github.com/thealliancedao/tla-core/tree/main/tla-whales)
+directly. The source and dates are shown on the page. Both paths use published
+observations. Neither path infers unobserved history from current balances.
+
+LP movement values the net change in staked units at the final unit price.
+Reward-list additions and removals appear separately. Wallet estimates use a
+separate pair of dates, may include price changes and exclude protocol fees.
+Missing or mismatched holder and earnings files disable those details.
+Run `node --experimental-strip-types --test scripts/test-liquidity.mjs` for
+the query, fallback, accounting and coverage checks.

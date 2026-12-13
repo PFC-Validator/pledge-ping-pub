@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, defineAsyncComponent } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { edition } from '@/libs/edition';
 import PageHead from '@/components/PageHead.vue';
 import TokenFace from '@/components/TokenFace.vue';
 import { useBlockchain, useTokens } from '@/stores';
@@ -7,6 +9,7 @@ import { clock, int, percent, short } from '@/libs/format';
 import { pairOf, type Token } from '@/libs/tokens';
 import { allianceReader, rewardsByApp, sample, type Exit, type Group } from '@/libs/alliances';
 
+const AllianceLiquidity = defineAsyncComponent(() => import('@/components/AllianceLiquidity.vue'));
 const props = defineProps<{ chain: string }>();
 const blockchain = useBlockchain();
 const tokens = useTokens();
@@ -15,8 +18,21 @@ const loading = ref(true);
 const error = ref('');
 const groups = ref<Group[]>([]);
 const selected = ref('');
-const views = ['Group flow', 'By app', 'All destinations'] as const;
-const view = ref<(typeof views)[number]>('Group flow');
+const route = useRoute();
+const router = useRouter();
+const modes = ['Group flow', 'By app', 'All destinations', 'Liquidity'] as const;
+const views = computed(() => edition.edition === 'phoenix' && props.chain === 'terra' ? modes : modes.slice(0, 3));
+const standardView = ref<(typeof modes)[number]>('Group flow');
+const liquidity = computed(() => views.value.includes('Liquidity') && route.query.view === 'liquidity');
+const view = computed({
+  get: () => liquidity.value ? 'Liquidity' : standardView.value,
+  set(mode: (typeof modes)[number]) {
+    if (mode !== 'Liquidity') standardView.value = mode;
+    if (liquidity.value !== (mode === 'Liquidity')) {
+      void router.push({ query: { ...route.query, view: mode === 'Liquidity' ? 'liquidity' : undefined } });
+    }
+  },
+});
 const selectedApp = ref('');
 const annual = ref(true);
 const preview = ref(false);
@@ -74,7 +90,7 @@ async function resolveDestination(
 }
 
 watch(
-  [() => props.chain, () => blockchain.endpoint.address, reload],
+  [() => props.chain, () => blockchain.endpoint.address, reload, liquidity],
   async (_, previous, cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
@@ -87,7 +103,7 @@ watch(
     timestamp.value = '';
     error.value = '';
     loading.value = true;
-    if (!blockchain.endpoint.address) return;
+    if (liquidity.value || !blockchain.endpoint.address) return;
     const reader = allianceReader(blockchain.endpoint.address, signal);
     const node = blockchain.node;
     try {
@@ -214,9 +230,9 @@ function choose(group: Group) {
 
 <template>
   <div class="alliances">
-    <PageHead page="Alliances" sub="Projected LUNA rewards at today’s rate and current allocations.">
+    <PageHead page="Alliances" :sub="liquidity ? 'Liquidity and rewards across Terra Liquidity Alliance pools.' : 'Projected LUNA rewards at today’s rate and current allocations.'">
       <template #actions>
-        <div class="seg" role="group" aria-label="View">
+        <div class="seg modes" role="group" aria-label="View">
           <button
             v-for="mode in views"
             :key="mode"
@@ -229,10 +245,11 @@ function choose(group: Group) {
             {{ mode }}
           </button>
         </div>
-        <button class="btn btn-sm" :disabled="loading" @click="reload++">Refresh</button>
+        <button class="btn btn-sm" :disabled="loading && !liquidity" @click="reload++">Refresh</button>
       </template>
     </PageHead>
-    <p v-if="!current" class="panel panel-b" role="status">
+    <AllianceLiquidity v-if="liquidity" :reload="reload" />
+    <p v-else-if="!current" class="panel panel-b" role="status">
       {{ loading ? 'Reading Alliance weights and contracts…' : error || 'No alliances on this chain.' }}
     </p>
     <template v-else>
@@ -520,6 +537,11 @@ function choose(group: Group) {
 </template>
 
 <style scoped>
+.modes {flex-wrap:wrap}
+@container (max-width: 530px) {
+  .modes {display:grid;grid-template-columns:1fr 1fr}
+  .modes button {min-height:34px}
+}
 .alliances { font-variant-numeric: tabular-nums; container-type:inline-size; }
 .summary,.inflow,.links,.basis summary {display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .summary {border-block:1px solid hsl(var(--line));padding:12px 0;margin:12px 0 16px;font-size:var(--fs-13);color:hsl(var(--text-2))}
