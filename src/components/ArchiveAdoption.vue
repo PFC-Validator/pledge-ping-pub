@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { archiveAddress, archiveFor } from '@/libs/archive';
-import { edition } from '@/libs/edition';
+import { archiveAddress } from '@/libs/archive';
+import { selectedArchive } from '@/composables/useArchive';
 import { clock, int, shortHash } from '@/libs/format';
 import { useArchivePages } from '@/composables/useArchivePages';
 import ArchiveCoverage from './ArchiveCoverage.vue';
@@ -9,7 +9,7 @@ import ArchivePageStatus from './ArchivePageStatus.vue';
 
 const props = defineProps<{ chain: string; contract: string }>();
 const request = computed(() => {
-  const api = archiveFor(edition.edition, props.chain);
+  const api = selectedArchive(props.chain);
   const address = props.contract;
   if (api) return async (_: string, signal: AbortSignal) => {
     const data = await api.adoption(address, signal);
@@ -22,7 +22,7 @@ const largest = computed(() => rows.value.reduce((max, month) => Math.max(max, m
 const input = ref('');
 const sender = ref('');
 const callsRequest = computed(() => {
-  const api = archiveFor(edition.edition, props.chain);
+  const api = selectedArchive(props.chain);
   const contract = props.contract;
   const caller = sender.value;
   if (api && archiveAddress(caller)) return (before: string, signal: AbortSignal) => api.senderCalls(contract, caller, before, signal);

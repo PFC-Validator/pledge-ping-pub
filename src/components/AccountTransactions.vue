@@ -7,6 +7,7 @@ import { rowOfResponse, type TxRow } from '@/libs/tx';
 import { archiveAddress, archiveFor } from '@/libs/archive';
 import { edition } from '@/libs/edition';
 import ArchiveCoverage from './ArchiveCoverage.vue';
+import { archiveSource } from '@/composables/useArchive';
 import ArchiveHistory from './ArchiveHistory.vue';
 import Empty from './Empty.vue';
 import PaginationBar from './PaginationBar.vue';
@@ -67,7 +68,7 @@ const start = computed(() => (active.value.page - 1) * limit);
       </div>
     </div>
     <div v-if="selected === 'Archive'" class="archive-info"><ArchiveCoverage :chain="chain" /></div>
-    <KeepAlive>
+    <KeepAlive :key="archiveSource">
       <ArchiveHistory v-if="selected === 'Archive'" :address="address" :chain="chain" />
     </KeepAlive>
     <template v-if="selected !== 'Archive'">

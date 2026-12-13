@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { archiveAddress, archiveFor, type VoteSubmission } from '@/libs/archive';
-import { edition } from '@/libs/edition';
+import { archiveAddress, type VoteSubmission } from '@/libs/archive';
+import { selectedArchive } from '@/composables/useArchive';
 import { clock, short, shortHash } from '@/libs/format';
 import { useArchivePages } from '@/composables/useArchivePages';
 import ArchiveCoverage from './ArchiveCoverage.vue';
@@ -11,7 +11,7 @@ const props = defineProps<{ chain: string; proposal: string }>();
 const draft = ref('');
 const voter = ref('');
 const request = computed(() => {
-  const client = archiveFor(edition.edition, props.chain);
+  const client = selectedArchive(props.chain);
   const id = props.proposal;
   const address = voter.value;
   if (client) return (before: string, signal: AbortSignal) => client.votes(id, address, before, signal);

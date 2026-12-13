@@ -1,9 +1,27 @@
 #!/bin/sh
-# Use the edition baked into the web bundle. No request field selects a service or lane.
+# Only the edition baked into the bundle determines which archives can be reached.
+# Match the same raw URI as $archive_read. Only fixed targets enter proxy_pass.
 set -eu
 case "$1" in
-  pledge)  namespace=pledge-backend; lane=pledge-1 ;;
-  phoenix) namespace=pledge-backend-phoenix; lane=phoenix-1 ;;
+  pledge)
+    prefix='(?:pledge-[23]/)?'
+    cat <<'MAP'
+map $request_uri $archive_target {
+  ~^/archive/pledge-2/ pledge-2-archive-api.phoenix-reader.svc.cluster.local:8080/v1/pledge-2/1;
+  ~^/archive/pledge-3/ pledge-3-archive-api.phoenix-reader.svc.cluster.local:8080/v1/pledge-3/1;
+  default pledge-1-archive-api.phoenix-reader.svc.cluster.local:8080/v1/pledge-1/1;
+}
+MAP
+    ;;
+  phoenix)
+    prefix='(?:legacy/)?'
+    cat <<'MAP'
+map $request_uri $archive_target {
+  ~^/archive/legacy/ pledge-archive-api.pledge-backend-phoenix.svc.cluster.local:8080/v1/phoenix-1/1;
+  default phoenix-archive-api.phoenix-reader.svc.cluster.local:8080/v1/phoenix-1/1;
+}
+MAP
+    ;;
   *) echo "Unknown explorer edition" >&2; exit 1 ;;
 esac
-sed -e "s/ARCHIVE_NAMESPACE/$namespace/g" -e "s/ARCHIVE_LANE/$lane/g" nginx.conf
+sed "s|ARCHIVE_PREFIX|$prefix|g" nginx.conf

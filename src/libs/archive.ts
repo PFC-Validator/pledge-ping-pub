@@ -115,8 +115,8 @@ const cursorPattern = /^[1-9][0-9]{0,18}:[0-9]{1,10}$/;
 const heightOK = (n: number) => Number.isSafeInteger(n) && n > 0;
 export const archiveAddress = (address: string) => /^terra1[a-z0-9]{38,58}$/.test(address);
 
-async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`/archive/${path}`, {
+async function request<T>(url: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6500)]),
     credentials: 'omit',
     redirect: 'error',
@@ -128,10 +128,16 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 // The rehearsal lanes share a chain ID. Only the exact route in its own edition is eligible.
-export function archiveFor(edition: string, chain: string) {
-  const chainID = edition === 'phoenix' && chain === 'terra' ? 'phoenix-1'
-    : edition === 'pledge' && chain === 'pledge-1' ? 'pledgeway-rehearsal-1' : null;
-  if (!chainID) return null;
+export type ArchiveSource = 'current' | 'legacy';
+export function archiveFor(edition: string, chain: string, source: ArchiveSource = 'current') {
+  const phoenix = edition === 'phoenix' && chain === 'terra';
+  const pledge = edition === 'pledge' && ['pledge-1', 'pledge-2', 'pledge-3'].includes(chain);
+  if (!phoenix && !pledge) return null;
+  if (source !== 'current' && !(phoenix && source === 'legacy')) return null;
+  const chainID = phoenix ? 'phoenix-1' : 'pledgeway-rehearsal-1';
+  const prefix = source === 'legacy' ? '/archive/legacy/'
+    : pledge && chain !== 'pledge-1' ? `/archive/${chain}/` : '/archive/';
+  const read = <T>(path: string, signal: AbortSignal) => request<T>(prefix + path, signal);
   return {
     async coverage(signal: AbortSignal) {
       const data = await read<{ ranges: HeightRange[] }>('coverage', signal);
