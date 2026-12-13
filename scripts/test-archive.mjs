@@ -11,8 +11,44 @@ const item = { hash, height: 50, tx_index: 0, result_code: 0, roles: ['recipient
 
 test('archive selection uses the route even when chain IDs are shared', () => {
   assert.ok(phoenix && pledge);
-  for (const name of ['pledge-2', 'pledge-3', 'terra']) assert.equal(archiveFor('pledge', name), null);
-  assert.equal(archiveFor('phoenix', 'pledge-1'), null);
+  for (const name of ['pledge-1', 'pledge-2', 'pledge-3']) {
+    assert.ok(archiveFor('pledge', name));
+    assert.equal(archiveFor('pledge', name, 'legacy'), null);
+    assert.equal(archiveFor('phoenix', name), null);
+  }
+  for (const name of ['pledge-4', 'pledge-2/', 'pledgeway-rehearsal-1', 'terra']) assert.equal(archiveFor('pledge', name), null);
+  assert.equal(archiveFor('phoenix', 'terra', 'unknown'), null);
+  assert.equal(archiveFor('other', 'terra'), null);
+});
+
+test('all reads stay on the selected archive even when that service is unavailable', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url.split('?')[0]);
+    return new Response('unavailable', { status: 503 });
+  });
+  for (const [api, prefix] of [
+    [phoenix, '/archive/'],
+    [archiveFor('phoenix', 'terra', 'legacy'), '/archive/legacy/'],
+    [pledge, '/archive/'],
+    [archiveFor('pledge', 'pledge-2'), '/archive/pledge-2/'],
+    [archiveFor('pledge', 'pledge-3'), '/archive/pledge-3/'],
+  ]) {
+    const month = { month: '2026-01', denom: 'uluna' };
+    await assert.rejects(api.coverage(signal));
+    await assert.rejects(api.block(50, signal));
+    await assert.rejects(api.transaction(hash, signal));
+    await assert.rejects(api.history(address, '', signal));
+    await assert.rejects(api.votes('4865', '', '', signal));
+    await assert.rejects(api.senderCalls(address, address, '', signal));
+    await assert.rejects(api.adoption(address, signal));
+    await assert.rejects(api.flowTotals(address, 'in', 100, undefined, '', signal));
+    await assert.rejects(api.flowTotals(address, 'in', 100, month, '', signal));
+    await assert.rejects(api.transfers(address, 'in', 100, month, address, '', signal));
+    assert.deepEqual(urls.splice(0), ['coverage', 'blocks/50', 'transactions/' + hash, 'transactions',
+      'transactions', 'transactions', 'contract-cohorts', 'transfer-totals', 'transfer-totals', 'transfers'
+    ].map(path => prefix + path));
+  }
 });
 
 test('disjoint coverage stays disjoint', async (t) => {

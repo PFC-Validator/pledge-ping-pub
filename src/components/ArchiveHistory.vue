@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { archiveFor, type HistoryPage } from '@/libs/archive';
-import { edition } from '@/libs/edition';
+import type { HistoryPage } from '@/libs/archive';
+import { selectedArchive } from '@/composables/useArchive';
 import { clock, int, shortHash } from '@/libs/format';
 import Empty from './Empty.vue';
 
@@ -16,7 +16,7 @@ watch([() => cursors.value.at(-1)!, retry], async ([before], _, cleanup) => {
   cleanup(() => controller.abort());
   state.value = 'loading';
   try {
-    const api = archiveFor(edition.edition, props.chain);
+    const api = selectedArchive(props.chain);
     if (!api) throw new Error('Unknown archive');
     const result = await api.history(props.address, before, controller.signal);
     if (controller.signal.aborted) return;

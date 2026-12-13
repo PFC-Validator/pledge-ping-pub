@@ -5,7 +5,7 @@ import { decodeTxRaw } from '@cosmjs/proto-signing';
 import { fromBase64 } from '@cosmjs/encoding';
 import { useBaseStore, useBlockchain } from '@/stores';
 import { hashTx, isCommit } from '@/libs/misc';
-import { archiveFor, type Results as BlockResults } from '@/libs/archive';
+import type { Results as BlockResults } from '@/libs/archive';
 import { readBlock } from '@/libs/node';
 import { rowOfDecoded } from '@/libs/tx';
 import { duration } from '@/libs/lanes';
@@ -18,6 +18,7 @@ import ValidatorWho from '@/components/ValidatorWho.vue';
 import EventLog from '@/components/EventLog.vue';
 import type { Event } from '@/components/EventLog.vue';
 import type { Block } from '@/types';
+import { archiveSource, selectedArchive } from '@/composables/useArchive';
 import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
@@ -54,7 +55,7 @@ async function load(signal: AbortSignal) {
     return;
   }
   state.value = 'loading';
-  const api = archiveFor(edition.edition, chain);
+  const api = selectedArchive(chain);
   if (api) {
     try {
       const data = await api.block(height, signal);
@@ -88,7 +89,7 @@ async function load(signal: AbortSignal) {
   }
 }
 // The same height on another lane is another page: the block is read again for it.
-watch(() => [props.height, props.chain], (_, __, cleanup) => {
+watch(() => [props.height, props.chain, archiveSource.value], (_, __, cleanup) => {
   const controller = new AbortController();
   cleanup(() => controller.abort());
   load(controller.signal);
