@@ -19,7 +19,7 @@
   "assets": [
     { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/luna.svg" }
   ],
-  "features": ["dashboard", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "ecosystem"],
+  "features": ["dashboard", "governance", "dao-dao", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "ecosystem"],
   "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"],
   "keplr_price_step": { "low": 0.015, "average": 0.02, "high": 0.04 }
 }
