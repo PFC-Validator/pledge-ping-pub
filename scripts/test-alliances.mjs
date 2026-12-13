@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocations, comparePeriods, groups, netRewards, sample, allianceReader } from '../src/libs/alliances.ts';
+import {
+  rewardsByApp,
+  allocations,
+  comparePeriods,
+  groups,
+  netRewards,
+  sample,
+  allianceReader,
+} from '../src/libs/alliances.ts';
 
 const asset = (denom, reward_weight) => ({
   denom,
@@ -149,4 +157,75 @@ test('a lending proxy with no LP reports its own app, never a swap venue', async
   );
   const reader = allianceReader('https://lane.example', new AbortController().signal);
   assert.deepEqual(await reader.destination('terra1proxy', ''), { app: 'Credia lending', address: 'terra1proxy' });
+});
+
+test('app totals weight applied exits by group, including separate routes to the same app', () => {
+  const a = {
+    share: 0.08,
+    exits: [
+      { id: 'one', share: 0.5 },
+      { id: 'two', share: 0.25 },
+      { id: 'three', share: 0.25 },
+    ],
+    preview: { exits: [{ id: 'four', share: 1 }] },
+  };
+  const b = {
+    share: 0.04,
+    exits: [
+      { id: 'one', share: 1 },
+      { id: 'voteOnly', share: 0 },
+    ],
+  };
+  const data = rewardsByApp([a, b, { share: 0, exits: [{ id: 'inactive', share: 1 }] }], {
+    one: { app: 'Astroport' },
+    two: { app: 'Astroport' },
+    three: { app: 'SkeletonSwap' },
+  });
+  assert.equal(data.pending, 0);
+  assert.equal(data.missing, 0);
+  assert.deepEqual(
+    data.rows.map((r) => [r.app, r.fraction]),
+    [
+      ['Astroport', 0.1],
+      ['SkeletonSwap', 0.02],
+    ]
+  );
+  assert.deepEqual(
+    data.rows[0].sources.map((s) => [s.group, s.exits.length, s.fraction]),
+    [
+      [a, 2, 0.06],
+      [b, 1, 0.04],
+    ]
+  );
+});
+
+test('app totals wait for lookups and leave unidentified incentives out of known apps', () => {
+  const rows = [
+    {
+      share: 0.1,
+      exits: [
+        { id: 'x', share: 0.5 },
+        { id: 'y', share: 0.5 },
+      ],
+    },
+    { share: 0.05, exits: [] },
+    {
+      share: 0.01,
+      exits: [
+        { id: 'backing', app: 'Alliance DAO', share: 0.9 },
+        { id: 'treasury', app: 'Alliance DAO', share: 0.1 },
+      ],
+    },
+  ];
+  const waiting = rewardsByApp(rows, { x: { app: 'Astroport' } });
+  assert.equal(waiting.pending, 1);
+  assert.deepEqual(waiting.rows, []);
+  for (const y of [{}, { app: 'Unknown app' }]) {
+    const result = rewardsByApp(rows, { x: { app: 'Astroport' }, y });
+    assert.equal(result.pending, 0);
+    assert.equal(result.missing, 0.1);
+    assert.equal(result.rows.length, 2);
+    assert.equal(result.rows[1].app, 'Alliance DAO');
+    assert.ok(Math.abs(result.rows.reduce((sum, r) => sum + r.fraction, result.missing) - 0.16) < 1e-12);
+  }
 });

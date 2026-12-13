@@ -5,7 +5,7 @@ import TokenFace from '@/components/TokenFace.vue';
 import { useBlockchain, useTokens } from '@/stores';
 import { clock, int, percent, short } from '@/libs/format';
 import { pairOf, type Token } from '@/libs/tokens';
-import { allianceReader, sample, type Exit, type Group } from '@/libs/alliances';
+import { allianceReader, rewardsByApp, sample, type Exit, type Group } from '@/libs/alliances';
 
 const props = defineProps<{ chain: string }>();
 const blockchain = useBlockchain();
@@ -15,7 +15,9 @@ const loading = ref(true);
 const error = ref('');
 const groups = ref<Group[]>([]);
 const selected = ref('');
-const comparison = ref(false);
+const views = ['Group flow', 'By app', 'All destinations'] as const;
+const view = ref<(typeof views)[number]>('Group flow');
+const selectedApp = ref('');
 const annual = ref(true);
 const preview = ref(false);
 const pace = ref<Awaited<ReturnType<typeof sample>>>();
@@ -27,10 +29,14 @@ interface Destination {
 }
 const destinations = ref<Record<string, Destination>>({});
 function venue(exit: Exit) {
-  if (exit.label) return 'Alliance DAO';
+  if (exit.app) return exit.app;
   const dest = destinations.value[exit.id];
   return dest ? dest.app || 'Unknown app' : 'Looking up app…';
 }
+const apps = computed(() => rewardsByApp(groups.value, destinations.value));
+const activeApp = computed(() => apps.value.rows.find((row) => row.app === selectedApp.value) ?? apps.value.rows[0]);
+const funded = computed(() => groups.value.filter((g) => g.share > 0));
+const poolAddress = (exit: Exit) => destinations.value[exit.id]?.address || target(exit);
 const current = computed(() => groups.value.find((g) => g.denom === selected.value) || groups.value[0]);
 const next = computed(() => (preview.value ? current.value?.preview : undefined));
 const shown = computed(() => next.value?.exits ?? current.value?.exits ?? []);
@@ -114,11 +120,11 @@ watch(
         running--;
       }
       const stop = watch(
-        [comparison, shown],
+        [view, shown],
         () => {
-          const visible = comparison.value ? rows.flatMap((g) => g.exits) : shown.value;
+          const visible = view.value !== 'Group flow' ? rows.flatMap((g) => g.exits) : shown.value;
           for (const exit of visible) {
-            if (exit.label || requested.has(exit.id)) continue;
+            if (exit.app || requested.has(exit.id)) continue;
             requested.add(exit.id);
             queue.push(exit.id);
           }
@@ -145,6 +151,7 @@ function amount(fraction: number, yearly = annual.value) {
 }
 const colors = ['#53d9b0', '#68b6f2', '#f8b36c', '#b5a1f8', '#eb8da5', '#bbcf78', '#76cfdc'];
 const color = (i: number) => colors[i % colors.length];
+const groupColor = (group: Group) => color(groups.value.indexOf(group));
 const ranked = computed(() =>
   groups.value
     .flatMap((group) =>
@@ -192,11 +199,11 @@ const curves = computed(() => {
 });
 const hover = ref(-1);
 function choose(group: Group) {
-  const returnToDetail = comparison.value || window.matchMedia('(max-width:990px)').matches;
+  const returnToDetail = view.value !== 'Group flow' || window.matchMedia('(max-width:990px)').matches;
   selected.value = group.denom;
   preview.value = false;
   if (returnToDetail) requestAnimationFrame(() => window.scrollTo({ top: 0 }));
-  comparison.value = false;
+  view.value = 'Group flow';
   hover.value = -1;
 }
 </script>
@@ -210,15 +217,16 @@ function choose(group: Group) {
     <PageHead page="Alliances" sub="Projected LUNA rewards at today’s rate and current allocations.">
       <template #actions>
         <div class="seg" role="group" aria-label="View">
-          <button :aria-pressed="!comparison" @click="comparison = false">Group flow</button>
           <button
-            :aria-pressed="comparison"
+            v-for="mode in views"
+            :key="mode"
+            :aria-pressed="view === mode"
             @click="
-              comparison = true;
+              view = mode;
               preview = false;
             "
           >
-            All destinations
+            {{ mode }}
           </button>
         </div>
         <button class="btn btn-sm" :disabled="loading" @click="reload++">Refresh</button>
@@ -243,11 +251,11 @@ function choose(group: Group) {
           <button :aria-pressed="annual" @click="annual = true">12 months</button>
         </div>
       </div>
-      <div v-if="!comparison" class="flow-layout">
+      <div v-if="view === 'Group flow'" class="flow-layout">
         <section class="panel directory">
           <div class="panel-h">
             <h2>Alliance groups</h2>
-            <span class="meta">{{ groups.filter((g) => g.share).length }} of {{ groups.length }} funded</span>
+            <span class="meta">{{ funded.length }} of {{ groups.length }} funded</span>
           </div>
           <div class="group captions"><span>Group · weight</span><span>Of staking</span><span>LUNA est.</span></div>
           <button v-for="g in groups" :key="g.denom" class="group" :aria-pressed="g === current" @click="choose(g)">
@@ -374,6 +382,83 @@ function choose(group: Group) {
           </div>
         </section>
       </div>
+      <section v-else-if="view === 'By app'" class="panel apps">
+        <div class="panel-h">
+          <h2>Alliance rewards by app</h2>
+          <span class="meta">Applied now</span>
+        </div>
+        <p class="app-note">
+          Select an app to see which groups fund its pools and positions. These incentives are separate from app revenue.
+        </p>
+        <p v-if="apps.pending" class="panel-b" role="status">
+          Identifying apps for {{ apps.pending }} remaining {{ apps.pending === 1 ? 'route' : 'routes' }}…
+        </p>
+        <p v-else-if="!share" class="panel-b">No groups are earning rewards.</p>
+        <template v-else>
+          <p v-if="apps.missing" class="unassigned" role="status">
+            Partial totals. {{ percent(apps.missing / share) }} of alliance rewards ({{ amount(apps.missing) }} LUNA) could not be
+            attributed to an app.
+          </p>
+          <template v-if="activeApp">
+            <div class="app-grid captions">
+              <span>App</span>
+              <span class="legend">
+                <span v-for="g in funded" :key="g.denom"><i :style="{ background: groupColor(g) }"></i>{{ g.name }}</span>
+              </span>
+              <span>Of alliances</span>
+              <span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
+            </div>
+            <button
+              v-for="row in apps.rows"
+              :key="row.app"
+              class="app-grid app-row"
+              :aria-pressed="activeApp.app === row.app"
+              @click="selectedApp = row.app"
+            >
+              <strong>{{ row.app }}</strong>
+              <span class="allocation-track" aria-hidden="true">
+                <i
+                  v-for="s in row.sources"
+                  :key="s.group.denom"
+                  :style="{ background: groupColor(s.group), width: (100 * s.fraction) / share + '%' }"
+                  :title="s.group.name + ' · ' + amount(s.fraction) + ' LUNA'"
+                ></i>
+              </span>
+              <span>{{ percent(row.fraction / share) }}</span>
+              <strong>{{ amount(row.fraction) }}</strong>
+            </button>
+            <div class="panel-h app-heading">
+              <h2>{{ activeApp.app }} by group</h2>
+              <span class="meta">
+                <span>{{ amount(activeApp.fraction, false) }} LUNA / block</span>
+                <span>{{ amount(activeApp.fraction, true) }} LUNA / 12 months</span>
+              </span>
+            </div>
+            <div class="source-grid captions">
+              <span>Group</span><span>Destinations</span><span>Of group</span
+              ><span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
+            </div>
+            <div v-for="s in activeApp.sources" :key="s.group.denom" class="source-grid contribution">
+              <button @click="choose(s.group)" :title="'Show ' + s.group.name + ' flow'">
+                <i :style="{ background: groupColor(s.group) }"></i>{{ s.group.name }}
+              </button>
+              <span class="app-pools">
+                <span v-for="e in s.exits" :key="e.id">
+                  <RouterLink
+                    v-if="poolAddress(e)"
+                    :to="account(poolAddress(e))"
+                    :title="label(e) + ' · ' + amount(s.group.share * e.share) + ' LUNA'"
+                    >{{ label(e) }}</RouterLink
+                  >
+                  <template v-else>{{ label(e) }}</template>
+                </span>
+              </span>
+              <span>{{ percent(s.fraction / s.group.share) }}</span>
+              <b>{{ amount(s.fraction) }}</b>
+            </div>
+          </template>
+        </template>
+      </section>
       <section v-else class="panel ranking">
         <div class="panel-h">
           <h2>Destinations by estimated LUNA</h2>
@@ -402,9 +487,7 @@ function choose(group: Group) {
           >
           <span>{{ group.name }}</span>
           <span class="share-line"
-            ><i
-              :style="{ background: color(groups.indexOf(group)), width: (100 * fraction) / (ranked[0].fraction || 1) + '%' }"
-            ></i
+            ><i :style="{ background: groupColor(group), width: (100 * fraction) / (ranked[0].fraction || 1) + '%' }"></i
             >{{ share ? percent(fraction / share) : '—' }}</span
           >
           <span>{{ percent(exit.share) }}</span><b>{{ amount(fraction) }}</b>
@@ -526,5 +609,44 @@ button.rank {min-height:49px}
  .rank .share-line i {transform:scaleX(.76)}
  .rank>:nth-child(2) {text-align:right}
  .group {grid-template-columns:1fr 72px 78px;gap:6px}
+}
+.app-note,.unassigned {padding:12px 16px;font-size:var(--fs-13);color:hsl(var(--text-2))}
+.unassigned {color:hsl(var(--warn-text));background:var(--warn-bg)}
+.app-grid,.source-grid {display:grid;grid-template-columns:155px minmax(0,1fr) 93px 138px;gap:16px;align-items:center;text-align:right;padding:10px 16px}
+.app-grid>:nth-child(-n+2),.source-grid>:nth-child(-n+2) {text-align:left}
+.legend {display:flex;flex-wrap:wrap;gap:5px 16px}
+.legend span,.contribution button {display:inline-flex;align-items:center;gap:7px}
+.legend i,.contribution i {width:9px;height:9px;flex-shrink:0}
+.app-row,.contribution,.app-heading {border-top:1px solid var(--hairline)}
+.app-row {min-height:55px;font-size:var(--fs-14)}
+.app-row:hover {background:var(--row-hover)}
+.app-row[aria-pressed=true] {box-shadow:inset 3px 0 hsl(var(--live));background:var(--sel)}
+.app-row[aria-pressed=true] strong {color:hsl(var(--live-text))}
+.app-row strong:last-child {font-size:var(--fs-16)}
+.allocation-track {display:flex;height:14px;background:hsl(var(--idle) / .13)}
+.allocation-track i+i {box-shadow:inset 1px 0 hsl(var(--panel))}
+.app-heading {padding:14px 16px;background:hsl(var(--well));flex-wrap:wrap}
+.app-heading .meta {display:flex;flex-wrap:wrap;gap:4px 18px}
+.contribution {min-height:50px;font-size:var(--fs-13)}
+.contribution button {color:hsl(var(--link));font-weight:600;overflow-wrap:anywhere}
+.app-pools {display:flex;flex-wrap:wrap;gap:4px 15px;overflow-wrap:anywhere}
+.app-pools a {color:hsl(var(--text-2))}
+.app-pools a:hover,.contribution button:hover {text-decoration:underline}
+@container (max-width:760px) {
+ .app-grid,.source-grid {grid-template-columns:minmax(0,1fr) 74px 108px;gap:6px;padding:10px 12px}
+ .app-grid>:nth-child(2),.source-grid>:nth-child(2) {grid-column:1/-1;grid-row:2}
+ .app-grid.captions .legend {grid-row:1;margin-bottom:10px;gap:5px 10px}
+ .source-grid.captions>:nth-child(2) {display:none}
+ .app-heading .meta {font-size:var(--fs-11);gap:4px 12px}
+ .app-row strong:last-child {font-size:var(--fs-14)}
+ .allocation-track {height:9px}
+ .app-row,.contribution {font-size:var(--fs-13)}
+ .app-pools {font-size:var(--fs-12)}
+}
+@container (max-width:400px) {
+ .alliances :deep(.actions) {gap:4px}
+ .alliances :deep(.actions .seg button) {padding:0 6px}
+ .app-grid,.source-grid {grid-template-columns:minmax(0,1fr) 64px 94px}
+ .app-grid.captions,.source-grid.captions {font-size:var(--fs-11)}
 }
 </style>
