@@ -388,8 +388,7 @@ function choose(group: Group) {
           <span class="meta">Applied now</span>
         </div>
         <p class="app-note">
-          Select an app to see which groups fund its pools and positions. The amounts show incentives allocated through the app,
-          before fees.
+          Select an app to see which groups fund its pools and positions. These incentives are separate from app revenue.
         </p>
         <p v-if="apps.pending" class="panel-b" role="status">
           Identifying apps for {{ apps.pending }} remaining {{ apps.pending === 1 ? 'route' : 'routes' }}…
