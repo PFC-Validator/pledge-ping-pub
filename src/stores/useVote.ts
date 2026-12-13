@@ -1,3 +1,4 @@
+import type { Ballot } from '@/libs/daoVote';
 import { defineStore } from 'pinia';
 import { fromBase64, toHex } from '@cosmjs/encoding';
 import { sha256 } from '@cosmjs/crypto';
@@ -6,6 +7,9 @@ import { keplr, type KeplrSigner } from '@/libs/keplr';
 import { edition } from '@/libs/edition';
 import {
   addressOfKey,
+  DAO_GAS_LIMIT,
+  daoParts,
+  signedDaoVote,
   bareKey,
   feeOf,
   gasPriceOf,
@@ -66,6 +70,8 @@ export const useVote = defineStore('vote', {
   state: () => {
     return {
       open: false,
+      ballot: undefined as Ballot | undefined,
+      reviewId: 0,
       // The proposal being voted on, and the option chosen for it.
       proposal: '',
       option: '' as '' | (typeof OPTIONS)[number],
@@ -95,7 +101,7 @@ export const useVote = defineStore('vote', {
     },
     // The most the vote can cost, and what a unit of its gas costs.
     fee(): Coin {
-      return feeOf(this.chain);
+      return feeOf(this.chain, this.ballot ? DAO_GAS_LIMIT : undefined);
     },
     price(): number {
       return gasPriceOf(this.chain);
@@ -121,14 +127,17 @@ export const useVote = defineStore('vote', {
     // Whether nothing stands between the review and the signature: an option is chosen, the chain names a price of
     // gas, the acknowledgement is given where it is asked for, and the address can pay the fee.
     canSign(): boolean {
-      if (!this.chain || !this.proposal || !this.option || !(this.price > 0) || this.busy) return false;
+      if (!this.chain || !this.proposal || (!this.option && !this.ballot) || !(this.price > 0) || this.busy) return false;
       if (this.needsAcknowledgement && !this.understood) return false;
       return !this.short;
     },
   },
   actions: {
     // Opens the review of a vote on a proposal, with an option where one was chosen.
-    review(proposal: string, option?: (typeof OPTIONS)[number]) {
+    review(proposal: string, option?: (typeof OPTIONS)[number], ballot?: Ballot) {
+      this.reviewId++;
+      this.ballot = ballot;
+      if (ballot) this.option = '';
       if (this.proposal !== proposal) this.option = '';
       if (option) this.option = option;
       this.proposal = proposal;
@@ -166,16 +175,17 @@ export const useVote = defineStore('vote', {
       const address = useWalletStore().currentAddress;
       const denom = this.chain?.assets?.[0]?.base || '';
       const proposal = this.proposal;
+      const id = this.reviewId;
       this.balance = undefined;
       this.delegated = '0';
       if (!address) return;
       const rpc = this.blockchain.rpc;
-      Promise.all([rpc.getBankBalances(address), rpc.getStakingDelegations(address)])
+      Promise.all([rpc.getBankBalances(address), this.ballot ? undefined : rpc.getStakingDelegations(address)])
         .then(([balances, delegations]) => {
           // Another proposal was opened, or the review was closed, while the chain was answering.
-          if (!this.open || this.proposal !== proposal) return;
+          if (!this.open || this.proposal !== proposal || this.reviewId !== id || address !== useWalletStore().currentAddress) return;
           this.balance = (balances.balances || []).find((coin) => coin.denom === denom) || { amount: '0', denom };
-          const staked = (delegations.delegation_responses || []).reduce(
+          const staked = (delegations?.delegation_responses || []).reduce(
             (sum, one) => sum + Number(one.balance?.amount || 0),
             0,
           );
@@ -192,7 +202,11 @@ export const useVote = defineStore('vote', {
     },
     // Asks Keplr to sign the vote, sends it, and waits for the block that carries it. The review is where the reader
     // decides; from here each step is reported as it is gone by, and a failure says which one it was in.
-    async cast(): Promise<void> {
+    async cast(recheck?: () => Promise<void>): Promise<void> {
+      if (!this.open || !this.canSign || this.step !== 'review') return;
+      const ballot = this.ballot;
+      const id = this.reviewId;
+      if (ballot && !recheck) return this.stop('review', 'Recheck voting eligibility.');
       const chain = this.chain;
       const rpc = this.blockchain.rpc;
       const address = useWalletStore().currentAddress;
@@ -200,13 +214,20 @@ export const useVote = defineStore('vote', {
       const proposal = this.proposal;
       const option = this.option;
       if (!chain || !rpc) return;
-      if (!option) return this.stop('review', 'Choose an option.');
+      if (!option && !ballot) return this.stop('review', 'Choose an option.');
       if (!address) return this.stop('signing', 'Connect Keplr first.');
       if (!extension || typeof extension.getOfflineSignerAuto !== 'function') {
         return this.stop('signing', 'Keplr is not installed in this browser, or is too old to sign.');
       }
       // Whether the review is still open on this proposal. Nothing further is sent once the page is gone.
-      const stillOpen = () => this.open && this.proposal === proposal;
+      const stillOpen = () => this.open && this.proposal === proposal && this.reviewId === id &&
+        this.blockchain.rpc === rpc && useWalletStore().currentAddress === address;
+      const verify = async () => {
+        if (!ballot || !recheck) return;
+        if (ballot.sender !== address) throw own('The connected account changed. Reopen the proposal.');
+        try { await recheck(); }
+        catch (error) { throw own(error instanceof Error ? error.message : 'Could not recheck this vote.'); }
+      };
       this.failed = false;
       this.message = '';
       this.hash = '';
@@ -266,25 +287,25 @@ export const useVote = defineStore('vote', {
           );
         }
         if (!base) throw own('This address has no account on this chain yet, so it has nothing to pay the fee with.');
-        const parts = voteParts({
-          proposalId: proposal,
-          voter: address,
-          option,
+        await verify();
+        if (!stillOpen()) throw own('The review or account changed. Nothing was signed.');
+        const signerInfo = { sequence: String(base.sequence), fee: this.fee, publicKey: key };
+        const parts = ballot ? daoParts(signerInfo, ballot) : voteParts({
+          ...signerInfo, proposalId: proposal, voter: address, option: option as (typeof OPTIONS)[number],
           accountNumber: String(base.account_number),
-          sequence: String(base.sequence),
-          fee: this.fee,
-          publicKey: key,
         });
         const answer = await signer.signDirect(address, {
-          bodyBytes: parts.bodyBytes,
-          authInfoBytes: parts.authInfoBytes,
+          bodyBytes: parts.bodyBytes.slice(),
+          authInfoBytes: parts.authInfoBytes.slice(),
           chainId: chain.chainId,
           accountNumber: String(base.account_number),
         });
         // Keplr says what it signed, and the signature is over that, so that is what is sent. Its window is asked to
         // keep the fee and the memo the review showed; where it set another, the reader agreed to it there, and the
         // page says so with the result. The vote itself has to be the one the review showed.
-        const signed = signedVote(answer?.signed, { proposalId: proposal, voter: address, option });
+        const signed = ballot
+          ? signedDaoVote(answer?.signed, parts, signerInfo.fee)
+          : signedVote(answer?.signed, { proposalId: proposal, voter: address, option: option as (typeof OPTIONS)[number] });
         if ('refused' in signed) {
           throw own(
             `Keplr signed something other than the vote the review showed: ${signed.refused}. ` + 'Nothing was sent.',
@@ -292,6 +313,8 @@ export const useVote = defineStore('vote', {
         }
         const signature = signatureOf(answer?.signature?.signature);
         if (!signature) throw own('Keplr gave no signature the explorer can read. Nothing was sent.');
+        if (!stillOpen()) throw own('The review or account changed. Nothing was sent.');
+        await verify();
         const bytes = voteTransaction(signed.parts, signature);
         this.feeKeplrSet =
           signed.fee.denom === this.fee.denom && signed.fee.amount === this.fee.amount ? undefined : signed.fee;
@@ -302,6 +325,7 @@ export const useVote = defineStore('vote', {
         // Nothing answered, which is not the same as a refusal: a node may have taken the vote before it fell silent.
         // So the block is waited for either way, and said to be not known where none comes.
         const sent = await rpc.broadcastTx(bytes).catch(() => null);
+        if (this.reviewId !== id) return;
         if (sent) {
           if (sent.hash) this.hash = sent.hash;
           // A node that already holds the transaction says so. It was taken, and is waited for like any other.
@@ -311,6 +335,7 @@ export const useVote = defineStore('vote', {
         }
         this.step = 'waiting';
         const inBlock = await rpc.waitTx(this.hash, sent ? 90_000 : 30_000);
+        if (this.reviewId !== id) return;
         if (!inBlock) {
           // Where nothing answered, it is the sending that stands in doubt, and the strip says so.
           if (!sent) this.step = 'sending';
@@ -328,6 +353,7 @@ export const useVote = defineStore('vote', {
         }
         this.step = 'done';
       } catch (error) {
+        if (this.reviewId !== id) return;
         const step = this.step;
         const reason = error instanceof Error ? error.message : String(error);
         let message: string;
