@@ -2,12 +2,22 @@
 import { computed, ref, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { edition } from '@/libs/edition';
+import AppVoteImpact from '@/components/AppVoteImpact.vue';
 import PageHead from '@/components/PageHead.vue';
 import TokenFace from '@/components/TokenFace.vue';
 import { useBlockchain, useTokens } from '@/stores';
 import { clock, int, percent, short } from '@/libs/format';
 import { pairOf, type Token } from '@/libs/tokens';
-import { allianceReader, rewardsByApp, sample, type Exit, type Group } from '@/libs/alliances';
+import {
+  allianceReader,
+  rewardsByApp,
+  appVoteImpact,
+  projectionRate,
+  sample,
+  type Projection,
+  type Exit,
+  type Group,
+} from '@/libs/alliances';
 
 const AllianceLiquidity = defineAsyncComponent(() => import('@/components/AllianceLiquidity.vue'));
 const props = defineProps<{ chain: string }>();
@@ -35,6 +45,10 @@ const view = computed({
 });
 const selectedApp = ref('');
 const annual = ref(true);
+const compareApps = ref(false);
+const comparing = computed(() => view.value === 'By app' && compareApps.value);
+const horizons: Projection[] = ['Per block', '7 days', '12 months'];
+const voteRange = ref<Projection>('7 days');
 const preview = ref(false);
 const pace = ref<Awaited<ReturnType<typeof sample>>>();
 const timestamp = ref('');
@@ -49,6 +63,7 @@ function venue(exit: Exit) {
   const dest = destinations.value[exit.id];
   return dest ? dest.app || 'Unknown app' : 'Looking up app…';
 }
+const impact = computed(() => appVoteImpact(groups.value, destinations.value));
 const apps = computed(() => rewardsByApp(groups.value, destinations.value));
 const activeApp = computed(() => apps.value.rows.find((row) => row.app === selectedApp.value) ?? apps.value.rows[0]);
 const funded = computed(() => groups.value.filter((g) => g.share > 0));
@@ -136,9 +151,12 @@ watch(
         running--;
       }
       const stop = watch(
-        [view, shown],
+        [view, shown, comparing],
         () => {
-          const visible = view.value !== 'Group flow' ? rows.flatMap((g) => g.exits) : shown.value;
+          const visible =
+            view.value === 'Group flow'
+              ? shown.value
+              : rows.flatMap((g) => (comparing.value && g.share && g.preview ? [...g.exits, ...g.preview.exits] : g.exits));
           for (const exit of visible) {
             if (exit.app || requested.has(exit.id)) continue;
             requested.add(exit.id);
@@ -215,9 +233,10 @@ const curves = computed(() => {
 });
 const hover = ref(-1);
 function choose(group: Group) {
+  const showVotes = comparing.value && !!group.preview;
   const returnToDetail = view.value !== 'Group flow' || window.matchMedia('(max-width:990px)').matches;
   selected.value = group.denom;
-  preview.value = false;
+  preview.value = showVotes;
   if (returnToDetail) requestAnimationFrame(() => window.scrollTo({ top: 0 }));
   view.value = 'Group flow';
   hover.value = -1;
@@ -263,7 +282,12 @@ function choose(group: Group) {
         <div>
           <b>{{ amount(share, true) }}</b> LUNA / 12 months
         </div>
-        <div class="seg" role="group" aria-label="Projection period">
+        <div v-if="comparing" class="seg" role="group" aria-label="Projection period">
+          <button v-for="range in horizons" :key="range" :aria-pressed="voteRange === range" @click="voteRange = range">
+            {{ range }}
+          </button>
+        </div>
+        <div v-else class="seg" role="group" aria-label="Projection period">
           <button :aria-pressed="!annual" @click="annual = false">Per block</button>
           <button :aria-pressed="annual" @click="annual = true">12 months</button>
         </div>
@@ -402,77 +426,91 @@ function choose(group: Group) {
       <section v-else-if="view === 'By app'" class="panel apps">
         <div class="panel-h">
           <h2>Alliance rewards by app</h2>
-          <span class="meta">Applied now</span>
+          <div class="seg" role="group" aria-label="App allocations">
+            <button :aria-pressed="!compareApps" @click="compareApps = false">Applied now</button>
+            <button :aria-pressed="compareApps" @click="compareApps = true">Next period</button>
+          </div>
         </div>
-        <p class="app-note">
-          Select an app to see which groups fund its pools and positions. These incentives are separate from app revenue.
-        </p>
-        <p v-if="apps.pending" class="panel-b" role="status">
-          Identifying apps for {{ apps.pending }} remaining {{ apps.pending === 1 ? 'route' : 'routes' }}…
-        </p>
-        <p v-else-if="!share" class="panel-b">No groups are earning rewards.</p>
+        <AppVoteImpact
+          v-if="comparing"
+          :impact="impact"
+          :selected="selectedApp"
+          :rate="projectionRate(pace, voteRange)"
+          :range="voteRange"
+          @select="selectedApp = $event"
+          @group="choose"
+        />
         <template v-else>
-          <p v-if="apps.missing" class="unassigned" role="status">
-            Partial totals. {{ percent(apps.missing / share) }} of alliance rewards ({{ amount(apps.missing) }} LUNA) could not be
-            attributed to an app.
+          <p class="app-note">
+            Select an app to see which groups fund its pools and positions. These incentives are separate from app revenue.
           </p>
-          <template v-if="activeApp">
-            <div class="app-grid captions">
-              <span>App</span>
-              <span class="legend">
-                <span v-for="g in funded" :key="g.denom"><i :style="{ background: groupColor(g) }"></i>{{ g.name }}</span>
-              </span>
-              <span>Of alliances</span>
-              <span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
-            </div>
-            <button
-              v-for="row in apps.rows"
-              :key="row.app"
-              class="app-grid app-row"
-              :aria-pressed="activeApp.app === row.app"
-              @click="selectedApp = row.app"
-            >
-              <strong>{{ row.app }}</strong>
-              <span class="allocation-track" aria-hidden="true">
-                <i
-                  v-for="s in row.sources"
-                  :key="s.group.denom"
-                  :style="{ background: groupColor(s.group), width: (100 * s.fraction) / share + '%' }"
-                  :title="s.group.name + ' · ' + amount(s.fraction) + ' LUNA'"
-                ></i>
-              </span>
-              <span>{{ percent(row.fraction / share) }}</span>
-              <strong>{{ amount(row.fraction) }}</strong>
-            </button>
-            <div class="panel-h app-heading">
-              <h2>{{ activeApp.app }} by group</h2>
-              <span class="meta">
-                <span>{{ amount(activeApp.fraction, false) }} LUNA / block</span>
-                <span>{{ amount(activeApp.fraction, true) }} LUNA / 12 months</span>
-              </span>
-            </div>
-            <div class="source-grid captions">
-              <span>Group</span><span>Destinations</span><span>Of group</span
-              ><span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
-            </div>
-            <div v-for="s in activeApp.sources" :key="s.group.denom" class="source-grid contribution">
-              <button @click="choose(s.group)" :title="'Show ' + s.group.name + ' flow'">
-                <i :style="{ background: groupColor(s.group) }"></i>{{ s.group.name }}
-              </button>
-              <span class="app-pools">
-                <span v-for="e in s.exits" :key="e.id">
-                  <RouterLink
-                    v-if="poolAddress(e)"
-                    :to="account(poolAddress(e))"
-                    :title="label(e) + ' · ' + amount(s.group.share * e.share) + ' LUNA'"
-                    >{{ label(e) }}</RouterLink
-                  >
-                  <template v-else>{{ label(e) }}</template>
+          <p v-if="apps.pending" class="panel-b" role="status">
+            Identifying apps for {{ apps.pending }} remaining {{ apps.pending === 1 ? 'route' : 'routes' }}…
+          </p>
+          <p v-else-if="!share" class="panel-b">No groups are earning rewards.</p>
+          <template v-else>
+            <p v-if="apps.missing" class="unassigned" role="status">
+              Partial totals. {{ percent(apps.missing / share) }} of alliance rewards ({{ amount(apps.missing) }} LUNA) could not
+              be attributed to an app.
+            </p>
+            <template v-if="activeApp">
+              <div class="app-grid captions">
+                <span>App</span>
+                <span class="legend">
+                  <span v-for="g in funded" :key="g.denom"><i :style="{ background: groupColor(g) }"></i>{{ g.name }}</span>
                 </span>
-              </span>
-              <span>{{ percent(s.fraction / s.group.share) }}</span>
-              <b>{{ amount(s.fraction) }}</b>
-            </div>
+                <span>Of alliances</span>
+                <span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
+              </div>
+              <button
+                v-for="row in apps.rows"
+                :key="row.app"
+                class="app-grid app-row"
+                :aria-pressed="activeApp.app === row.app"
+                @click="selectedApp = row.app"
+              >
+                <strong>{{ row.app }}</strong>
+                <span class="allocation-track" aria-hidden="true">
+                  <i
+                    v-for="s in row.sources"
+                    :key="s.group.denom"
+                    :style="{ background: groupColor(s.group), width: (100 * s.fraction) / share + '%' }"
+                    :title="s.group.name + ' · ' + amount(s.fraction) + ' LUNA'"
+                  ></i>
+                </span>
+                <span>{{ percent(row.fraction / share) }}</span>
+                <strong>{{ amount(row.fraction) }}</strong>
+              </button>
+              <div class="panel-h app-heading">
+                <h2>{{ activeApp.app }} by group</h2>
+                <span class="meta">
+                  <span>{{ amount(activeApp.fraction, false) }} LUNA / block</span>
+                  <span>{{ amount(activeApp.fraction, true) }} LUNA / 12 months</span>
+                </span>
+              </div>
+              <div class="source-grid captions">
+                <span>Group</span><span>Destinations</span><span>Of group</span
+                ><span>LUNA / {{ annual ? '12 months' : 'block' }}</span>
+              </div>
+              <div v-for="s in activeApp.sources" :key="s.group.denom" class="source-grid contribution">
+                <button @click="choose(s.group)" :title="'Show ' + s.group.name + ' flow'">
+                  <i :style="{ background: groupColor(s.group) }"></i>{{ s.group.name }}
+                </button>
+                <span class="app-pools">
+                  <span v-for="e in s.exits" :key="e.id">
+                    <RouterLink
+                      v-if="poolAddress(e)"
+                      :to="account(poolAddress(e))"
+                      :title="label(e) + ' · ' + amount(s.group.share * e.share) + ' LUNA'"
+                      >{{ label(e) }}</RouterLink
+                    >
+                    <template v-else>{{ label(e) }}</template>
+                  </span>
+                </span>
+                <span>{{ percent(s.fraction / s.group.share) }}</span>
+                <b>{{ amount(s.fraction) }}</b>
+              </div>
+            </template>
           </template>
         </template>
       </section>
@@ -632,6 +670,7 @@ button.rank {min-height:49px}
  .rank>:nth-child(2) {text-align:right}
  .group {grid-template-columns:1fr 72px 78px;gap:6px}
 }
+.apps > .panel-h {flex-wrap:wrap}
 .app-note,.unassigned {padding:12px 16px;font-size:var(--fs-13);color:hsl(var(--text-2))}
 .unassigned {color:hsl(var(--warn-text));background:var(--warn-bg)}
 .app-grid,.source-grid {display:grid;grid-template-columns:155px minmax(0,1fr) 93px 138px;gap:16px;align-items:center;text-align:right;padding:10px 16px}

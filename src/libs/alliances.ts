@@ -95,6 +95,60 @@ export function rewardsByApp(groups: Group[], destinations: Record<string, { app
   return { rows, pending, missing };
 }
 
+export type Projection = 'Per block' | '7 days' | '12 months';
+
+export function projectionRate(rate: { block: number; year: number } | undefined, range: Projection) {
+  if (!rate) return NaN;
+  if (range === 'Per block') return rate.block;
+  return range === '7 days' ? (rate.year * 7) / 365 : rate.year;
+}
+
+function movement(now: number, next: number) {
+  // A changed mix of pools can leave the app total unchanged within floating-point precision.
+  const delta = Math.abs(next - now) < 1e-14 ? 0 : next - now;
+  return { now, next, delta };
+}
+
+export function appVoteImpact(groups: Group[], destinations: Record<string, { app?: string }>) {
+  const funded = groups.filter((g) => g.share > 0);
+  const voting = funded.filter((g) => g.staking || g.gauge);
+  const period = voting[0]?.preview?.period;
+  if (!period || voting.some((g) => g.preview?.period !== period || g.period !== period - 1)) {
+    return { message: 'Next-period votes are unavailable or out of sync across funded groups. Refresh to try again.' };
+  }
+  // Reuse the applied weights. Only groups with a verified gauge change their split.
+  const now = rewardsByApp(funded, destinations);
+  const next = rewardsByApp(
+    funded.map((g) => (g.staking || g.gauge ? { ...g, exits: g.preview!.exits } : g)),
+    destinations
+  );
+  if (now.pending || next.pending) return { message: 'Identifying apps for both periods…' };
+  if (now.missing || next.missing) {
+    return {
+      message:
+        'Some allocations could not be attributed. Changes will appear when both periods have complete app data.',
+    };
+  }
+
+  // Keep both sides of the union so exits to zero and newly funded apps remain visible.
+  const apps = new Set([...now.rows, ...next.rows].map((row) => row.app));
+  const rows = [...apps]
+    .map((app) => {
+      const before = now.rows.find((row) => row.app === app);
+      const after = next.rows.find((row) => row.app === app);
+      const sources = funded
+        .map((group) => {
+          const current = before?.sources.find((s) => s.group.denom === group.denom);
+          const projected = after?.sources.find((s) => s.group.denom === group.denom);
+          return { group, ...movement(current?.fraction ?? 0, projected?.fraction ?? 0) };
+        })
+        .filter((s) => s.now || s.next);
+      return { app, sources, ...movement(before?.fraction ?? 0, after?.fraction ?? 0) };
+    })
+    .sort((a, b) => b.delta - a.delta || b.next - a.next);
+  return { period, rows };
+}
+
 interface Event {
   type: string;
   attributes: { key: string; value: string }[];

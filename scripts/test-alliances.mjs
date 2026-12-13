@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   rewardsByApp,
+  appVoteImpact,
+  projectionRate,
   allocations,
   comparePeriods,
   groups,
@@ -228,4 +230,67 @@ test('app totals wait for lookups and leave unidentified incentives out of known
     assert.equal(result.rows[1].app, 'Alliance DAO');
     assert.ok(Math.abs(result.rows.reduce((sum, r) => sum + r.fraction, result.missing) - 0.16) < 1e-12);
   }
+});
+
+const votingGroup = (denom, share, exits, future) => ({
+  denom,
+  share,
+  exits,
+  staking: 'staking',
+  period: 214,
+  preview: { period: 215, exits: future },
+});
+const pools = { a: { app: 'A' }, b: { app: 'B' }, c: { app: 'C' }, d: { app: 'D' } };
+const route = (id, share) => ({ id, share });
+test('app vote comparison keeps new and dropped apps, sums weighted groups and holds fixed rewards steady', () => {
+  const groups = [
+    votingGroup('one', 0.1, [route('a', 1)], [route('b', 0.5), route('c', 0.5)]),
+    votingGroup('two', 0.05, [route('b', 1)], [route('c', 1)]),
+    { denom: 'fixed', share: 0.01, exits: [route('d', 1)] },
+    { denom: 'off', share: 0, staking: 'idle', exits: [] },
+  ];
+  const { period, rows } = appVoteImpact(groups, pools);
+  assert.equal(period, 215);
+  assert.deepEqual(
+    rows.map((r) => [r.app, r.now, r.next, r.delta]),
+    [
+      ['C', 0, 0.1, 0.1],
+      ['B', 0.05, 0.05, 0],
+      ['D', 0.01, 0.01, 0],
+      ['A', 0.1, 0, -0.1],
+    ]
+  );
+  assert.deepEqual(
+    rows[1].sources.map((s) => [s.group.denom, s.delta]),
+    [
+      ['one', 0.05],
+      ['two', -0.05],
+    ]
+  );
+  assert.equal(
+    rows.reduce((sum, r) => sum + r.delta, 0),
+    0
+  );
+  assert.equal(groups[0].exits[0].id, 'a');
+});
+test('missing previews, mixed periods and unresolved apps do not produce artificial losses', () => {
+  const g = votingGroup('one', 0.1, [route('a', 1)], [route('b', 1)]);
+  const h = votingGroup('two', 0.05, [route('b', 1)], [route('c', 1)]);
+  for (const invalid of [
+    { ...h, preview: undefined },
+    { ...h, preview: { ...h.preview, period: 216 } },
+    { ...h, exits: [] },
+  ]) {
+    assert.equal(appVoteImpact([g, invalid], pools).rows, undefined);
+  }
+  for (const unresolved of [{ a: pools.a }, { a: pools.a, b: {} }, { a: pools.a, b: { app: 'Unknown app' } }]) {
+    assert.equal(appVoteImpact([g], unresolved).rows, undefined);
+  }
+});
+test('the same reward rate drives weekly, per-block and annual comparisons', () => {
+  const basis = { block: 2, year: 36500 };
+  assert.equal(projectionRate(basis, '7 days'), 700);
+  assert.equal(projectionRate(basis, 'Per block'), 2);
+  assert.equal(projectionRate(basis, '12 months'), 36500);
+  assert.ok(Number.isNaN(projectionRate(undefined, '7 days')));
 });
