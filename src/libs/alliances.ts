@@ -10,6 +10,7 @@ export interface Alliance {
 export interface Exit {
   id: string;
   label?: string;
+  app?: string;
   share: number;
   votes?: number;
   previous?: number;
@@ -40,6 +41,58 @@ export function groups(assets: Alliance[], time: number): Group[] {
   // The module expresses every asset's weight relative to native bonded stake.
   const total = rows.reduce((sum, row) => sum + row.share, 1);
   return rows.map((row) => ({ ...row, share: row.share / total })).sort((a, b) => b.share - a.share);
+}
+
+interface Contribution {
+  group: Group;
+  exits: Exit[];
+  fraction: number;
+}
+interface AppTotal {
+  app: string;
+  fraction: number;
+  sources: Contribution[];
+}
+
+// Keep fractions of all staking rewards until display. Splits from different
+// groups have different denominators and cannot be added directly.
+export function rewardsByApp(groups: Group[], destinations: Record<string, { app?: string }>) {
+  const totals = new Map<string, AppTotal>();
+  let pending = 0;
+  let missing = 0;
+  for (const group of groups) {
+    if (!group.share) continue;
+    if (!group.exits.length) missing += group.share;
+    for (const exit of group.exits) {
+      if (!exit.share) continue;
+      const destination = destinations[exit.id];
+      if (!exit.app && !destination) {
+        pending++;
+        continue;
+      }
+      const app = exit.app || destination.app;
+      const fraction = group.share * exit.share;
+      if (!app || app === 'Unknown app') {
+        missing += fraction;
+        continue;
+      }
+      let total = totals.get(app);
+      if (!total) {
+        total = { app, fraction: 0, sources: [] };
+        totals.set(app, total);
+      }
+      let source = total.sources.find((item) => item.group === group);
+      if (!source) {
+        source = { group, exits: [], fraction: 0 };
+        total.sources.push(source);
+      }
+      source.exits.push(exit);
+      source.fraction += fraction;
+      total.fraction += fraction;
+    }
+  }
+  const rows = pending ? [] : [...totals.values()].sort((a, b) => b.fraction - a.fraction);
+  return { rows, pending, missing };
 }
 
 interface Event {
@@ -242,8 +295,8 @@ export function allianceReader(endpoint: string, signal: AbortSignal) {
             if (cfg.asset_denom !== row.denom || !cfg.dao_treasury_address || !(share >= 0 && share <= 1))
               throw Error();
             row.exits = [
-              { id: nft, label: 'NFT backing', share: 1 - share },
-              { id: cfg.dao_treasury_address, label: 'DAO treasury', share },
+              { id: nft, app: 'Alliance DAO', label: 'NFT backing', share: 1 - share },
+              { id: cfg.dao_treasury_address, app: 'Alliance DAO', label: 'DAO treasury', share },
             ];
           } else if (row.share) row.note = 'Downstream destinations are unknown for this asset.';
         } catch {
