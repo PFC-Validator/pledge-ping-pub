@@ -4,7 +4,6 @@ import {
   type AbstractRegistry,
   type Request,
 } from '@/libs/api/registry';
-import { defineStore } from 'pinia';
 import type {
   CodeInfo,
   ContractInfo,
@@ -15,13 +14,16 @@ import type {
   WasmParam,
 } from './types';
 import { toBase64 } from '@cosmjs/encoding';
-import { useBlockchain } from '@/stores';
 import { PageRequest } from '@/types';
-import { get } from '@/libs';
+
+function pageQuery(key?: string, limit = 20) {
+  return '?pagination.limit=' + limit + (key ? '&pagination.key=' + encodeURIComponent(key) : '');
+}
 
 export interface WasmRequestRegistry extends AbstractRegistry {
   cosmwasm_code: Request<PaginabledCodeInfos>;
-  cosmwasm_code_id: Request<CodeInfo>;
+  cosmwasm_code_info: Request<Omit<CodeInfo, 'data_hash'> & { checksum: string }>;
+  cosmwasm_code_id: Request<{ code_info: CodeInfo; data: string }>;
   cosmwasm_code_id_contracts: Request<PaginabledContracts>;
   cosmwasm_param: Request<WasmParam>;
   cosmwasm_contract_address: Request<{
@@ -37,6 +39,7 @@ export interface WasmRequestRegistry extends AbstractRegistry {
 
 export const DEFAULT_VERSION: WasmRequestRegistry = {
   cosmwasm_code: { url: '/cosmwasm/wasm/v1/code', adapter },
+  cosmwasm_code_info: { url: '/cosmwasm/wasm/v1/code-info/{code_id}', adapter },
   cosmwasm_code_id: { url: '/cosmwasm/wasm/v1/code/{code_id}', adapter },
   cosmwasm_code_id_contracts: {
     url: '/cosmwasm/wasm/v1/code/{code_id}/contracts',
@@ -70,19 +73,17 @@ export const DEFAULT_VERSION: WasmRequestRegistry = {
 };
 
 export class WasmRestClient extends BaseRestClient<WasmRequestRegistry> {
-  // The code a lane stores, fifty at a time. The API pages with a key and counts nothing, so a page is asked
-  // for by the key the one before it ended with; the first needs none.
   getWasmCodeList(key?: string) {
-    const query = key ? `?pagination.limit=50&pagination.key=${encodeURIComponent(key)}` : '?pagination.limit=50';
-    return this.request(this.registry.cosmwasm_code, {}, query);
+    return this.request(this.registry.cosmwasm_code, {}, pageQuery(key, 50) + '&pagination.reverse=true');
+  }
+  getWasmCodeInfo(code_id: string) {
+    return this.request(this.registry.cosmwasm_code_info, { code_id });
   }
   getWasmCodeById(code_id: string) {
-    return this.request(this.registry.cosmwasm_code, { code_id }); // `code_id` is a param in above url
+    return this.request(this.registry.cosmwasm_code_id, { code_id });
   }
-  getWasmCodeContracts(code_id: string, page?: PageRequest) {
-    // if(!page) page = new PageRequest()
-    // const query = `?${page.toQueryString()}`
-    return this.request(this.registry.cosmwasm_code_id_contracts, { code_id });
+  getWasmCodeContracts(code_id: string, key?: string) {
+    return this.request(this.registry.cosmwasm_code_id_contracts, { code_id }, pageQuery(key));
   }
   getWasmParams() {
     return this.request(this.registry.cosmwasm_param, {});
@@ -90,10 +91,8 @@ export class WasmRestClient extends BaseRestClient<WasmRequestRegistry> {
   getWasmContracts(address: string) {
     return this.request(this.registry.cosmwasm_contract_address, { address });
   }
-  getWasmContractsByCreator(creator_address: string, page?: PageRequest) {
-    // if(!page) page = new PageRequest()
-    // const query = `?${page.toQueryString()}`
-    return this.request(this.registry.cosmwasm_wasm_contracts_creator, { creator_address });
+  getWasmContractsByCreator(creator_address: string, key?: string) {
+    return this.request(this.registry.cosmwasm_wasm_contracts_creator, { creator_address }, pageQuery(key));
   }
   getWasmContractHistory(address: string) {
     return this.request(this.registry.cosmwasm_contract_address_history, {

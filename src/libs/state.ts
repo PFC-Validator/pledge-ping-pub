@@ -611,6 +611,12 @@ Object.assign(MESSAGES, {
   '/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission': { 1: ['validator_address', 'text'] },
   '/cosmos.staking.v1beta1.MsgDelegate': { 1: ['delegator_address', 'text'], 2: ['validator_address', 'text'], 3: ['amount', COIN] },
   '/cosmos.staking.v1beta1.MsgUndelegate': { 1: ['delegator_address', 'text'], 2: ['validator_address', 'text'], 3: ['amount', COIN] },
+  '/cosmwasm.wasm.v1.MsgInstantiateContract': {
+    1: ['sender', 'text'], 2: ['admin', 'text'], 3: ['code_id', 'count'], 4: ['label', 'text'], 5: ['msg', 'json'], 6: ['funds', coins],
+  },
+  '/cosmwasm.wasm.v1.MsgMigrateContract': {
+    1: ['sender', 'text'], 2: ['contract', 'text'], 3: ['code_id', 'count'], 4: ['msg', 'json'],
+  },
   '/cosmwasm.wasm.v1.MsgStoreCode': { 1: ['sender', 'text'], 2: ['wasm_byte_code', 'bytes'], 5: ['instantiate_permission', ACCESS] },
   // The governance module's older vote, which an authorization still carries inside it.
   '/cosmos.gov.v1beta1.MsgVote': { 1: ['proposal_id', 'count'], 2: ['voter', 'text'], 3: ['option', { names: VOTE_OPTIONS }] },

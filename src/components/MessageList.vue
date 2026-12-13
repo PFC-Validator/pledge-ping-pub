@@ -53,7 +53,12 @@ watch(
           <span v-if="actionOf(message)" class="chip chip--live">{{ actionOf(message) }}</span>
         </span>
         <span v-for="line in fieldsOf(message, coins)" :key="line.label" class="li-sub li-sub--wrap">
-          <span class="dim">{{ line.label }}:</span> <span class="mono">{{ line.value }}</span>
+          <span class="dim">{{ line.label }}:</span>
+          <RouterLink v-if="['sender', 'contract', 'admin'].includes(line.label) && /^[a-z0-9]+1[a-z0-9]{38,}$/.test(line.value)"
+            class="id" :to="`/${blockchain.chainName}/account/${line.value}`">{{ line.value }}</RouterLink>
+          <RouterLink v-else-if="line.label === 'code_id' && /^\d+$/.test(line.value)" class="id"
+            :to="`/${blockchain.chainName}/cosmwasm/${line.value}`">#{{ line.value }}</RouterLink>
+          <span v-else class="mono">{{ line.value }}</span>
           <!-- What the contract calls itself, where the chain said. -->
           <span v-if="line.label === 'contract' && names[line.value]" class="dim"> · {{ names[line.value] }}</span>
         </span>

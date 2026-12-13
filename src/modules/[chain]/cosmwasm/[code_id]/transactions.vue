@@ -201,6 +201,7 @@ watch(
       <template #actions>
         <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
         <RouterLink v-if="contract" class="btn" :to="`/${chain}/account/${contract}`">Account</RouterLink>
+        <RouterLink v-if="contract" class="btn" :to="`/${chain}/account/${contract}#contract-usage`">Contract usage</RouterLink>
       </template>
     </PageHead>
 
@@ -224,7 +225,7 @@ watch(
           <Empty v-if="!reading && !info" icon="mdi:file-document-outline" title="Information not returned" />
           <dl v-else-if="info" class="kv panel-b">
             <dt>Code</dt>
-            <dd><RouterLink class="id" :to="`/${chain}/cosmwasm/${info.code_id}/contracts`">{{ int(info.code_id) }}</RouterLink></dd>
+            <dd><RouterLink class="id" :to="`/${chain}/cosmwasm/${info.code_id}`">{{ info.code_id }}</RouterLink></dd>
             <dt>Creator</dt>
             <dd><RouterLink class="id" :to="`/${chain}/account/${info.creator}`">{{ short(info.creator) }}</RouterLink></dd>
             <dt>Admin</dt>

@@ -21,10 +21,6 @@ router.beforeEach(async (to) => {
     const first = Object.keys(dashboard.chains)[0];
     if (first) return { path: `/${first}`, replace: true };
   }
-  // The contracts of a code are a page of their own, one step past the code's address. An address that stops at
-  // the code is sent on to it.
-  const code = /^\/([^/]+)\/cosmwasm\/(\d+)$/.exec(to.path);
-  if (code) return { path: `/${code[1]}/cosmwasm/${code[2]}/contracts`, replace: true };
   const { chain } = to.params;
   if (chain) {
     const blockchain = useBlockchain();

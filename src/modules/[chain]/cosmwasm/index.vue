@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useRouter } from 'vue-router';
 import { int, short } from '@/libs/format';
@@ -12,6 +12,10 @@ import { edition } from '@/libs/edition';
 const props = defineProps(['chain']);
 
 const router = useRouter();
+const codeId = ref('');
+function openCode() {
+  if (/^[1-9]\d*$/.test(codeId.value)) router.push(`/${props.chain}/cosmwasm/${codeId.value}`);
+}
 const wasmStore = useWasmStore();
 const codes = ref<PaginabledCodeInfos | null>(null);
 const reading = ref(true);
@@ -24,38 +28,41 @@ const nextKey = computed(() => codes.value?.pagination?.next_key || '');
 // said so.
 const sub = edition.rehearsal
   ? 'Code stored on the lane. Permissions and contract state are carried from the fork.'
-  : 'Code stored on the chain, with the permission each was stored under.';
+  : 'Open a code ID to see its uploader, download the Wasm file or find contracts using it.';
 
+let run = 0;
 async function pageload(p: number) {
   reading.value = true;
-  const chain = props.chain;
+  const mine = ++run;
   try {
     const res = await wasmStore.wasmClient.getWasmCodeList(keys.value[p]);
-    if (chain !== props.chain) return;
+    if (mine !== run) return;
     codes.value = res;
     page.value = p;
   } catch (error) {
-    if (chain === props.chain) codes.value = null;
+    if (mine === run) codes.value = null;
   } finally {
-    if (chain === props.chain) reading.value = false;
+    if (mine === run) reading.value = false;
   }
 }
-onMounted(() => pageload(0));
 watch(
-  () => props.chain,
+  [() => props.chain, () => wasmStore.wasmClient],
   () => {
     // Nothing of the lane opened before is left under this one while its code is being read.
     codes.value = null;
     page.value = 0;
     keys.value = [''];
-    pageload(0);
+    run++;
+    reading.value = true;
+    if (wasmStore.wasmClient.endpoint) pageload(0);
   },
+  { immediate: true },
 );
 // Forward is a page whose key was kept when it was first reached; back is one already loaded.
 function turn(to: number) {
   if (to < 0) return;
   if (to > page.value && !nextKey.value) return;
-  if (keys.value.length <= to) keys.value = [...keys.value.slice(0, page.value + 1), nextKey.value];
+  if (to > page.value) keys.value = [...keys.value.slice(0, page.value + 1), nextKey.value];
   pageload(to);
 }
 
@@ -63,12 +70,13 @@ const rows = computed(() => codes.value?.code_infos || []);
 // Who may instantiate a contract from a piece of code.
 const permission = (code: (typeof rows.value)[number]) => {
   const rule = code.instantiate_permission;
-  if (!rule?.permission || rule.permission === 'Everybody') return 'Everybody';
+  if (!rule?.permission) return 'Unknown';
+  if (rule.permission === 'Everybody') return 'Everybody';
   const who = [rule.address, ...(rule.addresses || [])].filter(Boolean);
-  return rule.permission === 'Nobody' ? 'Nobody' : `${rule.permission}${who.length ? ` · ${who.map(short).join(', ')}` : ''}`;
+  return rule.permission === 'Nobody' ? 'Nobody' : `${rule.permission}${who.length ? ` · ${who.map((who) => short(who)).join(', ')}` : ''}`;
 };
 
-// A contract by its address, or every contract whose code an account uploaded.
+// A contract by its address, or every contract created by an account.
 const field = ref<'contract' | 'creator'>('contract');
 const address = ref('');
 function find() {
@@ -102,35 +110,43 @@ const recent = computed<string[]>(() => {
 
 <template>
   <div>
-    <PageHead page="CosmWasm" :sub="sub" />
+    <PageHead page="CosmWasm" :sub="sub">
+      <template #actions>
+        <form class="inline-flex items-center gap-2" @submit.prevent="openCode">
+          <input v-model.trim="codeId" class="input mono w-28" inputmode="numeric" pattern="[1-9][0-9]*" placeholder="Code ID" aria-label="Code ID" required />
+          <button class="btn" type="submit">Go to code</button>
+        </form>
+      </template>
+    </PageHead>
 
     <div class="cols">
       <section class="panel">
-        <div class="panel-h"><h2>Code</h2><span class="meta">{{ rows.length ? `page ${page + 1} · ${rows.length} codes` : '' }}</span></div>
-        <Empty v-if="!reading && !rows.length" icon="mdi:code-braces" title="No code returned">
+        <div class="panel-h"><h2>Code · Newest first</h2><span class="meta">{{ rows.length ? `page ${page + 1} · ${rows.length} codes` : '' }}</span></div>
+        <div v-if="reading && !rows.length" class="panel-b dim">Reading code…</div>
+        <Empty v-else-if="!rows.length" icon="mdi:code-braces" title="No code returned">
           This {{ edition.noun }}’s API has not returned the code it stores. Nothing here is live until it answers.
         </Empty>
         <div v-else-if="rows.length" class="tscroll">
-          <table class="tbl">
+          <table class="tbl codes">
             <thead>
               <tr>
                 <th scope="col" class="r">Code ID</th>
-                <th scope="col">Data hash</th>
-                <th scope="col">Creator</th>
+                <th scope="col">SHA-256</th>
+                <th scope="col">Uploader</th>
                 <th scope="col">Instantiate permission</th>
                 <th scope="col" class="r"><span class="sr-only">Open</span></th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="code in rows" :key="code.code_id">
-                <td class="r"><RouterLink class="id" :to="`/${chain}/cosmwasm/${code.code_id}/contracts`">{{ int(code.code_id) }}</RouterLink></td>
+                <td class="r"><RouterLink class="id" :to="`/${chain}/cosmwasm/${code.code_id}`">{{ code.code_id }}</RouterLink></td>
                 <td><span class="mono hash" :title="code.data_hash"><span>{{ code.data_hash }}</span></span></td>
                 <td>
                   <RouterLink class="id" :to="`/${chain}/account/${code.creator}`" :title="code.creator">{{ short(code.creator) }}</RouterLink>
                 </td>
                 <td>{{ permission(code) }}</td>
                 <td class="r">
-                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/${code.code_id}/contracts`">Open</RouterLink>
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/${code.code_id}`">Open</RouterLink>
                 </td>
               </tr>
             </tbody>
@@ -156,9 +172,9 @@ const recent = computed<string[]>(() => {
         <form class="panel-b find" @submit.prevent="find">
           <div class="seg" role="group" aria-label="Find by">
             <button type="button" :aria-pressed="field === 'contract'" @click="field = 'contract'">One contract</button>
-            <button type="button" :aria-pressed="field === 'creator'" @click="field = 'creator'">By uploader</button>
+            <button type="button" :aria-pressed="field === 'creator'" @click="field = 'creator'">By creator</button>
           </div>
-          <input v-model="address" class="input mono" placeholder="Contract address, or the account that uploaded the code" aria-label="Address" />
+          <input v-model="address" class="input mono" placeholder="Contract address or creator address" aria-label="Address" />
           <button type="submit" class="btn btn-primary" :disabled="!address.trim()"><Icon icon="mdi:magnify" class="text-base" />Find</button>
         </form>
       </section>
@@ -177,3 +193,10 @@ const recent = computed<string[]>(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 700px) {
+  .codes th:nth-child(2), .codes td:nth-child(2), .codes th:last-child, .codes td:last-child { display: none; }
+  .codes th, .codes td { padding-inline: 8px; white-space: normal; }
+}
+</style>
