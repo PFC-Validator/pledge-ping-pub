@@ -21,6 +21,8 @@ router.beforeEach(async (to) => {
     const first = Object.keys(dashboard.chains)[0];
     if (first) return { path: `/${first}`, replace: true };
   }
+  const directory = /^\/([^/]+)\/cosmwasm\/multisigs\/?$/.exec(to.path);
+  if (directory) return { path: `/${directory[1]}/dao-dao`, query: to.query, hash: to.hash, replace: true };
   const { chain } = to.params;
   if (chain) {
     const blockchain = useBlockchain();

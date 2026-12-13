@@ -29,6 +29,7 @@ const TAB_ORDER = [
   'staking',
   'treasury',
   'governance',
+  'dao-dao',
   'community-pool',
   'blocks',
   'tx',

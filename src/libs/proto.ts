@@ -44,10 +44,7 @@ export function fieldText(message: Field[], number: number): string {
 
 // A message that carries one string in a field, as a request is sent.
 export function stringField(number: number, text: string): Uint8Array {
-  const body = new TextEncoder().encode(text);
-  const length = [];
-  for (let size = body.length; size > 0; size = Math.floor(size / 128)) length.push(size % 128);
-  return Uint8Array.from([(number << 3) | 2, ...length.reverse(), ...body]);
+  return bytesField(number, new TextEncoder().encode(text));
 }
 
 // A field of a whole number, as a message is written by hand where a message of several types is carried as it
@@ -56,11 +53,9 @@ export function countField(number: number, held: bigint): number[] {
   return whole(number, held);
 }
 
-// A message's number field, as a request is sent.
+// Use the same varint length as the schema encoder. Contract votes exceed 127 bytes.
 export function bytesField(number: number, body: Uint8Array): Uint8Array {
-  const length = [];
-  for (let size = body.length; size > 0; size = Math.floor(size / 128)) length.push(size % 128);
-  return Uint8Array.from([(number << 3) | 2, ...length.reverse(), ...body]);
+  return Uint8Array.from(sized(number, body));
 }
 
 /* ---------- by a schema ---------- */

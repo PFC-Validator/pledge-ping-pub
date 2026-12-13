@@ -1,3 +1,4 @@
+import { executeVote, type Ballot } from './daoVote';
 import { encodeSecp256k1Pubkey, pubkeyToAddress } from '@cosmjs/amino';
 import { fromBase64 } from '@cosmjs/encoding';
 import type { ChainConfig } from '@/types/chaindata';
@@ -27,6 +28,8 @@ if (OPTIONS.some((option) => !VOTE_OPTIONS.includes(option))) {
 // The gas a vote is given. The votes cast on Phoenix's #4865 used from 62,555 to 70,243, so this is near three
 // times the most of them, and it is the most a vote can be charged for.
 export const GAS_LIMIT = 200_000;
+// Recent Phoenix DAO DAO votes consumed 368k–388k gas before additional hooks.
+export const DAO_GAS_LIMIT = 750_000;
 
 // What a unit of gas costs on a chain, in the staking token's smallest part: the lowest step its file gives Keplr,
 // and where it gives none, the least transaction fee the file names. Zero where the file says neither.
@@ -38,10 +41,10 @@ export function gasPriceOf(chain?: ChainConfig): number {
 }
 
 // The most a vote can cost on a chain: the gas limit at that price, a whole number of the smallest part.
-export function feeOf(chain?: ChainConfig): Coin {
+export function feeOf(chain?: ChainConfig, limit = GAS_LIMIT): Coin {
   // Worked out in millionths first: the price is a decimal that does not divide exactly, and the fee is a whole
   // number.
-  const millionths = Math.round(GAS_LIMIT * gasPriceOf(chain) * 1e6);
+  const millionths = Math.round(limit * gasPriceOf(chain) * 1e6);
   return { denom: chain?.assets?.[0]?.base || '', amount: String(Math.ceil(millionths / 1e6)) };
 }
 
@@ -113,15 +116,23 @@ function signerInfo(publicKey: Uint8Array, sequence: string): Uint8Array {
 
 // The two parts of a vote, as the bytes Keplr signs and the transaction carries.
 export function voteParts(vote: VoteToSign): VoteParts {
+  return transactionParts(vote, {
+    '@type': '/cosmos.gov.v1.MsgVote', proposal_id: vote.proposalId, voter: vote.voter, option: vote.option,
+  }, GAS_LIMIT);
+}
+
+type SignerInfo = Pick<VoteToSign, 'sequence' | 'publicKey' | 'fee'>;
+
+export function daoParts(vote: SignerInfo, ballot: Ballot): VoteParts {
+  return transactionParts(vote, executeVote(ballot), DAO_GAS_LIMIT);
+}
+
+function transactionParts(vote: SignerInfo, message: object, limit: number): VoteParts {
   return {
-    bodyBytes: write(TX_BODY, {
-      messages: [
-        { '@type': '/cosmos.gov.v1.MsgVote', proposal_id: vote.proposalId, voter: vote.voter, option: vote.option },
-      ],
-    }),
+    bodyBytes: write(TX_BODY, { messages: [message] }),
     authInfoBytes: Uint8Array.from([
       ...bytesField(1, signerInfo(vote.publicKey, vote.sequence)),
-      ...bytesField(2, write(FEE, { amount: [vote.fee], gas_limit: GAS_LIMIT })),
+      ...bytesField(2, write(FEE, { amount: [vote.fee], gas_limit: limit })),
     ]),
   };
 }
@@ -178,4 +189,14 @@ export function signedVote(
   const coin = fee?.amount?.[0];
   if (!coin) return { refused: 'a vote with no fee in it' };
   return { parts, fee: { denom: String(coin.denom), amount: String(coin.amount) }, memo: String(body.memo || '') };
+}
+
+// Contract votes must match the entire reviewed transaction, including fee and absence of funds.
+export function signedDaoVote(signed: VoteParts | undefined, expected: VoteParts, fee: Coin) {
+  const same = (a: Uint8Array | undefined, b: Uint8Array) =>
+    a?.length === b.length && b.every((byte, index) => a[index] === byte);
+  if (!same(signed?.bodyBytes, expected.bodyBytes) || !same(signed?.authInfoBytes, expected.authInfoBytes)) {
+    return { refused: 'the contract message or transaction fee changed' } as const;
+  }
+  return { parts: expected, fee };
 }
