@@ -110,3 +110,43 @@ test('discover connectors on the selected chain and preserve the split if next p
   assert.equal(rows[0].exits[0].share, 1);
   assert.equal(rows[0].preview, undefined);
 });
+
+test('the verified pool factory distinguishes identical pairs and supports both LP formats', async (t) => {
+  const reader = allianceReader('https://lane.example', new AbortController().signal);
+  let issuer = 'terra14x9fr055x5hvr48hzy2t4q7kvjvfttsvxusa4xsdcy702mnzsvuqprer8r';
+  let lp = 'terra1lp';
+  let pairAddress = 'terra1pool';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (!url.includes('/smart/')) return Response.json({ contract_info: { creator: issuer } });
+    const query = JSON.parse(atob(decodeURIComponent(url.split('/').pop())));
+    return Response.json({
+      data: query.minter
+        ? { minter: 'terra1pool' }
+        : { contract_addr: pairAddress, liquidity_token: lp, asset_infos: [{ native_token: { denom: 'uluna' } }] },
+    });
+  });
+  assert.equal((await reader.destination('terra1lp', '')).app, 'Astroport');
+  issuer = 'terra1f4cr4sr5eulp3f2us8unu6qv8a5rhjltqsg7ujjx6f2mrlqh923sljwhn3';
+  lp = { token: { contract_addr: 'terra1lp' } };
+  assert.equal((await reader.destination('terra1lp', '')).app, 'SkeletonSwap');
+  assert.equal(await reader.destination('terra1other', ''), undefined);
+  const id = 'factory/terra1pool/uLP';
+  lp = { native_token: { denom: id } };
+  assert.equal((await reader.destination(id, 'terra1pool')).app, 'SkeletonSwap');
+  issuer = 'other';
+  assert.equal((await reader.destination(id, 'terra1pool')).app, 'Unknown app');
+  pairAddress = 'another pool';
+  assert.equal(await reader.destination(id, 'terra1pool'), undefined);
+});
+
+test('a lending proxy with no LP reports its own app, never a swap venue', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) =>
+    Response.json(
+      url.includes('/smart/')
+        ? { data: null }
+        : { contract_info: { creator: 'terra1y6hfmr3lxxj6srduhlfz96x7sga2984pr757a0nrfuqxa9rqxapqcjv4zz' } }
+    )
+  );
+  const reader = allianceReader('https://lane.example', new AbortController().signal);
+  assert.deepEqual(await reader.destination('terra1proxy', ''), { app: 'Credia lending', address: 'terra1proxy' });
+});

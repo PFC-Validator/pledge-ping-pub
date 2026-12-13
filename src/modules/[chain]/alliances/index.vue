@@ -15,13 +15,22 @@ const loading = ref(true);
 const error = ref('');
 const groups = ref<Group[]>([]);
 const selected = ref('');
-const root = ref<HTMLElement>();
 const comparison = ref(false);
 const annual = ref(true);
 const preview = ref(false);
 const pace = ref<Awaited<ReturnType<typeof sample>>>();
 const timestamp = ref('');
-const names = ref<Record<string, Token[]>>({});
+interface Destination {
+  tokens: Token[];
+  app?: string;
+  address?: string;
+}
+const destinations = ref<Record<string, Destination>>({});
+function venue(exit: Exit) {
+  if (exit.label) return 'Alliance DAO';
+  const dest = destinations.value[exit.id];
+  return dest ? dest.app || 'Unknown app' : 'Looking up app…';
+}
 const current = computed(() => groups.value.find((g) => g.denom === selected.value) || groups.value[0]);
 const next = computed(() => (preview.value ? current.value?.preview : undefined));
 const shown = computed(() => next.value?.exits ?? current.value?.exits ?? []);
@@ -29,35 +38,33 @@ const share = computed(() => groups.value.reduce((sum, g) => sum + g.share, 0));
 const account = (addr: string) => '/' + props.chain + '/account/' + addr;
 const target = (exit: Exit) => pairOf(exit.id) || (exit.id.startsWith('terra1') ? exit.id : '');
 const paxg = 'ibc/0EF5630576C66968EF0787868CF09FD866FAD131BC148D24A148358A85F0EB62';
-const symbols = (id: string) => names.value[id]?.map((t) => (t.ref === paxg ? 'PAXG' : t.symbol)).join(' / ');
+const symbols = (id: string) => destinations.value[id]?.tokens.map((t) => (t.ref === paxg ? 'PAXG' : t.symbol)).join(' / ');
 function label(exit: Exit) {
   if (exit.label) return exit.label;
   const pair = symbols(exit.id);
   if (!pair) return short(exit.id);
-  const duplicate = Object.keys(names.value).some((key) => key !== exit.id && symbols(key) === pair);
+  const duplicate = Object.keys(destinations.value).some(
+    (key) => key !== exit.id && symbols(key) === pair && destinations.value[key].app === destinations.value[exit.id].app,
+  );
   return duplicate ? pair + ' · ' + exit.id.slice(-5) : pair;
 }
 
-async function resolveTokens(reader: ReturnType<typeof allianceReader>, id: string, signal: AbortSignal) {
-  if (pairOf(id)) return tokens.poolSides(id);
-  if (!id.startsWith('terra1')) return [await tokens.describe(id)];
-  try {
-    const { minter } = await reader.smart<{ minter: string }>(id, 'minter');
-    if (!minter) throw Error();
-    type Side = Parameters<typeof tokens.sideToken>[0];
-    const pair = await reader.smart<{ asset_infos: Side[]; liquidity_token?: string | { token: { contract_addr: string } } }>(
-      minter,
-      'pair',
-    );
-    const lp = typeof pair.liquidity_token === 'string' ? pair.liquidity_token : pair.liquidity_token?.token?.contract_addr;
-    if (lp !== id) throw Error();
-    signal.throwIfAborted();
-    const sides = await Promise.all(pair.asset_infos.map((a, i) => tokens.sideToken(a, i, minter)));
-    if (sides.every((t): t is Token => !!t)) return sides;
-  } catch {
-    signal.throwIfAborted();
+async function resolveDestination(
+  reader: ReturnType<typeof allianceReader>,
+  id: string,
+  signal: AbortSignal,
+): Promise<Destination> {
+  const nativePair = pairOf(id);
+  const dest = await reader.destination(id, nativePair).catch(() => undefined);
+  signal.throwIfAborted();
+  if (dest?.assets?.length) {
+    const sides = await Promise.all(dest.assets.map((a, i) => tokens.sideToken(a, i, dest.address).catch(() => undefined)));
+    return { app: dest.app, address: dest.address, tokens: sides.every((t): t is Token => !!t) ? sides : [] };
   }
-  return [await tokens.cw20(id)];
+  const sides = nativePair
+    ? await tokens.poolSides(id)
+    : [await (id.startsWith('terra1') ? tokens.cw20(id) : tokens.describe(id))];
+  return { app: dest?.app, address: dest?.address, tokens: sides };
 }
 
 watch(
@@ -68,7 +75,7 @@ watch(
     const { signal } = controller;
     if (previous?.[0] !== props.chain) selected.value = '';
     preview.value = false;
-    names.value = {};
+    destinations.value = {};
     groups.value = [];
     pace.value = undefined;
     timestamp.value = '';
@@ -101,8 +108,8 @@ watch(
         running++;
         while (queue.length && !signal.aborted) {
           const id = queue.shift()!;
-          const sides = await resolveTokens(reader, id, signal).catch(() => []);
-          if (!signal.aborted) names.value[id] = sides;
+          const dest = await resolveDestination(reader, id, signal).catch(() => ({ tokens: [] }));
+          if (!signal.aborted) destinations.value[id] = dest;
         }
         running--;
       }
@@ -188,7 +195,7 @@ function choose(group: Group) {
   const returnToDetail = comparison.value || window.matchMedia('(max-width:990px)').matches;
   selected.value = group.denom;
   preview.value = false;
-  if (returnToDetail) requestAnimationFrame(() => root.value?.scrollIntoView({ block: 'start' }));
+  if (returnToDetail) requestAnimationFrame(() => window.scrollTo({ top: 0 }));
   comparison.value = false;
   hover.value = -1;
 }
@@ -199,7 +206,7 @@ function choose(group: Group) {
 </route>
 
 <template>
-  <div class="alliances" ref="root">
+  <div class="alliances">
     <PageHead page="Alliances" sub="Projected LUNA rewards at today’s rate and current allocations.">
       <template #actions>
         <div class="seg" role="group" aria-label="View">
@@ -282,7 +289,7 @@ function choose(group: Group) {
             <div class="map">
               <div class="source captions">{{ current.staking ? 'zLUNA' : 'ampLUNA' }}</div>
               <div class="destination captions">
-                <span>Destination</span><span>{{ next ? 'Now' : current.staking ? 've power' : '' }}</span
+                <span>Destination · app</span><span>{{ next ? 'Now' : current.staking ? 've power' : '' }}</span
                 ><span>{{ next ? 'Next' : 'Split' }}</span
                 ><span>LUNA est.</span>
               </div>
@@ -314,10 +321,20 @@ function choose(group: Group) {
                   <span class="name">
                     <i :style="{ background: color(i) }"></i>
                     <span class="coin-faces"
-                      ><TokenFace v-for="token in names[e.id]" :key="token.ref" :token="token" small
+                      ><TokenFace v-for="token in destinations[e.id]?.tokens" :key="token.ref" :token="token" small
                     /></span>
-                    <RouterLink v-if="target(e)" :title="e.id" :to="account(target(e))">{{ label(e) }}</RouterLink>
-                    <span v-else :title="e.id">{{ label(e) }}</span>
+                    <span class="identity">
+                      <RouterLink v-if="target(e)" :title="e.id" :to="account(target(e))">{{ label(e) }}</RouterLink>
+                      <span v-else :title="e.id">{{ label(e) }}</span>
+                      <RouterLink
+                        v-if="destinations[e.id]?.address && destinations[e.id].address !== target(e)"
+                        class="venue"
+                        :title="'Pool contract · ' + destinations[e.id].address"
+                        :to="account(destinations[e.id].address!)"
+                        >{{ venue(e) }}</RouterLink
+                      >
+                      <span v-else class="venue">{{ venue(e) }}</span>
+                    </span>
                   </span>
                   <span class="muted">{{ next ? percent(e.previous) : current.staking ? percent(e.votes) : '' }}</span>
                   <b>{{ percent(e.share) }}</b><b>{{ amount(current.share * e.share) }}</b>
@@ -366,7 +383,7 @@ function choose(group: Group) {
           Partial results. Some funded groups have no verified split.
         </p>
         <div class="rank captions">
-          <span>Destination</span><span>Group</span><span>Share of all alliance rewards</span><span>Group split</span
+          <span>Destination · app</span><span>Group</span><span>Share of all alliance rewards</span><span>Group split</span
           ><span>LUNA est.</span>
         </div>
         <button
@@ -377,8 +394,11 @@ function choose(group: Group) {
           :title="exit.id"
         >
           <span class="name"
-            ><span class="coin-faces"><TokenFace v-for="token in names[exit.id]" :key="token.ref" :token="token" small /></span
-            >{{ label(exit) }}</span
+            ><span class="coin-faces"
+              ><TokenFace v-for="token in destinations[exit.id]?.tokens" :key="token.ref" :token="token" small /></span
+            ><span class="identity"
+              >{{ label(exit) }}<span class="venue">{{ venue(exit) }}</span></span
+            ></span
           >
           <span>{{ group.name }}</span>
           <span class="share-line"
@@ -451,6 +471,8 @@ button.group:hover,button.rank:hover,.highlight {background:var(--row-hover)}
 .route-row {min-height:60px}
 .name {display:flex;align-items:center;gap:8px;min-width:0}
 .name a {color:hsl(var(--text))}
+.identity {min-width:0}
+.name .venue {display:block;font-size:var(--fs-12);font-weight:400;color:hsl(var(--text-3));line-height:1.35}
 .name a:hover {text-decoration:underline}
 .name i {width:3px;height:22px;flex-shrink:0}
 .coin-faces {display:flex;flex-shrink:0}
@@ -462,7 +484,7 @@ button.group:hover,button.rank:hover,.highlight {background:var(--row-hover)}
 .inactive p {margin-top:10px}
 .rank {grid-template-columns:minmax(0,1fr) 140px minmax(0,2fr) 110px 110px;padding:0 16px}
 .rank>:nth-child(3) {text-align:left}
-button.rank {min-height:43px}
+button.rank {min-height:49px}
 .rank .share-line {position:relative;text-align:right;padding-right:2px;font-family:var(--mono);font-size:var(--fs-12)}
 .share-line i {position:absolute;left:0;top:5px;height:8px;max-width:100%;transform:scaleX(.78);transform-origin:left}
 .basis {margin:16px 0;line-height:1.6}

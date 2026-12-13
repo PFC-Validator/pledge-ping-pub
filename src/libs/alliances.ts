@@ -152,6 +152,20 @@ const registry = 'terra1hwxg6s732eparz3ys7sa4t5f64ngpd2w8syrca6z7ckv3fs9uqnsvrpc
 const nft = 'terra1phr9fngjv7a8an4dhmhd0u0f98wazxfnzccqtyheq4zqrrp4fpuqw3apw9';
 const treasury = 'terra16st8yfprkdl06kccktshd3p2vccq93xcn9mkhjl8s4jumyjtd4kqye0me5';
 
+// Phoenix and its rehearsal forks share the original factory addresses. SkeletonSwap
+// uses White Whale pool code, so contract names alone would misidentify the app.
+// Venue cross-check: https://phoenix-foundation-irregularities.pfc.zone/
+const astroport = 'terra14x9fr055x5hvr48hzy2t4q7kvjvfttsvxusa4xsdcy702mnzsvuqprer8r';
+const skeleton = 'terra1f4cr4sr5eulp3f2us8unu6qv8a5rhjltqsg7ujjx6f2mrlqh923sljwhn3';
+const lending = 'terra1y6hfmr3lxxj6srduhlfz96x7sga2984pr757a0nrfuqxa9rqxapqcjv4zz';
+
+type AssetInfo = { native_token?: { denom: string }; token?: { contract_addr: string } };
+interface Pair {
+  contract_addr: string;
+  liquidity_token: string | AssetInfo;
+  asset_infos: AssetInfo[];
+}
+
 export function allianceReader(endpoint: string, signal: AbortSignal) {
   async function get<T>(path: string): Promise<T> {
     const response = await fetch(endpoint.replace(/\/$/, '') + path, {
@@ -238,5 +252,26 @@ export function allianceReader(endpoint: string, signal: AbortSignal) {
       })
     );
   }
-  return { list, routes, smart };
+  async function creator(address: string) {
+    const result = await get<{ contract_info: { creator: string } }>(
+      '/cosmwasm/wasm/v1/contract/' + encodeURIComponent(address)
+    );
+    return result.contract_info.creator;
+  }
+
+  async function destination(id: string, nativePair: string) {
+    if (!nativePair && !id.startsWith('terra1')) return;
+    const address = nativePair || (await smart<{ minter?: string } | null>(id, 'minter').catch(() => null))?.minter;
+    if (!address) {
+      if ((await creator(id)) === lending) return { app: 'Credia lending', address: id };
+      return;
+    }
+    const [pair, factory] = await Promise.all([smart<Pair>(address, 'pair'), creator(address).catch(() => '')]);
+    const token = pair.liquidity_token;
+    const lp = typeof token === 'string' ? token : (token?.token?.contract_addr ?? token?.native_token?.denom);
+    if (pair.contract_addr !== address || lp !== id) return;
+    const app = factory === astroport ? 'Astroport' : factory === skeleton ? 'SkeletonSwap' : 'Unknown app';
+    return { app, address, assets: pair.asset_infos };
+  }
+  return { list, routes, destination };
 }
