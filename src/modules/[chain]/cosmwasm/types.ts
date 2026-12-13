@@ -6,8 +6,8 @@ export interface CodeInfo {
   data_hash: string;
   instantiate_permission: {
     permission: string;
-    address: string;
-    addresses: string[];
+    address?: string;
+    addresses?: string[];
   };
 }
 
@@ -45,7 +45,7 @@ export interface HistoryEntry {
     block_height: string;
     tx_index: string;
   };
-  msg: string;
+  msg: unknown;
 }
 
 export interface Models {

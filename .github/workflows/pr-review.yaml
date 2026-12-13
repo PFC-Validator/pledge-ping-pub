@@ -26,8 +26,8 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Test archive client
-        run: node --experimental-strip-types --test scripts/test-archive.mjs
+      - name: Test archive and CosmWasm clients
+        run: node --experimental-strip-types --test scripts/test-archive.mjs scripts/test-wasm.mjs
 
       - name: Test archive proxy for both editions
         run: sh scripts/test-archive-proxy.sh

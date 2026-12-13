@@ -110,6 +110,10 @@ export function fieldsOf(
   const out: { label: string; value: string }[] = [];
   for (const [key, value] of Object.entries(message)) {
     if (key === '@type') continue;
+    if (key === 'wasm_byte_code' && typeof value === 'string') {
+      out.push({ label: 'Wasm', value: 'Binary upload' });
+      continue;
+    }
     if (Array.isArray(value) && value.length && typeof value[0] === 'object' && 'denom' in (value[0] as object)) {
       out.push({ label: key, value: coins(value as { denom: string; amount: string }[]) });
     } else if (key === 'plan' && value && typeof value === 'object') {

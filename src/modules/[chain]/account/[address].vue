@@ -19,6 +19,7 @@ import Empty from '@/components/Empty.vue';
 import HoldingsTable from '@/components/HoldingsTable.vue';
 import TokenFace from '@/components/TokenFace.vue';
 import { archiveAddress, archiveFor } from '@/libs/archive';
+import ContractUsage from '@/components/ContractUsage.vue';
 import AccountTransactions from '@/components/AccountTransactions.vue';
 import { DEFAULT_VERSION, WasmRestClient } from '@/modules/[chain]/cosmwasm/WasmClient';
 import type { TokenInfo } from '@/stores/useTokens';
@@ -292,6 +293,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
         <span v-if="label" class="chip chip--live">{{ label }}</span>
       </template>
       <template #actions>
+        <a v-if="contract" class="btn" href="#contract-usage">Contract usage</a>
         <a v-if="showHistory" class="btn" href="#transactions">Transactions</a>
         <button type="button" class="btn" :aria-pressed="saved" @click="keep">
           <Icon :icon="saved ? 'mdi:star' : 'mdi:star-outline'" class="text-base" />{{ saved ? 'Saved' : 'Save' }}
@@ -484,7 +486,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
               <dt>Label</dt>
               <dd>{{ contract.label || '—' }}</dd>
               <dt>Code</dt>
-              <dd><RouterLink :to="`/${chain}/cosmwasm/${contract.code_id}/contracts`">#{{ int(contract.code_id) }}</RouterLink></dd>
+              <dd><RouterLink :to="`/${chain}/cosmwasm/${contract.code_id}`">#{{ contract.code_id }}</RouterLink></dd>
               <dt>Creator</dt>
               <dd><RouterLink class="hash" :to="`/${chain}/account/${contract.creator}`"><span>{{ contract.creator }}</span></RouterLink></dd>
               <template v-if="contract.admin">
@@ -609,6 +611,8 @@ const releasingEntries = computed(() => unbondingRows.value.length);
         </section>
       </div>
     </template>
+
+    <ContractUsage v-if="contract" :key="chain + address" :chain="chain" :address="address" />
 
     <div v-if="showHistory" class="cols">
       <details v-if="archiveFor(edition.edition, chain) && archiveAddress(address)" :key="'flow' + chain + address" class="panel"

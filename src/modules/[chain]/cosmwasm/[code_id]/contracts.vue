@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useCopy } from '@/composables/useCopy';
 import { int } from '@/libs/format';
-import { PageRequest } from '@/types';
+import WasmCodeDetails from '@/components/WasmCodeDetails.vue';
 import { useWasmStore } from '../WasmStore';
 import type { ContractInfo, PaginabledContracts } from '../types';
 import PageHead from '@/components/PageHead.vue';
@@ -16,29 +16,33 @@ const wasmStore = useWasmStore();
 const copy = useCopy();
 const response = ref<PaginabledContracts | null>(null);
 const reading = ref(true);
-const pageRequest = new PageRequest();
+const keys = ref(['']);
+const page = ref(0);
+const nextKey = computed(() => response.value?.pagination?.next_key);
+const loadingInfo = ref(false);
 // The contract whose information is open.
 const selected = ref('');
 const info = ref<ContractInfo | null>(null);
 
-// The path names a code by its number, or an account as the uploader of the code its contracts run.
+// The path names a code by its number, or a creator by address.
 const byCode = computed(() => /^\d+$/.test(String(props.code_id)));
 const contracts = computed(() => response.value?.contracts || response.value?.contract_addresses || []);
 
 let run = 0;
 async function pageload(p: number) {
   const mine = ++run;
-  pageRequest.setPage(p);
+  if (p > page.value && nextKey.value) keys.value[p] = nextKey.value;
   reading.value = true;
   selected.value = '';
   info.value = null;
   const key = `${props.chain}/${props.code_id}`;
   try {
     const res = byCode.value
-      ? await wasmStore.wasmClient.getWasmCodeContracts(props.code_id, pageRequest)
-      : await wasmStore.wasmClient.getWasmContractsByCreator(props.code_id, pageRequest);
+      ? await wasmStore.wasmClient.getWasmCodeContracts(props.code_id, keys.value[p])
+      : await wasmStore.wasmClient.getWasmContractsByCreator(props.code_id, keys.value[p]);
     if (mine !== run || key !== `${props.chain}/${props.code_id}`) return;
-    response.value = res as PaginabledContracts;
+    response.value = res;
+    page.value = p;
   } catch (error) {
     if (mine === run) response.value = null;
   } finally {
@@ -46,16 +50,26 @@ async function pageload(p: number) {
   }
 }
 watch(
-  () => [props.chain, props.code_id],
+  [() => props.chain, () => props.code_id, () => wasmStore.wasmClient],
   () => {
     // Nothing of the lane opened before is left under this one while its contracts are being read.
     response.value = null;
-    pageload(1);
+    run++;
+    keys.value = [''];
+    page.value = 0;
+    selected.value = '';
+    reading.value = true;
+    if (wasmStore.wasmClient.endpoint) pageload(0);
   },
   { immediate: true },
 );
 
 async function showInfo(address: string) {
+  if (selected.value === address) {
+    selected.value = '';
+    return;
+  }
+  loadingInfo.value = true;
   selected.value = address;
   info.value = null;
   const mine = ++run;
@@ -63,18 +77,27 @@ async function showInfo(address: string) {
     const res = await wasmStore.wasmClient.getWasmContracts(address);
     if (mine === run) info.value = res.contract_info;
   } catch (error) {
-    // The panel then says the information was not returned.
+    // Keep the list available when the individual lookup fails.
+  } finally {
+    if (mine === run) loadingInfo.value = false;
   }
 }
 </script>
 
+<route>
+{ alias: '/:chain/cosmwasm/:code_id' }
+</route>
+
 <template>
   <div>
-    <PageHead page="CosmWasm" :sub="byCode ? `Contracts instantiated from code #${code_id} on this ${edition.noun}.` : `Contracts whose code ${code_id} uploaded on this ${edition.noun}.`">
+    <PageHead :page="byCode ? `CosmWasm · Code #${code_id}` : 'CosmWasm'" :sub="byCode ? undefined : `Contracts created by ${code_id}.`">
       <template #actions>
         <RouterLink class="btn" :to="`/${chain}/cosmwasm`"><Icon icon="mdi:arrow-left" class="text-base" />All code</RouterLink>
       </template>
     </PageHead>
+
+    <WasmCodeDetails v-if="byCode && wasmStore.wasmClient.endpoint"
+      :key="chain + '/' + code_id + '/' + wasmStore.wasmClient.endpoint" :chain="chain" :id="code_id" />
 
     <div v-if="selected" class="cols">
       <section class="panel">
@@ -87,10 +110,11 @@ async function showInfo(address: string) {
             </span>
           </span>
         </div>
-        <Empty v-if="!info" icon="mdi:file-document-outline" title="Information not returned" />
+        <div v-if="loadingInfo" class="panel-b dim">Reading contract…</div>
+        <Empty v-else-if="!info" icon="mdi:file-document-outline" title="Information not returned" />
         <dl v-else class="kv panel-b">
           <dt>Code</dt>
-          <dd class="mono">{{ int(info.code_id) }}</dd>
+          <dd><RouterLink class="id" :to="`/${chain}/cosmwasm/${info.code_id}`">#{{ info.code_id }}</RouterLink></dd>
           <dt>Creator</dt>
           <dd><RouterLink class="id" :to="`/${chain}/account/${info.creator}`">{{ info.creator }}</RouterLink></dd>
           <dt>Admin</dt>
@@ -108,15 +132,14 @@ async function showInfo(address: string) {
     <div class="cols">
       <section class="panel">
         <div class="panel-h">
-          <h2>Contracts</h2>
-          <span class="meta">{{ contracts.length ? `${contracts.length} on this ${edition.noun}` : '' }}</span>
+          <h2>{{ byCode ? 'Contracts using this code' : 'Contracts' }}</h2>
+          <span v-if="contracts.length" class="meta">{{ contracts.length }} {{ page || nextKey ? 'on this page' : 'on this ' + edition.noun }}</span>
         </div>
-        <Empty v-if="!reading && !contracts.length" icon="mdi:file-document-multiple-outline" title="No contract returned">
-          <template v-if="byCode">No contract on this {{ edition.noun }} was instantiated from code #{{ code_id }}.</template>
-          <template v-else>No contract on this {{ edition.noun }} runs code that {{ code_id }} uploaded.</template>
-        </Empty>
+        <div v-if="reading" class="panel-b dim">Reading contracts…</div>
+        <div v-else-if="!response" class="panel-b">Contracts unavailable. <button class="btn btn-sm" @click="pageload(page)">Retry</button></div>
+        <Empty v-else-if="!contracts.length" icon="mdi:file-document-multiple-outline" title="No contracts found" />
         <div v-else-if="contracts.length" class="tscroll">
-          <table class="tbl">
+          <table class="tbl contracts">
             <thead>
               <tr>
                 <th scope="col">Contract</th>
@@ -129,14 +152,34 @@ async function showInfo(address: string) {
                   <RouterLink class="id" :to="`/${chain}/account/${address}`">{{ address }}</RouterLink>
                 </td>
                 <td class="r">
-                  <button type="button" class="btn btn-sm" @click="showInfo(address)">Info</button>
-                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/0/transactions?contract=${address}`">Transactions</RouterLink>
+                  <button type="button" class="btn btn-sm" :aria-expanded="selected === address" @click="showInfo(address)">{{ selected === address ? 'Close' : 'Info' }}</button>
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/account/${address}#contract-usage`">Usage</RouterLink>
+                  <RouterLink class="btn btn-sm" :to="`/${chain}/cosmwasm/${byCode ? code_id : 0}/transactions?contract=${address}`">Query</RouterLink>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        <div v-if="page || nextKey" class="panel-f">
+          <span>Page {{ page + 1 }}</span>
+          <span>
+            <button type="button" class="btn btn-sm" :disabled="reading || !page" @click="pageload(page - 1)">Previous</button>
+            <button type="button" class="btn btn-sm" :disabled="reading || !nextKey" @click="pageload(page + 1)">Next</button>
+          </span>
+        </div>
       </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.contracts .btn + .btn { margin-left: 6px; }
+.contracts .r { white-space: nowrap; }
+@media (max-width: 800px) {
+  .contracts, tbody, tr, td { display: block; }
+  .contracts thead { position: absolute; clip-path: inset(50%); }
+  .contracts td:first-child { border: 0; }
+  .contracts .id, .kv .id { white-space: normal; overflow-wrap: anywhere; }
+  .contracts .r { text-align: left; }
+}
+</style>
