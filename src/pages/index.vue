@@ -61,6 +61,8 @@ const timeGap = computed(() => {
 
 const links = [
   ['Join a network', 'Node setup, genesis, peers and snapshots', 'https://join.pledge.pfc.zone/'],
+  ['Pledge Wallet', 'Sign and export a Pledge-3 test transaction offline', 'https://wallet.pledge.pfc.zone/'],
+  ['Pledge Streamer', 'Run a block reader, generate signals and archive history', 'https://streamer.pledge.pfc.zone/'],
   ['Liquid staking', 'How xLUNA works, and what is still open', 'https://join.pledge.pfc.zone/liquid-staking/'],
   ['Network manifest', 'Image digests, endpoints and checksums', 'https://join.pledge.pfc.zone/network.json'],
   ['Chain source', 'Pledge branches v2.22.1, v2.23 and v3', 'https://github.com/PFC-Validator/pledge'],
