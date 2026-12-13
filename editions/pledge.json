@@ -13,6 +13,8 @@
   "rehearsal": true,
   "sites": [
     { "label": "Join a network", "href": "https://join.pledge.pfc.zone/" },
+    { "label": "Wallet", "href": "https://wallet.pledge.pfc.zone/" },
+    { "label": "Streamer", "href": "https://streamer.pledge.pfc.zone/" },
     { "label": "Liquid staking", "href": "https://join.pledge.pfc.zone/liquid-staking/" }
   ]
 }

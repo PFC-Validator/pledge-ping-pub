@@ -2,12 +2,12 @@
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useBlockchain, useFormatter } from '@/stores';
-import { archiveFor } from '@/libs/archive';
 import { carried, readTx } from '@/libs/transaction';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int, pct } from '@/libs/format';
 import JsonTree from '@/components/JsonTree.vue';
 import type { Tx, TxResponse } from '@/types';
+import { archiveSource, selectedArchive } from '@/composables/useArchive';
 import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
@@ -26,7 +26,7 @@ const tx = ref<{ tx: Tx; tx_response: TxResponse } | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
 
 const archived = ref(false);
-watch(() => [props.chain, props.hash], async ([chain, hash], _, cleanup) => {
+watch(() => [props.chain, props.hash, archiveSource.value], async ([chain, hash], _, cleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
   cleanup(() => controller.abort());
@@ -37,7 +37,7 @@ watch(() => [props.chain, props.hash], async ([chain, hash], _, cleanup) => {
     state.value = 'missing';
     return;
   }
-  const api = archiveFor(edition.edition, chain);
+  const api = selectedArchive(chain);
   if (api) {
     try {
       const { item, time } = await api.transaction(hash, signal);

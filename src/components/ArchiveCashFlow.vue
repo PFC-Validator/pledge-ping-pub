@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { type FlowDirection, type FlowMonth, type FlowTotal, type FlowTransfer, archiveFor } from '@/libs/archive';
-import { edition } from '@/libs/edition';
+import { computed, ref, watch } from 'vue';
+import type { FlowDirection, FlowMonth, FlowTotal, FlowTransfer } from '@/libs/archive';
+import { selectedArchive } from '@/composables/useArchive';
 import { clock, int, shortHash } from '@/libs/format';
 import { useArchivePages } from '@/composables/useArchivePages';
 import ArchiveCoverage from './ArchiveCoverage.vue';
@@ -12,7 +12,13 @@ const direction = ref<FlowDirection>('in');
 const selection = ref<FlowMonth>();
 const partner = ref('');
 const height = ref<number>();
-const api = computed(() => archiveFor(edition.edition, props.chain));
+const api = computed(() => selectedArchive(props.chain));
+
+// A height, month or counterparty selected in one archive may not exist in the other.
+watch(api, () => {
+  height.value = undefined;
+  reset(direction.value);
+});
 
 const totalsRequest = computed(() => {
   const client = api.value;
