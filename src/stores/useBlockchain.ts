@@ -27,6 +27,7 @@ import type { Block } from '@/types';
 const TAB_ORDER = [
   'dashboard',
   'staking',
+  'alliances',
   'treasury',
   'governance',
   'dao-dao',
