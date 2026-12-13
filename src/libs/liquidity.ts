@@ -255,8 +255,8 @@ export function bridge(r: Report, window: WindowKey) {
   }
   return [
     { label: start.d, from: 0, to: value, delta: null },
-    step('LP movement', b.liquidity_usd),
-    step('Repricing', b.price_usd),
+    step('LP units', b.liquidity_usd),
+    step('Prices', b.price_usd),
     step('Pools removed', b.pools_dropped_usd),
     step('Pools added', b.pools_joined_usd),
     { label: r.now.d, from: 0, to: r.now.staked_usd, delta: null },

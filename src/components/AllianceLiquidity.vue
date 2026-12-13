@@ -33,6 +33,15 @@ const r = computed(() => data.value?.report);
 const old = computed(() => r.value?.[windowKey.value]);
 const now = computed(() => r.value?.now);
 const stale = computed(() => r.value && Date.now() - Date.parse(r.value.as_of) > 48 * 3600000);
+const compact = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  notation: 'compact',
+  maximumFractionDigits: 0,
+});
+const compactUsd = (v: number) => (v >= 1_000_000 ? '$' + (v / 1_000_000).toFixed(2) + 'M' : compact.format(v));
+const selectedStep = ref<string>();
+watch(windowKey, () => (selectedStep.value = undefined));
 const steps = computed(() => {
   if (!r.value) return [];
   const rows = bridge(r.value, windowKey.value);
@@ -40,11 +49,15 @@ const steps = computed(() => {
   const span = Math.max(1, ...rows.map((s) => s.to)) - lo;
   return rows.map((s) => ({
     ...s,
-    left: (100 * (Math.min(s.from, s.to) - lo)) / span,
-    width: (100 * Math.abs(s.to - s.from)) / span,
+    name: s.delta === null ? day(s.label) : s.label,
+    value: s.delta === null ? usd(s.to) : signed(s.delta, usd),
+    compact: s.delta === null ? compactUsd(s.to) : signed(s.delta, compactUsd),
+    bottom: (100 * (Math.min(s.from, s.to) - lo)) / span,
+    height: (100 * Math.abs(s.to - s.from)) / span,
     end: (100 * (s.to - lo)) / span,
   }));
 });
+const detail = computed(() => steps.value.find((s) => s.label === selectedStep.value));
 const points = computed(() => (r.value ? samples(r.value, windowKey.value) : []));
 const cursor = ref<number>();
 const notes = ref<HTMLDetailsElement>();
@@ -114,24 +127,35 @@ function relative(a: number, b: number) {
           <h2>
             LP movement <b :class="tone(old.because.liquidity_usd)">{{ signed(old.because.liquidity_usd, usd) }}</b>
           </h2>
-          <p>
-            Total change including prices and reward list changes
+          <p v-if="detail" aria-live="polite">
+            {{ detail.name }}
+            <strong :class="detail.delta === null ? '' : tone(detail.delta)">{{ detail.value }}</strong>
+            <template v-if="detail.delta !== null"> · {{ usd(detail.from) }} → {{ usd(detail.to) }}</template>
+          </p>
+          <p v-else>
+            Total change with prices and pool changes
             <strong :class="tone(old.change_usd)">{{ signed(old.change_usd, usd) }}</strong>
           </p>
-          <div class="bridge-rows">
-            <div
+          <div class="waterfall" role="group" aria-label="Waterfall of changes in staked value">
+            <button
               v-for="s in steps"
               :key="s.label"
-              class="bridge-row"
+              class="column-step"
               :class="s.delta === null ? 'total' : tone(s.delta)"
+              :aria-label="s.name + ' ' + s.value"
+              :aria-pressed="s.label === selectedStep"
+              :title="s.name + ' · ' + s.value"
+              @click="selectedStep = s.label === selectedStep ? undefined : s.label"
             >
-              <span>{{ s.delta === null ? day(s.label) : s.label }}</span>
-              <div class="track" aria-hidden="true">
-                <i :style="{ left: s.left + '%', width: s.width + '%', minWidth: s.from === s.to ? '0' : '2px' }"></i>
-                <em :style="{ left: s.end + '%' }"></em>
-              </div>
-              <strong>{{ s.delta === null ? usd(s.to) : signed(s.delta, usd) }}</strong>
-            </div>
+              <span class="column-plot" aria-hidden="true">
+                <i :style="{ bottom: s.bottom + '%', height: s.height + '%', minHeight: s.height ? '2px' : '0' }"></i>
+                <span class="connector" :style="{ bottom: s.end + '%' }"></span>
+                <strong :style="{ bottom: s.bottom + s.height + '%' }">
+                  <span class="exact">{{ s.value }}</span><span class="compact">{{ s.compact }}</span>
+                </strong>
+              </span>
+              <span class="column-name">{{ s.name }}</span>
+            </button>
           </div>
         </section>
         <section>
@@ -313,54 +337,89 @@ function relative(a: number, b: number) {
 .overview p {
   margin-top: 4px;
 }
-.bridge-rows {
-  margin-top: 16px;
+.overview > section:first-child {
+  container-type: inline-size;
 }
-.bridge-row {
+.waterfall {
   display: grid;
-  grid-template-columns: 105px 1fr 96px;
-  gap: 10px;
-  align-items: center;
-  height: 31px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-top: 12px;
+  font-size: var(--fs-12);
 }
-.bridge-row span {
-  color: hsl(var(--text-2));
+.column-step {
+  display: flex;
+  flex-direction: column;
+  padding: 24px 0 0;
+  align-items: stretch;
+  text-align: center;
+  min-width: 0;
 }
-.bridge-row strong {
-  text-align: right;
-  font-weight: 550;
+.column-step:hover,
+.column-step[aria-pressed='true'] {
+  background: var(--row-hover);
 }
-.track {
+.column-plot {
   position: relative;
-  height: 13px;
-  background: hsl(var(--idle) / 0.07);
+  height: 140px;
+  border-bottom: 1px solid hsl(var(--line));
 }
-.track i,
-.track em,
-.cross {
+.column-plot i {
   position: absolute;
-}
-.track i {
-  height: 100%;
+  inset-inline: 18%;
   background: currentColor;
 }
-.track em {
-  height: 18px;
-  top: 100%;
-  border-right: 1px dashed hsl(var(--text-3) / 0.65);
+.connector {
+  position: absolute;
+  left: 82%;
+  width: 36%;
+  border-top: 1px dashed hsl(var(--text-3) / 0.8);
 }
-.bridge-row:last-child em {
+.column-step:last-child .connector {
   display: none;
 }
-.total {
+.column-plot strong {
+  position: absolute;
+  inset-inline: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.column-name {
+  padding-top: 7px;
+  color: hsl(var(--text-2));
+  text-wrap: balance;
+}
+.column-step.total {
   color: hsl(var(--text));
   font-weight: 600;
 }
-.total i {
+.column-step:first-child i {
   background: hsl(var(--info));
 }
-.bridge-row:last-child i {
+.column-step:last-child i {
   background: hsl(var(--live));
+}
+.compact {
+  display: none;
+}
+@container (max-width: 545px) {
+  .exact {
+    display: none;
+  }
+  .compact {
+    display: inline;
+  }
+  .column-name {
+    padding-inline: 2px;
+  }
+}
+@container (max-width: 420px) {
+  .waterfall {
+    font-size: var(--fs-11);
+  }
+  .column-name {
+    overflow-wrap: anywhere;
+  }
 }
 .trends {
   display: grid;
@@ -401,6 +460,7 @@ function relative(a: number, b: number) {
   background: currentColor;
 }
 .cross {
+  position: absolute;
   border-left: 1px dashed hsl(var(--text-3) / 0.65);
   height: 100%;
 }
@@ -469,11 +529,6 @@ aside b {
   }
 }
 @container (max-width:450px) {
-  .bridge-row {
-    grid-template-columns: 93px 1fr 80px;
-    gap: 6px;
-    font-size: var(--fs-12);
-  }
   .overview h2 b {
     font-size: var(--fs-16);
   }
