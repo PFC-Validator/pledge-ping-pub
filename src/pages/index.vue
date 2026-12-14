@@ -100,7 +100,7 @@ async function check() {
         <div class="lineage-label">Phoenix lineage <span></span> Network overview</div>
         <h1 class="display">Pledge Explorer</h1>
         <p class="sub">
-          Compare the three rehearsal lanes or open one to inspect its blocks.
+          Pledgeway forked from Terra’s Phoenix network at block {{ number.format(LINEAGE.phoenixFork) }}.
         </p>
         <p v-if="keplrStore.heldName" class="sub keplr-line">
           <span class="keplr-dot" :style="held ? ink(heldVersion) : undefined"></span>
