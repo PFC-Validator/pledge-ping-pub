@@ -19,15 +19,17 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: yarn
           cache-dependency-path: yarn.lock
 
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        run: |
+          npm install --global yarn@1.22.22
+          yarn install --frozen-lockfile
 
       - name: Run explorer regression tests
-        run: node --experimental-strip-types --test scripts/test-*.mjs
+        run: node --test scripts/test-*.mjs
 
       - name: Test archive proxy for both editions
         run: sh scripts/test-archive-proxy.sh

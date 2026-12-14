@@ -1,44 +1,21 @@
-# Prerequisites
+# Local setup
 
-1. Node and Yarn - Acquired using Node Version Manager (https://github.com/nvm-sh/nvm)
+Use Node.js 26 and Yarn Classic 1.22.22. With [nvm](https://github.com/nvm-sh/nvm)
+installed, run these commands from the repository root. The first command reads
+the Node version from `.nvmrc`.
 
-# Quick Install for Prerequisites
-
-1. Install Node Version Manager
 ```sh
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.4/install.sh | bash
-```
-2. Install the latest version of NodeJS
-```sh
-nvm install node # "node" is an alias for the latest version
-```
-3. Install the latest version of NPM for Node
-```sh
-nvm install-latest-npm # get the latest supported npm version on the current node version
-```
-4. Install Yarn
-```sh
-npm install --global yarn
+nvm install
+npm install --global yarn@1.22.22
+yarn install --frozen-lockfile
 ```
 
-# Installation:
+In a new shell, run `nvm use` before starting the development server with
+`yarn dev`. Run `yarn build` to type-check the app and write the production
+files to `dist/`.
 
-1. Running with yarn
-```sh
-yarn --ignore-engines && yarn serve
-```
-
-2. Building for web servers, like nginx, apache
-```sh
-yarn --ignore-engines && yarn build
-cp -r ./dist/* <ROOT_OF_WEB_SERVER>
-```
-
-3. Running with docker
-```sh
-./docker.sh
-docker run -d -p 8088:80 ping.pub/dashboard
-```
+The [Docker build](README.md#local-verification) includes Node and Yarn, so
+you can skip the local setup when building with Docker.
 
 # Enable LCD for Ping.pub (do this on the config for your chain)
 

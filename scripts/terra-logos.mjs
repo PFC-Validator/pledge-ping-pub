@@ -1,4 +1,4 @@
-// Run with Node 22 to refresh the small logo index without a registry request on every page.
+// Refresh the small logo index without a registry request on every page.
 import { writeFile } from 'node:fs/promises';
 
 const root = 'https://raw.githubusercontent.com/cosmos/chain-registry/master/';
