@@ -11,6 +11,9 @@ Phoenix edition still supports voting with Keplr.
 
 ## Local verification
 
+For local builds, use Node.js 26 and Yarn 1.22.22. See the [setup instructions](installation.md).
+Docker includes the build tools. To try the default edition locally, run the following commands.
+
 ```sh
 docker build -t pledge-ping-pub:local .
 docker run --rm -p 8080:8080 pledge-ping-pub:local
@@ -73,7 +76,7 @@ The treasury and account pages show monthly native transfer totals by denominati
 
 These reports require an archive API serving `transfer-totals`, `transfers`, `contract-cohorts`, and proposal-filtered `transactions` with `expand=messages`. Older readers can continue to serve account, block, and transaction history while a report shows as unavailable.
 
-Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --experimental-strip-types --test scripts/test-archive.mjs` (Node 22.18+) and `sh scripts/test-archive-proxy.sh` (Docker and curl).
+Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --test scripts/test-archive.mjs` and `sh scripts/test-archive-proxy.sh` (Docker and curl).
 
 Transaction detail pages require the original bytes from the archive or a
 live RPC node. The explorer checks the SHA-256 digest against the requested
@@ -96,7 +99,7 @@ LP movement values the net change in staked units at the final unit price.
 Reward-list additions and removals appear separately. Wallet estimates use a
 separate pair of dates, may include price changes and exclude protocol fees.
 Missing or mismatched holder and earnings files disable those details.
-Run `node --experimental-strip-types --test scripts/test-liquidity.mjs` for
+Run `node --test scripts/test-liquidity.mjs` for
 the query, fallback, accounting and coverage checks.
 
 ## Deployment
