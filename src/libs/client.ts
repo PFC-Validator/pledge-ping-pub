@@ -12,12 +12,12 @@ import {
   withCustomRequest,
 } from './api/registry';
 import { fromBase64, toBase64 } from '@cosmjs/encoding';
-import { PageRequest, type Block, type Channel, type Coin, type NodeInfo, type Tx, type TxResponse } from '@/types';
+import { PageRequest, type Block, type Channel, type Coin, type NodeInfo, type TxResponse } from '@/types';
 import type { GovParams } from '@/types/gov';
 import { byPower, type NodeClient, type NodeTx, type Relay, type ValidatorSet } from '@/libs/node';
 import { read, write } from '@/libs/proto';
 import { AUTH, BANK, DISTRIBUTION, GOV, IBC, MINT, PARAMS, SLASHING, STAKING, UPGRADE, type Query } from '@/libs/state';
-import { carried, readTx, stamped } from '@/libs/transaction';
+import { carried, readTx, readTxDetail, stamped } from '@/libs/transaction';
 import semver from 'semver';
 
 // The first Cosmos SDK whose API takes a transaction search as `query`. Before it the search went as `events`, and
@@ -499,27 +499,14 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
     }
   }
 
-  // A transaction by its hash. A node's index holds it, and it is read there where every message in it is of a
-  // kind known here; the API is asked otherwise, as it decodes any, and failing that it is given as far as its
-  // messages are known.
-  async getTx(hash: string): Promise<{ tx: Tx; tx_response: TxResponse }> {
+  // Detail pages need the original bytes. The REST index only carries a reported hash.
+  async getTx(hash: string) {
     const node = this.node;
-    const indexed = node ? await node.indexed(`tx.hash='${hash.toUpperCase()}'`, 1, 1) : null;
+    if (!node || !/^[0-9a-f]{64}$/i.test(hash)) return null;
+    const indexed = await node.indexed(`tx.hash='${hash.toUpperCase()}'`, 1, 1);
     const item = indexed?.items[0];
-    if (item && item.hash.toUpperCase() !== hash.toUpperCase()) throw new Error('Unexpected transaction');
-    const read = node && item ? await this.passedOn(node, [item]) : null;
-    // A present record must decode and match its digest before it can be used or expanded.
-    if (item && !read?.responses.length) throw new Error('Invalid transaction data');
-    const fromNode = () => ({ tx: carried(read!.responses[0]), tx_response: read!.responses[0] }) as unknown as { tx: Tx; tx_response: TxResponse };
-    if (read?.whole) return fromNode();
-    try {
-      const api = await this.request(this.registry.tx_hash, { hash });
-      if (api.tx_response?.txhash?.toUpperCase() !== hash.toUpperCase()) throw new Error('Unexpected transaction');
-      return api;
-    } catch (error) {
-      if (read?.responses.length) return fromNode();
-      throw error;
-    }
+    if (!item || item.hash?.toUpperCase() !== hash.toUpperCase()) return null;
+    return readTxDetail(item, stamped(await node.time(item.height).catch(() => NaN)), hash);
   }
 
   // A signed transaction, sent. A node is asked first, and the API where no node answered. What comes back is the

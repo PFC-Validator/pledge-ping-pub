@@ -81,3 +81,19 @@ test('pool descriptions are scheduled in batches, and only supported sizes are r
   assert.equal(supportedPoolAssets(Array(9)), false);
   assert.equal(supportedPoolAssets({ length: 2 }), false);
 });
+
+test('transaction details require the requested bytes even for partially decoded messages', async () => {
+  const { readTxDetail } = await import('../src/libs/transaction.ts');
+  const message = Buffer.concat([stringField(1, '/example.MsgUnknown'), bytesField(2, stringField(1, 'value'))]);
+  const body = Buffer.concat([bytesField(1, message), stringField(2, 'sample memo')]);
+  const bytes = bytesField(1, body);
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const item = { hash: hash.toUpperCase(), height: '21', tx: Buffer.from(bytes).toString('base64'), tx_result: { code: 0 } };
+  const detail = readTxDetail(item, '', hash);
+  assert.equal(detail.whole, false);
+  assert.equal(detail.tx.body.memo, 'sample memo');
+  assert.deepEqual(detail.tx.body.messages, [{ '@type': '/example.MsgUnknown' }]);
+  assert.equal(readTxDetail(item, '', '0'.repeat(64)), null);
+  assert.equal(readTxDetail({ ...item, tx: 'AQ==' }, '', hash), null);
+  assert.equal(readTxDetail({ hash, tx: detail.tx, tx_response: detail.tx_response }, '', hash), null);
+});

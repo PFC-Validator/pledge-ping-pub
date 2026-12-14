@@ -16,4 +16,4 @@ jobs:
           persist-credentials: false
       - run: yarn install --frozen-lockfile
       - run: yarn build
-      - run: cp -rf ./dist/* /var/www/html/
+      - run: sh scripts/deploy-testnet.sh /var/www/html

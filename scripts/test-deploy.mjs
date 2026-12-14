@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+test('copy deployments retire the old test page and preserve unrelated files', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'ping-deployment-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = join(cwd, 'web');
+  const dist = join(cwd, 'dist');
+  mkdirSync(root);
+  mkdirSync(dist);
+  const script = fileURLToPath(new URL('./deploy-testnet.sh', import.meta.url));
+  const deploy = () => spawnSync('sh', [script, root], { cwd, encoding: 'utf8' });
+  writeFileSync(join(root, 'test.html'), 'old');
+  writeFileSync(join(root, 'unrelated'), 'preserve');
+  writeFileSync(join(dist, 'index.html'), 'release');
+  assert.equal(deploy().status, 0);
+  assert.equal(existsSync(join(root, 'test.html')), false);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), 'release');
+  assert.equal(readFileSync(join(root, 'unrelated'), 'utf8'), 'preserve');
+  assert.equal(deploy().status, 0);
+  writeFileSync(join(dist, 'test.html'), 'unexpected');
+  writeFileSync(join(dist, 'index.html'), 'rejected');
+  assert.equal(deploy().status, 1);
+  assert.equal(existsSync(join(root, 'test.html')), false);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), 'release');
+});

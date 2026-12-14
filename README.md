@@ -75,6 +75,13 @@ These reports require an archive API serving `transfer-totals`, `transfers`, `co
 
 Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --experimental-strip-types --test scripts/test-archive.mjs` (Node 22.18+) and `sh scripts/test-archive-proxy.sh` (Docker and curl).
 
+Transaction detail pages require the original bytes from the archive or a
+live RPC node. The explorer checks the SHA-256 digest against the requested
+hash before decoding the message body and fee. Unknown message types are
+shown by name. REST-only providers can still supply transaction lists, but
+detail pages remain unavailable without matching bytes. Block inclusion,
+execution results and timestamps still rely on the selected provider.
+
 ### Phoenix Alliance liquidity
 
 Open `/terra/alliances?view=liquidity` in the Phoenix edition. The view reads
@@ -96,8 +103,9 @@ the query, fallback, accounting and coverage checks.
 
 Pull requests targeting master and testnet run on hosted runners. Restrict the
 testnet runner group to the trusted deployment workflow and protect the
-testnet branch. Replace the previous web root on rollout or remove any stale
-`test.html` from older copy-based deployments. New production builds omit it.
+testnet branch. The testnet deploy script removes stale `test.html` from the
+web root and rejects builds that include it. Other copy-based deployments
+must remove that page when upgrading.
 
 The avatar proxy allows ten requests per second per immediate peer with a
 burst of 32 and up to 32 active connections across a replica. If the proxy
