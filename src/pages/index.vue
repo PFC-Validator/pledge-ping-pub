@@ -14,6 +14,7 @@ import LineageChart from '@/components/charts/LineageChart.vue';
 import type { Endpoint } from '@/types/chaindata';
 
 const router = useRouter();
+const platform = navigator.userAgent;
 const lanes = useLanes();
 const keplrStore = useKeplr();
 const notice = useNotice();
@@ -93,12 +94,13 @@ async function check() {
 </script>
 
 <template>
-  <div>
+  <div class="overview">
     <div class="pagehead">
       <div class="pagehead-main">
+        <div class="lineage-label">Phoenix lineage <span></span> Network overview</div>
         <h1 class="display">Pledge Explorer</h1>
         <p class="sub">
-          Three upgrade rehearsals from the same Phoenix state.
+          Compare the three rehearsal lanes or open one to inspect its blocks.
         </p>
         <p v-if="keplrStore.heldName" class="sub keplr-line">
           <span class="keplr-dot" :style="held ? ink(heldVersion) : undefined"></span>
@@ -119,19 +121,11 @@ async function check() {
           </span>
         </p>
       </div>
-      <div class="actions">
-        <button type="button" class="btn" @click="search.show()">
-          <Icon icon="mdi:magnify" class="text-base" />Search
-        </button>
-        <button
-          v-if="first?.live"
-          type="button"
-          class="btn btn-primary"
-          @click="open(first, false)"
-        >
-          <Icon icon="mdi:arrow-right" class="text-base" />Open Pledge {{ first.version }}
-        </button>
-      </div>
+      <button type="button" class="lookup" aria-haspopup="dialog" @click="search.show()">
+        <Icon icon="mdi:magnify" class="text-xl" />
+        Search height, hash or address
+        <span class="keycap">{{ /Mac/.test(platform) ? '⌘ K' : 'Ctrl K' }}</span>
+      </button>
     </div>
 
     <LaneActivity />
@@ -142,7 +136,7 @@ async function check() {
           <h2><Icon icon="mdi:source-branch" class="text-base dim" />Phoenix lineage</h2>
           <span class="meta">Block height</span>
         </div>
-        <div class="panel-b lineage-scroll">
+        <div v-if="lanes.liveCount" class="panel-b lineage-scroll">
           <LineageChart
             :v1="head(first)"
             :v2="head(second)"
@@ -151,8 +145,19 @@ async function check() {
             :wallet="heldVersion"
           />
         </div>
-        <div class="panel-f">
-          <span>Each filled dot marks the latest block. The dashed branch shows the planned fork.</span>
+        <div v-else class="no-heads">
+          <svg viewBox="0 0 400 90" aria-hidden="true">
+            <path v-for="i in 17" :key="i"
+              :d="`M0 ${25+i*2} C120 ${25+i*2} 116 ${86-i*3} 190 45 S286 ${5+i*4} 400 ${23+i*2}`"
+              stroke="currentColor" fill="none" stroke-width=".85" />
+            <circle cx="190" cy="45" r="10" fill="hsl(var(--panel))" stroke="currentColor" />
+            <circle cx="190" cy="45" r="5" fill="hsl(var(--warn))" />
+          </svg>
+          <h3>{{ lanes.lanes.some(item => item.reading?.failed && !item.staged) ? 'No current block heights' : 'Reading the lanes…' }}</h3>
+          <p>The chart appears when a node answers. The explorer retries automatically.</p>
+        </div>
+        <div v-if="lanes.liveCount" class="panel-f">
+          <span>Each filled dot marks a latest block. A dashed branch marks a planned fork.</span>
         </div>
       </section>
 
@@ -167,7 +172,7 @@ async function check() {
           </template>
         </dl>
         <p class="note px-4">
-          The lanes produce blocks independently. The timestamp gap compares their latest blocks.
+          {{ gap === null ? 'Both lanes must answer before their heights and times can be compared.' : 'The lanes produce blocks independently. The time gap compares their latest blocks.' }}
         </p>
       </section>
     </div>
@@ -176,7 +181,7 @@ async function check() {
       <div class="panel-h">
         <h2><Icon icon="mdi:tune-variant" class="text-base dim" />Lane details</h2>
       </div>
-      <div class="tscroll">
+      <div class="tscroll" tabindex="0" role="region" aria-label="Compare lane details">
         <table class="cmp">
           <thead>
             <tr>
@@ -247,19 +252,8 @@ async function check() {
       </p>
     </section>
 
-    <div class="cols cols-split">
-      <section class="panel">
-        <div class="panel-h"><h2><Icon icon="mdi:magnify" class="text-base dim" />Search</h2></div>
-        <div class="panel-b">
-          <button type="button" class="input input--btn" @click="search.show()">
-            Search a block height, transaction hash or address
-          </button>
-          <p class="note">Search covers the lane you have open. Press <span class="keycap">⌘ K</span> anywhere.</p>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-h"><h2><Icon icon="mdi:book-open-outline" class="text-base dim" />Beyond the explorer</h2></div>
+    <section class="panel resources">
+      <div class="panel-h"><h2>Beyond the explorer</h2></div>
         <ul class="list panel-b panel-b--flush">
           <li v-for="link in links" :key="link[2]" class="li">
             <a class="li-main" :href="link[2]" target="_blank" rel="noopener noreferrer">
@@ -269,7 +263,6 @@ async function check() {
             <Icon icon="mdi:open-in-new" class="text-base dim" />
           </li>
         </ul>
-      </section>
-    </div>
+    </section>
   </div>
 </template>
