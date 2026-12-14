@@ -61,7 +61,10 @@ export function daoClient(endpoint: string, signal: AbortSignal) {
   return { query, read };
 }
 
-export async function readDirectory(endpoint: string, signal: AbortSignal, onRow: (row: Multisig) => void) {
+// Keep both discovery and any per-row follow-up reads bounded. Surface a partial
+// directory when the API has more candidates than the browser can process.
+const maxCandidates = 500;
+export async function readDirectory(endpoint: string, signal: AbortSignal, onRow: (row: Multisig) => void | Promise<void>) {
   const { query, read } = daoClient(endpoint, signal);
   async function list(path: string, field: 'contracts' | 'contract_addresses', into: Set<string>) {
     const seen = new Set<string>();
@@ -72,9 +75,13 @@ export async function readDirectory(endpoint: string, signal: AbortSignal, onRow
       );
       const addresses = page[field];
       if (!Array.isArray(addresses)) throw Error('Missing contracts');
-      for (const addr of addresses) into.add(addr);
+      if (addresses.length > 100) throw Error('Directory page too large');
+      for (const addr of addresses) {
+        if (into.size >= maxCandidates) throw Error('Directory limit reached');
+        into.add(addr);
+      }
       key = page.pagination?.next_key || '';
-      if (seen.has(key)) throw Error('Repeated page');
+      if (seen.has(key) || seen.size >= maxCandidates) throw Error('Invalid directory pagination');
       seen.add(key);
     } while (key);
   }
@@ -106,8 +113,11 @@ export async function readDirectory(endpoint: string, signal: AbortSignal, onRow
   ]);
   let missing = discovery.filter((r) => r.status === 'rejected').length;
   await each([...voters], async (voter) => {
-    try { cores.add(await query<string>(voter, { dao: {} })); }
-    catch { missing++; }
+    try {
+      const address = await query<string>(voter, { dao: {} });
+      if (cores.size >= maxCandidates && !cores.has(address)) missing++;
+      else cores.add(address);
+    } catch { missing++; }
   });
 
   await each([...cores], async (address) => {
@@ -139,7 +149,7 @@ export async function readDirectory(endpoint: string, signal: AbortSignal, onRow
           }
         } catch { row.partial = true; }
       }
-      if (!signal.aborted) onRow(row);
+      if (!signal.aborted) await onRow(row);
     } catch { missing++; }
   });
   signal.throwIfAborted();

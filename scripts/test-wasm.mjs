@@ -58,3 +58,13 @@ test('unindexed events cannot be attributed to one of several messages', () => {
   assert.equal(contractCalls('dao', events, [first, {}])[0].message, undefined);
   assert.deepEqual(contractCalls('other', events, [first]), []);
 });
+
+test('only a unique runtime address identifies the origin of a contract event', () => {
+  const call = event('wasm', 'token', { action: 'transfer' });
+  for (const value of ['token', 'other']) {
+    const ambiguous = { ...call, attributes: [...call.attributes, { key: '_contract_address', value }] };
+    assert.deepEqual(contractCalls('token', [ambiguous], []), []);
+    assert.deepEqual(contractCalls('other', [ambiguous], []), []);
+  }
+  assert.deepEqual(contractCalls('token', [event('transfer', 'token', {})], []), []);
+});

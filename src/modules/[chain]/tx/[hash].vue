@@ -2,11 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useBlockchain, useFormatter } from '@/stores';
-import { carried, readTx } from '@/libs/transaction';
+import { readTxDetail, type TransactionDetail } from '@/libs/transaction';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int, pct } from '@/libs/format';
 import JsonTree from '@/components/JsonTree.vue';
-import type { Tx, TxResponse } from '@/types';
 import { archiveSource, selectedArchive } from '@/composables/useArchive';
 import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
@@ -22,7 +21,7 @@ const blockchain = useBlockchain();
 const format = useFormatter();
 const copy = useCopy();
 
-const tx = ref<{ tx: Tx; tx_response: TxResponse } | null>(null);
+const tx = ref<TransactionDetail | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
 
 const archived = ref(false);
@@ -42,12 +41,12 @@ watch(() => [props.chain, props.hash, archiveSource.value], async ([chain, hash]
     try {
       const { item, time } = await api.transaction(hash, signal);
       if (signal.aborted) return;
-      const read = readTx(item, time);
+      const read = readTxDetail(item, time, hash);
       if (read) {
-        tx.value = { tx: carried(read.response), tx_response: read.response } as unknown as { tx: Tx; tx_response: TxResponse };
+        tx.value = read;
         archived.value = true;
         state.value = 'ready';
-        if (read.whole) return;
+        return;
       }
     } catch {
       // An unindexed height or a reader outage falls through to the node.
@@ -62,7 +61,7 @@ watch(() => [props.chain, props.hash, archiveSource.value], async ([chain, hash]
       archived.value = false;
     }
   } catch {
-    // Keep the archived details when the node cannot expand an unknown message.
+    // The node did not return usable transaction bytes.
   }
   if (!signal.aborted) state.value = tx.value ? 'ready' : 'missing';
 }, { immediate: true });
@@ -172,6 +171,7 @@ const events = computed<Event[]>(() =>
       <div class="cols cols-2">
         <section class="panel">
           <div class="panel-h"><h2>Messages</h2><span class="meta">{{ messages.length }}</span></div>
+          <p v-if="!tx?.whole" class="panel-b muted" role="status">Some messages show only their type because this explorer cannot decode their fields.</p>
           <MessageList v-if="messages.length" :messages="messages" />
           <Empty v-else icon="mdi:swap-horizontal" title="No messages carried" />
           <div v-if="gasShare !== null" class="panel-b" style="border-top: 1px solid var(--hairline)">
@@ -211,16 +211,15 @@ const events = computed<Event[]>(() =>
       <div class="cols">
         <section class="panel">
           <div class="panel-h"><h2>Raw</h2></div>
-          <div class="panel-b"><JsonTree :data="tx" :deep="2" /></div>
+          <div class="panel-b"><JsonTree :data="{ tx: tx?.tx, tx_response: response }" :deep="2" /></div>
         </section>
       </div>
     </template>
 
     <div v-else class="cols">
       <section class="panel">
-        <Empty icon="mdi:swap-horizontal" title="Transaction not returned">
-          This {{ edition.noun }}’s API did not return a transaction with this hash. It may belong to another {{ edition.noun }}, or the {{ edition.noun }} may not
-          be answering.
+        <Empty icon="mdi:swap-horizontal" title="Transaction details unavailable">
+          We could not read transaction bytes matching this hash on this {{ edition.noun }}. Check the hash and selected {{ edition.noun }}, or try again later.
           <template #action><RouterLink class="btn btn-primary" :to="`/${chain}/tx`">All transactions</RouterLink></template>
         </Empty>
       </section>

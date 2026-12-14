@@ -82,9 +82,9 @@ async function load() {
   const mine = ++run;
   const list = Object.entries(watched.value).flatMap(([chain, addresses]) => addresses.map((address) => ({ chain, address })));
   rows.value = list.map((item) => ({ ...item, uptime: null, until: 0, tombstoned: false, unread: false }));
-  if (!list.length) return;
-  reading.value = true;
-  await Promise.all(
+  reading.value = !!list.length;
+  if (!reading.value) return;
+  await Promise.allSettled(
     Object.entries(watched.value).map(async ([chain, addresses]) => {
       const [params, infos, ...validators] = await Promise.all([
         read(chain, (client) => client.getSlashingParams()),
@@ -128,7 +128,9 @@ async function load() {
 }
 
 watch(watched, load, { immediate: true });
-const timer = window.setInterval(load, 60000);
+const timer = window.setInterval(() => {
+  if (!reading.value) void load();
+}, 60000);
 onUnmounted(() => {
   run++;
   window.clearInterval(timer);

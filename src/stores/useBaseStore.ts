@@ -3,6 +3,7 @@ import { useBlockchain } from '@/stores';
 import { decodeTxRaw, type DecodedTxRaw } from '@cosmjs/proto-signing';
 import dayjs from 'dayjs';
 import type { Block } from '@/types';
+import { recentBlocks, validHeight } from '@/libs/recentBlocks';
 import { hashTx } from '@/libs';
 import { fromBase64 } from '@cosmjs/encoding';
 
@@ -93,9 +94,12 @@ export const useBaseStore = defineStore('baseStore', {
       // The lane, or its endpoint, can be changed while the block is being read. What answers then is another's,
       // and its arriving or failing says nothing about the lane open now.
       const client = this.blockchain.node;
+      const lane = this.blockchain.chainName;
+      if (!client || client.chain !== lane) return this.latest;
+      const current = () => client === this.blockchain.node && lane === this.blockchain.chainName;
       try {
         // The latest block is read from the lane's node itself: the API would only pass it on.
-        const latest = await client?.block();
+        const latest = await client.block();
         // A malformed 200 - an error body, a rate-limit page, a truncated
         // response - would otherwise be stored as `latest`. The chain_id
         // comparison below would then see undefined against the previous chain,
@@ -106,16 +110,17 @@ export const useBaseStore = defineStore('baseStore', {
         // chain_id that trips that reset, so a partial payload carrying a height
         // but no chain_id would otherwise still cause the state loss this guards.
         const header = latest?.block?.header;
-        if (!header?.height || !header?.chain_id) {
+        if (!validHeight(header?.height) || !header?.chain_id) {
           throw new Error('malformed blocks/latest payload');
         }
-        if (client !== this.blockchain.node) return this.latest;
+        if (!current()) return this.latest;
         this.latest = latest;
         this.connected = true;
       } catch (error) {
         console.error('Error fetching latest block:', error);
-        if (client !== this.blockchain.node) return this.latest;
+        if (!current()) return this.latest;
         this.connected = false;
+        return this.latest;
       }
       const laneChanged = recentsChain !== this.blockchain.chainName;
       if (
@@ -130,32 +135,17 @@ export const useBaseStore = defineStore('baseStore', {
       }
       //check if the block exists in recents
       if (this.recents.findIndex((x) => x?.block_id?.hash === this.latest?.block_id?.hash) === -1) {
-        const newBlocks = await this.fetchNewBlocks();
+        const latest = this.latest;
+        const stillCurrent = () => current() && latest === this.latest;
+        const oldHeight = this.recents.at(-1)?.block?.header?.height;
+        const newBlocks = FETCH_ALL_BLOCKS
+          ? await recentBlocks(client, latest, oldHeight, RECENT_BLOCKS_LIMIT, stillCurrent)
+          : [latest];
+        if (!stillCurrent()) return this.latest;
         const combined = [...this.recents, ...newBlocks];
         this.recents = combined.slice(-RECENT_BLOCKS_LIMIT);
       }
       return this.latest;
-    },
-    /**
-     * Fetches all blocks since the last block in recents.
-     * Only fetches blocks with height greater than this.recents[-1].block.header.height.
-     * Returns an array of new blocks to be added to recents.
-     */
-    async fetchNewBlocks() {
-      if (!this.latest?.block?.header?.height) return [];
-      if (!FETCH_ALL_BLOCKS) return [this.latest];
-      const oldHeight = Number(this.recents[this.recents.length - 1]?.block?.header?.height);
-      const newHeight = Number(this.latest.block.header.height);
-      let newBlocks = [];
-      // Fetch all blocks between oldHeight+1 and less than newHeight
-      for (let h = oldHeight + 1; h < newHeight; h++) {
-        const block = await this.fetchBlock(h);
-        if (!block?.block?.header?.height) continue; // skip if block not found
-        newBlocks.push(block);
-      }
-      // Add the latest block
-      newBlocks.push(this.latest);
-      return newBlocks;
     },
     // The validators at a height, or the latest set, by voting power.
     async fetchValidatorByHeight(height?: number) {

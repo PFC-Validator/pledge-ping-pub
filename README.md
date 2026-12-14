@@ -4,11 +4,10 @@ Block explorer for the three Pledgeway network lanes. The application
 is deployed at `https://ping.pledge.pfc.zone` and reads public LCD and RPC
 endpoints directly; it does not cache chain state.
 
-The one transaction it signs is a vote, and Keplr signs it: the explorer sends it
-to the lane being viewed and to nothing else. Pledge-1, Pledge-2 and Pledge-3 are
-independent forks that share an account prefix and chain identifier, so a
-signature for one lane is a valid vote on any of them. The review of a vote says
-so, and asks for it to be acknowledged before Keplr is asked to sign.
+The Pledge edition is read-only. Its independent rehearsal lanes share a chain
+ID, so a vote signature could apply to multiple lanes. Keep `sharedChainId`
+enabled until every live and staged lane has a distinct on-chain ID. The
+Phoenix edition still supports voting with Keplr.
 
 ## Local verification
 
@@ -76,6 +75,13 @@ These reports require an archive API serving `transfer-totals`, `transfers`, `co
 
 Deploy the archive API with ordered block transaction bytes first, then the matching network policies and explorer image digests. Check both builds locally with `node --experimental-strip-types --test scripts/test-archive.mjs` (Node 22.18+) and `sh scripts/test-archive-proxy.sh` (Docker and curl).
 
+Transaction detail pages require the original bytes from the archive or a
+live RPC node. The explorer checks the SHA-256 digest against the requested
+hash before decoding the message body and fee. Unknown message types are
+shown by name. REST-only providers can still supply transaction lists, but
+detail pages remain unavailable without matching bytes. Block inclusion,
+execution results and timestamps still rely on the selected provider.
+
 ### Phoenix Alliance liquidity
 
 Open `/terra/alliances?view=liquidity` in the Phoenix edition. The view reads
@@ -92,3 +98,15 @@ separate pair of dates, may include price changes and exclude protocol fees.
 Missing or mismatched holder and earnings files disable those details.
 Run `node --experimental-strip-types --test scripts/test-liquidity.mjs` for
 the query, fallback, accounting and coverage checks.
+
+## Deployment
+
+Pull requests targeting master and testnet run on hosted runners. Restrict the
+testnet runner group to the trusted deployment workflow and protect the
+testnet branch. The testnet deploy script removes stale `test.html` from the
+web root and rejects builds that include it. Other copy-based deployments
+must remove that page when upgrading.
+
+The avatar proxy allows ten requests per second per immediate peer with a
+burst of 32 and up to 32 active connections across a replica. If the proxy
+sits behind ingress, that peer budget may be shared by multiple visitors.

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
-import { decodeTxRaw } from '@cosmjs/proto-signing';
 import { fromBase64 } from '@cosmjs/encoding';
 import { useBaseStore, useBlockchain } from '@/stores';
 import { hashTx, isCommit } from '@/libs/misc';
 import type { Results as BlockResults } from '@/libs/archive';
 import { readBlock } from '@/libs/node';
-import { rowOfDecoded } from '@/libs/tx';
+import { rowOfBytes } from '@/libs/tx';
 import { duration } from '@/libs/lanes';
 import { consensusAddress } from '@/libs/validators';
 import { readEvents } from '@/libs/rpc';
@@ -171,7 +170,7 @@ const txRows = computed(() =>
       try {
         const raw = fromBase64(tx);
         hash = hashTx(raw);
-        return { ...rowOfDecoded(height, hash, decodeTxRaw(raw)), ok, time };
+        return { ...rowOfBytes(height, hash, raw), ok, time };
       } catch {
         return hash ? { height, hash, messages: 'Undecoded', fee: '—', ok, time } : null;
       }

@@ -122,6 +122,17 @@ const share = (value: number) => (total.value > 0 ? (value / total.value) * 100 
       </section>
     </div>
 
+    <div v-else-if="state === 'incomplete'" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:alert-outline" title="Balances are incomplete">
+          The full balance list could not be read. Totals are unavailable until every page loads.
+          <template #action>
+            <button type="button" class="btn" @click="portfolio.reload()">Read again</button>
+          </template>
+        </Empty>
+      </section>
+    </div>
+
     <div v-else-if="state !== 'ready'" class="cols">
       <section class="panel">
         <Empty v-if="state === 'unknown'" icon="mdi:bank-off-outline" title="The lane did not answer for this address">

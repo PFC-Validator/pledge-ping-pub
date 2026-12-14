@@ -45,17 +45,17 @@ watch([() => props.chain, () => blockchain.endpoint.address, reload], async (_, 
   const endpoint = blockchain.endpoint.address;
   if (!endpoint) return;
   const node = blockchain.node;
-  const dates: Promise<void>[] = [];
+  const requested = new Set<number>();
   try {
-    const skipped = await readDirectory(endpoint, controller.signal, (row) => {
+    const skipped = await readDirectory(endpoint, controller.signal, async (row) => {
       rows.value.push(row);
       const height = row.latest?.start_height;
-      if (height) dates.push(node.time(height).catch(() => NaN).then((time) => {
-        if (!controller.signal.aborted) times.value[height] = time;
-      }));
+      if (!height || !Number.isSafeInteger(height) || height < 1 || requested.has(height)) return;
+      requested.add(height);
+      const time = await node.time(height).catch(() => NaN);
+      if (!controller.signal.aborted) times.value[height] = time;
     });
     if (!controller.signal.aborted) missing.value = skipped;
-    await Promise.all(dates);
   } catch {
     if (!controller.signal.aborted) missing.value++;
   } finally {
@@ -188,7 +188,7 @@ const visible = computed(() => {
                     </div>
                     <DaoBallots v-if="member(row) && row.state === 'Operational'"
                       :key="chain + row.address + address" :chain="chain" :row="row" :voter="address" />
-                    <p v-else-if="!address" class="dim">Connect Keplr to vote on open proposals for groups you belong to.</p>
+                    <p v-else-if="!address" class="dim">Connect Keplr to view your groups and voting power.</p>
                     <p v-else-if="row.members && !member(row)" class="dim">The connected wallet has no voting weight in this group.</p>
                     <div v-if="row.members?.length">
                       <div v-for="member in row.members" :key="member.addr" class="member">

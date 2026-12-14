@@ -331,6 +331,17 @@ const releasingEntries = computed(() => unbondingRows.value.length);
       <section class="panel"><Empty icon="mdi:account-outline" title="Reading the account…" /></section>
     </div>
 
+    <div v-else-if="state === 'incomplete'" class="cols">
+      <section class="panel">
+        <Empty icon="mdi:alert-outline" title="Balances are incomplete">
+          The full balance list could not be read. Totals are unavailable until every page loads.
+          <template #action>
+            <button type="button" class="btn" @click="portfolio.reload()">Read again</button>
+          </template>
+        </Empty>
+      </section>
+    </div>
+
     <div v-else-if="state === 'unknown'" class="cols">
       <section class="panel">
         <Empty icon="mdi:account-cancel-outline" :title="`Not an account on this ${edition.noun}`">

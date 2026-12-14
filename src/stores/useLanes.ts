@@ -58,6 +58,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export const useLanes = defineStore('lanes', {
   state: () => {
     return {
+      refreshing: false,
       readings: {} as Record<string, LaneReading>,
       releases: {} as Record<string, LaneRelease>,
     };
@@ -89,7 +90,15 @@ export const useLanes = defineStore('lanes', {
   },
   actions: {
     async refresh() {
-      if (document.hidden) return;
+      if (document.hidden || this.refreshing) return;
+      this.refreshing = true;
+      try {
+        await this.readLanes();
+      } finally {
+        this.refreshing = false;
+      }
+    },
+    async readLanes() {
       const chains = useDashboard().chains;
       const base = useBaseStore();
       const blockchain = useBlockchain();

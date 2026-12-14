@@ -329,19 +329,9 @@ function openVote(option?: (typeof OPTIONS)[number]) {
 // The vote is in a block: what the page shows of the proposal is read again, the tally and the validators' votes
 // among them, so that a validator's own vote is seen to move.
 function reread() {
-  const mine = run;
-  const id = props.proposal_id;
-  gov
-    .fetchTally(id)
-    .then((answer) => {
-      if (mine === run && answer?.tally && proposal.value) proposal.value.final_tally_result = answer.tally;
-    })
-    .catch(() => {
-      // The tally read before stands.
-    });
+  void refreshVotes();
   loadMyVote();
   loadVotes(voteAt);
-  readList(id, mine);
 }
 onUnmounted(() => vote.leave());
 
@@ -350,6 +340,7 @@ onUnmounted(() => vote.leave());
 // Everything on this page is read for one proposal. Opening another while this one is still loading abandons the
 // earlier read.
 let run = 0;
+let pendingReads = 0;
 const validatorFilter = ref<ValidatorVoteFilter>();
 const validatorFloor = ref<InstanceType<typeof VoteFloor> | null>(null);
 
@@ -407,7 +398,8 @@ function load() {
 
   loadVotes(1);
   loadMyVote();
-  readList(id, mine);
+  pendingReads++;
+  void readList(id, mine).finally(() => { pendingReads--; });
 }
 
 watch(() => props.proposal_id, load, { immediate: true });
@@ -435,27 +427,34 @@ const showFloor = computed(() => !!proposal.value && (voting.value || totalCast.
 // tally and the list are read again each minute, in the tab that is being looked at.
 const AGAIN = 60_000;
 let again: ReturnType<typeof setInterval> | undefined;
+async function refreshVotes() {
+  const mine = run;
+  const id = props.proposal_id;
+  pendingReads++;
+  try {
+    await Promise.allSettled([
+      gov.fetchTally(id).then((answer) => {
+        if (mine === run && answer?.tally && proposal.value) proposal.value.final_tally_result = answer.tally;
+      }),
+      readList(id, mine),
+    ]);
+  } finally {
+    pendingReads--;
+  }
+}
 function keepReading() {
   clearInterval(again);
   again = undefined;
   if (!voting.value) return;
   again = setInterval(() => {
-    if (document.visibilityState !== 'visible') return;
-    const mine = run;
-    const id = props.proposal_id;
-    gov
-      .fetchTally(id)
-      .then((answer) => {
-        if (mine === run && answer?.tally && proposal.value) proposal.value.final_tally_result = answer.tally;
-      })
-      .catch(() => {
-        // The tally read before stands until the next minute.
-      });
-    readList(id, mine);
+    if (document.visibilityState === 'visible' && !pendingReads) void refreshVotes();
   }, AGAIN);
 }
 watch(voting, keepReading);
-onUnmounted(() => clearInterval(again));
+onUnmounted(() => {
+  run++;
+  clearInterval(again);
+});
 
 const voters = computed(() => deposits.value?.deposits?.length);
 </script>
@@ -475,7 +474,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
         </span>
       </template>
       <template #actions>
-        <button v-if="voting && wallet.currentAddress" type="button" class="btn btn-primary" @click="openVote()">
+        <button v-if="voting && wallet.currentAddress && !vote.signingDisabled" type="button" class="btn btn-primary" @click="openVote()">
           <Icon icon="mdi:vote-outline" class="text-base" />Vote
         </button>
         <RouterLink class="btn" :to="`/${chain}/gov`">
@@ -615,7 +614,11 @@ const voters = computed(() => deposits.value?.deposits?.length);
             <h2>Your vote</h2>
             <span v-if="wallet.currentAddress" class="meta mono">{{ short(wallet.currentAddress) }}</span>
           </div>
-          <div v-if="!wallet.currentAddress" class="panel-b">
+          <div v-if="vote.signingDisabled" class="panel-b">
+            <p>Voting is disabled because these lanes share a chain ID. A signature could count on multiple lanes.</p>
+            <p v-if="myVote">This address voted {{ optionOf(myVote) }}.</p>
+          </div>
+          <div v-else-if="!wallet.currentAddress" class="panel-b">
             <Empty icon="mdi:wallet-outline" title="Connect Keplr to vote">
               Your vote is signed in Keplr and sent to this {{ edition.noun }}. Nothing is signed until you ask for it.
               <template #action><ConnectButton primary /></template>

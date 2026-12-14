@@ -6,7 +6,7 @@ import { isCommit } from '@/libs/misc';
 import { consensusAddress, consensusHex } from '@/libs/validators';
 import { useActiveSet } from '@/composables/useActiveSet';
 import { useConsensusPeers } from '@/composables/useConsensusPeers';
-import { leadingBlock, NOT_SEEN, observedPower, voteMark, PHASES, readConsensusRpc, stepName, type VoteSet } from '@/libs/consensus';
+import { leadingBlock, NOT_SEEN, observedPower, voteMark, PHASES, readConsensusRpc, stepName, validVoteSets, type VoteSet } from '@/libs/consensus';
 import { ago, clock, int, pct, shortHash } from '@/libs/format';
 import PageHead from '@/components/PageHead.vue';
 import ConsensusUpgrade from '@/components/ConsensusUpgrade.vue';
@@ -72,7 +72,7 @@ async function poll() {
   // Ignore answers from a different chain or after the page was left.
   if (mine !== run || chain !== props.chain) return;
   const read = answer?.round_state;
-  if (read) {
+  if (read && validVoteSets(read.height_vote_set ?? [])) {
     if (heightOf(read) !== height.value) shownRound.value = null;
     round.value = read;
     source.value = asked.value;

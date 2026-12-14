@@ -1,4 +1,4 @@
-import { COIN, PAGE, PAGED, type Kind, type Shape } from './proto';
+import { COIN, PAGE, PAGED, type Kind, type Shape } from './proto.ts';
 
 // The shape of a chain's state as a node keeps it, module by module: the path each query goes by, what it asks,
 // and what its answer holds. The numbers are the modules' own field numbers, and the names are as an API gives

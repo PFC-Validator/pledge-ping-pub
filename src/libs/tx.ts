@@ -1,10 +1,10 @@
-import { fromBase64 } from '@cosmjs/encoding';
-import { decodeTxRaw, type DecodedTxRaw } from '@cosmjs/proto-signing';
+import { verifiedTxBytes } from './misc';
+import { read } from './proto';
+import { TRANSACTION } from './state';
 import { useFormatter } from '@/stores';
 import { clock, int } from '@/libs/format';
-import { fields } from '@/libs/proto';
 import type { Found, NodeTx } from '@/libs/node';
-import type { TxResponse } from '@/types';
+import type { Tx, TxResponse } from '@/types';
 
 // A transaction as the tables show it, whoever reports it: the API's own response, a transaction decoded out of the
 // block that carried it, or one a node keeps in its index.
@@ -30,42 +30,26 @@ export function rowOfResponse(response: TxResponse): TxRow {
   };
 }
 
-export function rowOfDecoded(height: string, hash: string, tx: DecodedTxRaw): TxRow {
-  const format = useFormatter();
+// Use the detail view's protobuf schema for summaries too. Scalar fields take their
+// final value and repeated fragments of the fee are read as one message.
+export function rowOfBytes(height: string, hash: string, bytes: Uint8Array): TxRow {
+  const tx = read(TRANSACTION, bytes) as unknown as Tx;
   return {
     height,
     hash,
     messages: summaryOf(tx.body?.messages || []),
-    fee: format.formatTokens(tx.authInfo?.fee?.amount, true, '0,0.[00]'),
+    fee: useFormatter().formatTokens(tx.auth_info?.fee?.amount, true, '0,0.[00]'),
     ok: null,
   };
 }
 
-// What a call on a contract asks it to do, read out of the message's own bytes, which is all a node's index carries:
-// the message's third field. Nothing for any other message, or where it does not say.
-const CONTRACT_CALLS = ['/cosmwasm.wasm.v1.MsgExecuteContract'];
-export function askedOf(message: { typeUrl?: string; value: Uint8Array }): unknown {
-  if (!message.typeUrl || !CONTRACT_CALLS.includes(message.typeUrl)) return undefined;
-  try {
-    const asked = fields(message.value).find(([number]) => number === 3)?.[1];
-    return asked instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(asked)) : undefined;
-  } catch (error) {
-    return undefined;
-  }
-}
-
-// A transaction as a node keeps it in its index. What it ended with is the node's own account, its messages are
-// decoded here, and its time is the caller's to say.
 export function rowOfNode(item: NodeTx, time?: string): TxRow {
-  const row: TxRow = { height: item.height, hash: item.hash, messages: '', fee: '', ok: Number(item.tx_result?.code || 0) === 0, time };
+  const ok = Number(item.tx_result?.code || 0) === 0;
   try {
-    const tx = decodeTxRaw(fromBase64(item.tx));
-    row.messages = summaryOf((tx.body?.messages || []).map((message) => ({ typeUrl: message.typeUrl, msg: askedOf(message) })));
-    row.fee = useFormatter().formatTokens(tx.authInfo?.fee?.amount, true, '0,0.[00]');
-  } catch (error) {
-    // A transaction that does not decode is listed by where it is.
+    return { ...rowOfBytes(item.height, item.hash, verifiedTxBytes(item)), ok, time };
+  } catch {
+    return { height: item.height, hash: item.hash, messages: 'Undecoded', fee: '—', ok: null, time };
   }
-  return row;
 }
 
 // A transaction as a search found it (libs/node.ts). A node's index does not say when a transaction was made: that

@@ -13,7 +13,7 @@ import { consensusAddress, monogram } from '@/libs/validators';
 import { avatarOf, discardAvatar } from '@/libs/avatars';
 import { ago, clock, int, percent, short, span } from '@/libs/format';
 import { rowOfResponse } from '@/libs/tx';
-import { isCommit } from '@/libs/misc';
+import { isCommit, websiteUrl } from '@/libs/misc';
 import { PageRequest, type Coin, type PaginatedTxs, type SlashingParam, type Validator } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import TxTable from '@/components/TxTable.vue';
@@ -38,6 +38,7 @@ const { active, share, rank } = useActiveSet();
 
 // The validator, and what is read for it alone.
 const v = ref<Validator | null>(null);
+const website = computed(() => websiteUrl(v.value?.description?.website));
 // The lane's API did not return it.
 const missing = ref(false);
 const selfBonded = ref<{ balance: Coin } | null>(null);
@@ -331,7 +332,10 @@ const details = computed(() => v.value?.description?.details?.trim() || '');
         <template v-if="v">
           <template v-if="isActive">{{ rank(v) }} of {{ active.length }} in the active set on {{ laneName }}.</template>
           <template v-else>{{ status }} on {{ laneName }}<template v-if="unbondingTime">, until {{ clock(unbondingTime) }}</template>.</template>
-          <template v-if="v.description?.website"> · <a :href="v.description.website" target="_blank" rel="noopener noreferrer" class="mono">{{ v.description.website }}</a></template>
+          <template v-if="v.description?.website">
+            · <a v-if="website" :href="website" target="_blank" rel="noopener noreferrer" class="mono">{{ v.description.website }}</a>
+            <span v-else class="mono">{{ v.description.website }}</span>
+          </template>
         </template>
         <template v-else-if="!missing">Reading the validator…</template>
       </template>
@@ -443,7 +447,8 @@ const details = computed(() => v.value?.description?.details?.trim() || '');
           <dl class="kv panel-b">
             <dt>Website</dt>
             <dd>
-              <a v-if="v?.description?.website" :href="v.description.website" target="_blank" rel="noopener noreferrer">{{ v.description.website }}</a>
+              <a v-if="website" :href="website" target="_blank" rel="noopener noreferrer">{{ v?.description?.website }}</a>
+              <span v-else-if="v?.description?.website">{{ v.description.website }}</span>
               <span v-else class="dim">Not provided</span>
             </dd>
             <dt>Contact</dt>

@@ -184,10 +184,12 @@ export function findApiProfileByChain(name: string): RequestRegistry {
 
 export function findApiProfileBySDKVersion(version: string): RequestRegistry | undefined {
   let closestVersion: string | null = null;
-  const chain_version = version.match(/(\d+\.\d+\.?\d*)/g) || [''];
+  const chainVersion = semver.parse(version);
+  if (!chainVersion) return undefined;
+  const release = `${chainVersion.major}.${chainVersion.minor}.${chainVersion.patch}`;
   for (const k in VERSION_REGISTRY) {
     const key = k.replace('v', '');
-    if (semver.lte(key, chain_version[0])) {
+    if (semver.lte(key, release)) {
       if (!closestVersion || semver.gt(key, closestVersion)) {
         closestVersion = k;
       }

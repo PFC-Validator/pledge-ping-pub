@@ -4,7 +4,6 @@ import { useBaseStore, useBlockchain, useFormatter, useVote, useWalletStore } fr
 import { daoClient, type Multisig } from '@/libs/daoDirectory';
 import { eligibility, executeVote, type Entry, type Module } from '@/libs/daoVote';
 import { clock, int, shortHash } from '@/libs/format';
-import { edition } from '@/libs/edition';
 import JsonTree from './JsonTree.vue';
 
 const props = defineProps<{ row: Multisig; voter: string; chain: string }>();
@@ -135,7 +134,8 @@ function back() {
       <template v-if="access">
         <p>Your voting power at block {{ int(selected.proposal.start_height) }} · {{ access.power }}</p>
         <p v-if="access.prior">Your previous vote of {{ access.prior }} will be replaced.</p>
-        <div v-if="!reviewing" class="choices">
+        <p v-if="vote.signingDisabled">Voting is disabled because these lanes share a chain ID.</p>
+        <div v-else-if="!reviewing" class="choices">
           <button v-for="(option, i) in access.options" :key="i" class="btn" @click="review(i)">Review {{ option.label }}</button>
         </div>
         <div v-else-if="vote.ballot" class="review">
@@ -146,11 +146,6 @@ function back() {
           <p>Fee · {{ fee }} · No funds attached</p>
           <code>{{ JSON.stringify(executeVote(vote.ballot).msg) }}</code>
           <template v-if="vote.step === 'review' && !vote.failed">
-            <p v-if="edition.sharedChainId">Pledge lanes share a chain ID. A signature can be valid on more than one lane.</p>
-            <label v-if="vote.needsAcknowledgement">
-              <input v-model="vote.understood" type="checkbox" />
-              I understand Keplr’s lane is different or unknown. Send this vote to {{ chain }}.
-            </label>
             <p v-if="vote.short">Insufficient balance for the fee.</p>
             <div class="choices">
               <button class="btn" @click="vote.close()">Change choice</button>
