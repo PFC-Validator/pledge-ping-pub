@@ -1,6 +1,7 @@
 import { fromBase64, toHex } from '@cosmjs/encoding';
 import type { NodeTx } from './node';
 import { read } from './proto';
+import { verifiedTxBytes } from './misc';
 import { readEvents } from './rpc';
 import { TRANSACTION } from './state';
 
@@ -42,7 +43,7 @@ export interface Read {
 export function readTx(item: NodeTx, time: string): Read | null {
   let tx: Record<string, unknown>;
   try {
-    tx = read(TRANSACTION, fromBase64(item.tx));
+    tx = read(TRANSACTION, verifiedTxBytes(item));
   } catch (error) {
     return null;
   }

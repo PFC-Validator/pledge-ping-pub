@@ -42,8 +42,8 @@ const unlisted = computed(() => !!id.value && market.status === 'ready' && marke
 
 const week = computed(() => market.chart[id.value] || []);
 // The week's lowest and highest, before the line is drawn.
-const low = computed(() => (week.value.length ? Math.min(...week.value) : undefined));
-const high = computed(() => (week.value.length ? Math.max(...week.value) : undefined));
+const low = computed(() => (week.value.length ? week.value.reduce((a, b) => Math.min(a, b)) : undefined));
+const high = computed(() => (week.value.length ? week.value.reduce((a, b) => Math.max(a, b)) : undefined));
 // The week as a line across the panel: each price its height between the week's lowest and highest.
 const path = computed(() => {
   const points = week.value;

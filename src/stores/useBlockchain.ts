@@ -19,7 +19,7 @@ import {
   useWalletStore,
 } from '.';
 import { useBlockModule } from '@/modules/[chain]/block/block';
-import { DEFAULT } from '@/libs';
+import { selectEndpoint } from '@/libs/endpoints';
 import { projects } from '@/data/ecosystem';
 import type { Block } from '@/types';
 
@@ -68,13 +68,7 @@ export const useBlockchain = defineStore('blockchain', {
       return !!laneOf(this.chainName)?.staged && !useLanes().readings[this.chainName]?.height;
     },
     current(): ChainConfig | undefined {
-      const chain = this.dashboard.chains[this.chainName];
-      // update chain config with dynamic updated sdk version
-      const sdkversion = localStorage.getItem(`sdk_version_${this.chainName}`);
-      if (sdkversion && chain?.versions) {
-        chain.versions.cosmosSdk = sdkversion;
-      }
-      return chain;
+      return this.dashboard.chains[this.chainName];
     },
     logo(): string {
       return this.current?.logo || '';
@@ -155,22 +149,13 @@ export const useBlockchain = defineStore('blockchain', {
     },
 
     randomEndpoint(chainName: string): Endpoint | undefined {
-      const end = localStorage.getItem(`endpoint-${chainName}`);
-      if (end) {
-        return JSON.parse(end);
-      } else {
-        const all = this.current?.endpoints?.rest;
-        if (all) {
-          const rn = Math.random();
-          const endpoint = all[Math.floor(rn * all.length)];
-          return endpoint;
-        }
-      }
+      return selectEndpoint(chainName, this.dashboard.chains[chainName]?.endpoints?.rest || [], localStorage);
     },
 
     async randomSetupEndpoint() {
       const endpoint = this.randomEndpoint(this.chainName);
-      if (endpoint) await this.setRestEndpoint(endpoint);
+      if (!endpoint) throw new Error('No API is configured for this lane');
+      await this.setRestEndpoint(endpoint);
     },
 
     async setRestEndpoint(endpoint: Endpoint) {

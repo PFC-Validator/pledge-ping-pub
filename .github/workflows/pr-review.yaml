@@ -2,7 +2,7 @@ name: Pull Request Review
 
 on:
   pull_request:
-    branches: [ master ]
+    branches: [ master, testnet ]
 
 permissions:
   contents: read
@@ -26,8 +26,8 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Test archive, CosmWasm, DAO DAO and Alliance clients
-        run: node --experimental-strip-types --test scripts/test-archive.mjs scripts/test-wasm.mjs scripts/test-dao.mjs scripts/test-alliances.mjs scripts/test-liquidity.mjs
+      - name: Run explorer regression tests
+        run: node --experimental-strip-types --test scripts/test-*.mjs
 
       - name: Test archive proxy for both editions
         run: sh scripts/test-archive-proxy.sh

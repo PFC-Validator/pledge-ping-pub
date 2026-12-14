@@ -223,6 +223,9 @@ function span(bytes: Uint8Array): string {
 // or that does not read as its type says, is named and nothing more: it does not lose the answer it is in.
 function either(kinds: Record<string, Shape>, bytes: Uint8Array): Record<string, unknown> | null {
   const found = wires(bytes);
+  for (const number of [1, 2]) {
+    if (found.filter((wire) => wire.number === number).length > 1) throw new Error('Ambiguous protobuf Any');
+  }
   const named = text(found.find((wire) => wire.number === 1)?.bytes || new Uint8Array());
   if (!named) return null;
   const shape = kinds[named];
@@ -312,7 +315,9 @@ export function read(shape: Shape, bytes: Uint8Array): Record<string, unknown> {
   const found = new Map<number, Wire[]>();
   for (const wire of wires(bytes)) {
     if (!(wire.number in shape)) continue;
-    found.set(wire.number, [...(found.get(wire.number) || []), wire]);
+    const group = found.get(wire.number);
+    if (group) group.push(wire);
+    else found.set(wire.number, [wire]);
   }
   const out: Record<string, unknown> = {};
   for (const [number, [name, kind]] of Object.entries(shape)) {
@@ -322,6 +327,17 @@ export function read(shape: Shape, bytes: Uint8Array): Record<string, unknown> {
       const together = isWhole(kind.many) && got.length === 1 && got[0].way === 2;
       const list = (together ? packed(got[0].bytes) : got.map((wire) => held(kind.many, wire))).map((one) => value(kind.many, one));
       if (list.length || !kind.absent) out[name] = list;
+    } else if (got.length > 1 && typeof kind !== 'string' && !('names' in kind)) {
+      // Protobuf merges singular embedded messages in wire order. Reading the concatenated
+      // bodies preserves repeated fields such as fee.amount as well as the final scalar values.
+      const merged = new Uint8Array(got.reduce((sum, wire) => sum + wire.bytes.length, 0));
+      let at = 0;
+      for (const wire of got) {
+        if (wire.way !== 2) throw new Error('Expected an embedded message');
+        merged.set(wire.bytes, at);
+        at += wire.bytes.length;
+      }
+      out[name] = value(kind, merged);
     } else {
       out[name] = got.length ? value(kind, held(kind, got[got.length - 1])) : empty(kind);
     }

@@ -16,12 +16,15 @@ type Message = { sender?: string; contract?: string; msg?: unknown; '@type'?: st
 export function contractCalls(address: string, events: Event[], messages: Message[]) {
   const groups = new Map<number, { matching: Event[]; mentions: Event[] }>();
   for (const event of events) {
+    // Wasm adds the origin address. A second occurrence makes the origin ambiguous.
+    const origins = event.attributes.filter(({ key }) => key === '_contract_address');
+    if (origins.length > 1) continue;
     const fields = event.attributes.filter(({ value }) => value === address);
     if (!fields.length) continue;
     const raw = event.attributes.find(({ key }) => key === 'msg_index')?.value;
     const index = raw && /^\d+$/.test(raw) ? Number(raw) : messages.length === 1 ? 0 : -1;
     const group = groups.get(index) || { matching: [], mentions: [] };
-    if (fields.some(({ key }) => key === '_contract_address')) group.matching.push(event);
+    if (origins[0]?.value === address && ['execute', 'instantiate', 'migrate', 'wasm'].includes(event.type)) group.matching.push(event);
     else group.mentions.push(event);
     groups.set(index, group);
   }

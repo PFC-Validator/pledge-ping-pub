@@ -1,7 +1,9 @@
 import fetch from 'cross-fetch';
 
+const READ_TIMEOUT_MS = 12_000;
+
 export async function fetchData<T>(url: string, adapter: (source: any) => Promise<T>): Promise<T> {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
   if (!response.ok) {
     throw new Error(`HTTP error: ${response.status}, ${response.statusText}`);
   }
@@ -26,7 +28,11 @@ try {
 }
 // */
 export async function get(url: string) {
-  return (await fetch(url, { referrerPolicy: 'origin-when-cross-origin' })).json();
+  const response = await fetch(url, {
+    referrerPolicy: 'origin-when-cross-origin',
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  return response.json();
 }
 
 export async function getB(url: string) {

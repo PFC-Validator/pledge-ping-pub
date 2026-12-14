@@ -2,12 +2,10 @@ import { defineStore } from 'pinia';
 import { fromBase64, toBase64, toHex } from '@cosmjs/encoding';
 import { useBlockchain } from '@/stores';
 import { fieldText, fields, stringField } from '@/libs/proto';
+import { inBatches, POOL_ASSET_LIMIT, POOL_LIMIT, supportedPoolAssets } from '@/libs/portfolio';
+import { listedAsset } from '@/libs/assetRegistry';
 import {
-  ARRIVED,
-  ISSUED,
   LOGOS,
-  issuedName,
-  nameFromPath,
   pairKind,
   pairOf,
   protocolOf,
@@ -300,16 +298,13 @@ export const useTokens = defineStore('tokens', {
       if (denom.startsWith('ibc/')) {
         // The lane records where a token came from, as the path it took: "transfer/channel-0/uatom".
         const path = (meta?.display || meta?.description.replace(/^IBC token from\s*/i, '') || '').trim();
-        // An address in the path may be written in either case.
-        const last = path.split('/').pop() || '';
-        const arrived = ARRIVED[last] || ARRIVED[last.toLowerCase()] || ARRIVED[path];
+        const arrived = listedAsset(this.blockchain.current?.chainId, denom);
         return {
           ref: denom,
           kind: 'ibc',
-          symbol: arrived?.symbol || nameFromPath(path, shortName(denom)),
-          decimals: decimals ?? arrived?.decimals ?? meta?.exponent ?? 0,
+          symbol: arrived?.symbol || shortName(denom),
+          decimals: arrived?.decimals ?? decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!arrived || (meta?.exponent || 0) > 0,
-          logo: arrived?.logo,
           coin: arrived?.coin,
           path,
           channel: /channel-(\d+)/.exec(path)?.[1],
@@ -317,16 +312,13 @@ export const useTokens = defineStore('tokens', {
         };
       }
       if (denom.startsWith('factory/')) {
-        // The issuer's own name for it is the name the bank holds for it, where it holds one, and otherwise the
-        // whole of what follows its address in the denomination, not the last piece of that.
-        const called = issuedName(denom);
-        const issued = ISSUED[called];
+        const issued = listedAsset(this.blockchain.current?.chainId, denom);
         return {
           ref: denom,
           kind: 'issued',
-          symbol: issued?.symbol || meta?.symbol || called || denom,
+          symbol: issued?.symbol || meta?.symbol || denom,
           name: issued?.name || meta?.name || meta?.description || undefined,
-          decimals: decimals ?? issued?.decimals ?? meta?.exponent ?? 0,
+          decimals: issued?.decimals ?? decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!issued || (meta?.exponent || 0) > 0,
           coin: issued?.coin,
         };
@@ -429,7 +421,7 @@ export const useTokens = defineStore('tokens', {
         },
       );
     },
-    // Every pool the lane has. The bank's list of what there is of every token says which are pool tokens, and
+    // Discover up to POOL_LIMIT candidates from the bank's supply. The supply says which are pool tokens, and
     // how much of each there is. Each is then described, once a lane is opened with something on hand to price;
     // a pool is read in full only where its description says it trades a token that still needs a value for one
     // that has one. A description that fails is left out until asked for again.
@@ -448,24 +440,29 @@ export const useTokens = defineStore('tokens', {
           const answer: { supply?: Coin[]; pagination?: { next_key?: string } } = await this.rest(
             `/cosmos/bank/v1beta1/supply?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`,
           );
-          for (const coin of answer.supply || []) supply.set(coin.denom, coin.amount);
+          if (this.blockchain.chainName !== lane) return [];
+          for (const coin of answer.supply || []) {
+            if (pairOf(coin.denom)) supply.set(coin.denom, coin.amount);
+            if (supply.size >= POOL_LIMIT) break;
+          }
           key = answer.pagination?.next_key || '';
-          if (!key) break;
+          if (!key || supply.size >= POOL_LIMIT) break;
         }
-        const pools = [...supply].filter(([denom]) => pairOf(denom)).map(([denom, amount]) => {
+        const pools = [...supply].map(([denom, amount]) => {
           // The list is the supply: it is kept, so that each pool is not asked for it again.
           this.supply[this.key(denom)] = BigInt(amount) || null;
           return denom;
         });
         this.laneRead[lane] = 0;
         this.lanePools[lane] = pools;
-        // Described or refused, each is counted in, so that the lane's pools are known to be all described.
-        const reads = pools.map((lp) => this.describePair(lp).then(
-          () => undefined,
-          () => undefined,
-        ));
-        for (const read of reads) read.then(() => { this.laneRead[lane] += 1; });
-        void Promise.all(reads).then(() => this.keepPools(lane, pools));
+        const current = () => this.blockchain.chainName === lane;
+        void inBatches(pools, AT_ONCE, async (lp) => {
+          await this.describePair(lp).catch(() => undefined);
+          this.laneRead[lane] += 1;
+        }, current).then(() => {
+          if (current()) this.keepPools(lane, pools);
+          else delete this.lanePools[lane];
+        });
         return pools;
       })().finally(() => laneReads.delete(lane));
       laneReads.set(lane, read);
@@ -474,13 +471,17 @@ export const useTokens = defineStore('tokens', {
     // The lane's pool descriptions as an earlier visit kept them, when that was recent enough.
     keptPools(lane: string): string[] | null {
       try {
-        const kept = JSON.parse(localStorage.getItem(`pools-${lane}`) || 'null') as {
+        const kept = JSON.parse(localStorage.getItem(`pools-v2-${lane}`) || 'null') as {
           at: number;
           pools: Record<string, PairInfo | null>;
           sides?: Record<string, Token[]>;
         } | null;
         if (!kept || Date.now() - kept.at > POOLS_KEEP) return null;
         const pools = Object.keys(kept.pools);
+        if (pools.length > POOL_LIMIT || pools.some((lp) =>
+          (kept.pools[lp] && !supportedPoolAssets(kept.pools[lp]?.asset_infos)) ||
+          (kept.sides?.[lp]?.length || 0) > POOL_ASSET_LIMIT
+        )) return null;
         for (const lp of pools) {
           this.pairs[this.key(lp)] = kept.pools[lp];
           // What the sides are was read on an earlier visit, and is kept as long.
@@ -504,7 +505,7 @@ export const useTokens = defineStore('tokens', {
           described[lp] = this.pairs[this.key(lp)] ?? null;
           if (this.sides[this.key(lp)]) sides[lp] = this.sides[this.key(lp)];
         }
-        localStorage.setItem(`pools-${lane}`, JSON.stringify({ at: Date.now(), pools: described, sides }));
+        localStorage.setItem(`pools-v2-${lane}`, JSON.stringify({ at: Date.now(), pools: described, sides }));
       } catch {
         // The browser refused to keep them: the next visit asks for them again.
       }
@@ -593,7 +594,7 @@ export const useTokens = defineStore('tokens', {
         // under the operation that carried it.
         const init = typeof entry.operation === 'object' && entry.operation !== null ? (entry.operation as { init?: { msg?: unknown } }).init?.msg : entry.msg;
         const msg = typeof init === 'string' ? parse(init) : init;
-        if (msg && typeof msg === 'object' && 'asset_infos' in msg) return msg as PairInfo;
+        if (msg && typeof msg === 'object' && supportedPoolAssets(msg.asset_infos)) return msg as PairInfo;
       }
       return null;
     },
@@ -601,7 +602,7 @@ export const useTokens = defineStore('tokens', {
       const word = bytes('pair_info');
       for (const key of [word, Uint8Array.from([...word, 0])]) {
         const found = (await this.stored(pair, key)) as PairInfo | null;
-        if (found?.asset_infos) return found;
+        if (found?.asset_infos) return supportedPoolAssets(found.asset_infos) ? found : null;
       }
       return this.startedWith(pair);
     },

@@ -47,59 +47,11 @@ export function pairOf(denom: string): string {
   return match ? match[1] : '';
 }
 
-// Tokens the Terra ecosystem sends over IBC, by the name each is sent under: how it is counted, where a public
-// logo exists, and the coin the market lists it under where one does. A token missing here is named from its path
-// and counted as the lane says.
-export interface Arrived {
-  symbol: string;
-  decimals: number;
-  logo?: string;
-  coin?: string;
-}
-export const ARRIVED: Record<string, Arrived> = {
-  uatom: { symbol: 'ATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/cosmoshub/images/atom.svg', coin: 'cosmos' },
-  uosmo: { symbol: 'OSMO', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/osmosis/images/osmo.svg', coin: 'osmosis' },
-  utia: { symbol: 'TIA', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/celestia/images/celestia.svg', coin: 'celestia' },
-  inj: { symbol: 'INJ', decimals: 18, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/injective/images/inj.svg', coin: 'injective-protocol' },
-  stuatom: { symbol: 'stATOM', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/stride/images/statom.svg', coin: 'stride-staked-atom' },
-  udatom: { symbol: 'dATOM', decimals: 6 },
-  uusdc: { symbol: 'USDC', decimals: 6, coin: 'usd-coin' },
-  uusdt: { symbol: 'USDt', decimals: 6, coin: 'tether' },
-  usdt: { symbol: 'USDt', decimals: 6, coin: 'tether' },
-  ueure: { symbol: 'EURe', decimals: 6 },
-  'wbnb-wei': { symbol: 'WBNB', decimals: 18, logo: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/wBNB.png', coin: 'wbnb' },
-  'weth-wei': { symbol: 'WETH', decimals: 18, coin: 'weth' },
-  swth: { symbol: 'SWTH', decimals: 8, coin: 'switcheo' },
-  uwhale: { symbol: 'WHALE', decimals: 6, logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/migaloo/images/white-whale.svg' },
-  astro: { symbol: 'ASTRO', decimals: 6 },
-  xASTRO: { symbol: 'xASTRO', decimals: 6 },
-  wstETH: { symbol: 'wstETH', decimals: 18 },
-  fuel: { symbol: 'FUEL', decimals: 6 },
-  // Wrapped Bitcoin as it left Osmosis's wasm bridge.
-  '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599': { symbol: 'WBTC', decimals: 8, coin: 'wrapped-bitcoin' },
-  // USDC as Circle issues it on Injective, where its EVM is; named as the public registry names it, to tell it from
-  // the USDC that arrives by other channels.
-  'erc20:0xa00c59ff5a080d2b954d0c75e46e22a0c371235a': {
-    symbol: 'USDC.inj',
-    decimals: 6,
-    logo: 'https://raw.githubusercontent.com/cosmos/chain-registry/master/_non-cosmos/ethereum/images/usdc.svg',
-    coin: 'usd-coin',
-  },
-};
-
 // What the issuer called a token it made through the token factory: the whole of what follows its address in the
 // denomination, which may itself hold a slash ("factory/<contract>/astroport/share"). Empty for any other token.
 export function issuedName(denom: string): string {
   return denom.startsWith('factory/') ? denom.slice(denom.indexOf('/', 8) + 1) : '';
 }
-
-// Tokens that contracts of the Terra ecosystem issue through the token factory, by their sub-name. A lane keeps
-// no count for these, so the count they have where they were issued is used.
-export const ISSUED: Record<string, { symbol: string; name: string; decimals: number; coin?: string }> = {
-  ampCAPA: { symbol: 'ampCAPA', name: 'Amplified CAPA', decimals: 6 },
-  ampROAR: { symbol: 'ampROAR', name: 'Amplified ROAR', decimals: 6 },
-  ampLUNA: { symbol: 'ampLUNA', name: 'Amplified LUNA', decimals: 6 },
-};
 
 // A public logo, by the symbol a chain's own asset carries.
 export const LOGOS: Record<string, string> = {
@@ -111,15 +63,6 @@ export const LOGOS: Record<string, string> = {
 export function exponentOf(asset?: { denom_units?: { exponent?: number | string }[] }): number {
   const places = (asset?.denom_units || []).map((x) => Number(x.exponent || 0)).filter(Number.isFinite);
   return places.length ? Math.max(...places) : 6;
-}
-
-// The name of a token from the path it arrived by, when no list knows it: the last step of the path, read as a
-// word. A contract in that place names nothing, so the fallback stands.
-export function nameFromPath(path: string, fallback: string): string {
-  const last = path.split('/').pop() || '';
-  if (/^(0x)?[0-9a-f]{40,}$/i.test(last)) return fallback;
-  const word = last.replace(/-wei$/, '').replace(/^u(?=[a-z]{3,}$)/, '');
-  return /^[a-z0-9]{2,10}$/i.test(word) ? word.toUpperCase() : fallback;
 }
 
 // A token's name as a page shows it when nothing more is known: the start of what it is.

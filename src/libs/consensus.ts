@@ -6,6 +6,18 @@ export interface VoteSet {
   precommits_bit_array: string;
 }
 
+// Drop an oversized snapshot as a whole. Truncating votes would change
+// the displayed fractions of voting power and the apparent leading block.
+const maxPositions = 512;
+export function validVoteSets(rounds: VoteSet[]): boolean {
+  const valid = (votes?: string[]) => votes == null ||
+    (Array.isArray(votes) && votes.length <= maxPositions &&
+      votes.every((v) => v == null || (typeof v === 'string' && v.length <= 1024)));
+  return Array.isArray(rounds) && rounds.length <= 64 && rounds.every((set) =>
+    set && valid(set.prevotes) && valid(set.precommits) &&
+    (set.prevotes_bit_array?.length || 0) <= 2048 && (set.precommits_bit_array?.length || 0) <= 2048);
+}
+
 export interface Position {
   height: number;
   round: number;
@@ -58,14 +70,15 @@ function positionOf(raw?: RpcPosition): Position | null {
 
 export function parsePeerSnapshot(report: PeerReport): PeerSnapshot | null {
   const local = positionOf(report.round_state);
-  if (!local) return null;
+  const validators = report.round_state?.validators?.validators || [];
+  if (!local || !Array.isArray(validators) || validators.length > maxPositions) return null;
   const peers = new Map<string, PeerPosition>();
   for (const item of report.peers || []) {
     const id = item.node_address?.split('@')[0].toLowerCase();
     const position = positionOf(item.peer_state?.round_state);
     if (id && /^[a-f0-9]{40}$/.test(id) && position) peers.set(id, { id, ...position });
   }
-  return { local, peers: [...peers.values()], validators: report.round_state?.validators?.validators || [] };
+  return { local, peers: [...peers.values()], validators };
 }
 
 export function comparePositions(a: Position, b: Position): number {

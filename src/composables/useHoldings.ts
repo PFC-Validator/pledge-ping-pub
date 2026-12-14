@@ -11,6 +11,7 @@ import {
   type Pool,
   type Token,
 } from '@/libs/tokens';
+import { allBalances, inBatches } from '@/libs/portfolio';
 import type { CosmosRestClient } from '@/libs/client';
 import type { AuthAccount, Coin } from '@/types';
 
@@ -76,7 +77,7 @@ export function useHoldings(source: () => string) {
   const client = () => (blockchain as unknown as { rpc?: CosmosRestClient }).rpc;
 
   // The address is not read yet, is being read, is read, or is not an account this lane knows.
-  const state = ref<'idle' | 'loading' | 'ready' | 'unknown'>('idle');
+  const state = ref<'idle' | 'loading' | 'ready' | 'unknown' | 'incomplete'>('idle');
   // The lane is not answering: it has stayed silent for longer than the shell waits before saying so, or it has
   // said nothing at all since it was opened and refused this address too. Either way it has said nothing about
   // the address, which the shell keeps trying its next endpoint for.
@@ -119,7 +120,7 @@ export function useHoldings(source: () => string) {
     const byName = new Map<string, { token: Token; priced: Priced }>();
     for (const [ref, priced] of Object.entries(prices.value)) {
       const token = tokenOf(ref);
-      if (!token || token.symbol.includes('…')) continue;
+      if (!token?.listed) continue;
       const seen = byName.get(token.symbol);
       if (!seen || priced.depth > seen.priced.depth) byName.set(token.symbol, { token, priced });
     }
@@ -259,7 +260,7 @@ export function useHoldings(source: () => string) {
       const sideTokens = sidesOf(lp);
       const trades = [...sides, ...sideTokens.map((token) => token.ref)];
       return (
-        (trades.some((ref) => needed.value.has(ref)) || sideTokens.some((token) => seeking.value.has(token.symbol))) &&
+        (trades.some((ref) => needed.value.has(ref)) || sideTokens.some((token) => token.listed && seeking.value.has(token.symbol))) &&
         trades.some((ref) => priced.has(ref))
       );
     });
@@ -504,8 +505,19 @@ export function useHoldings(source: () => string) {
       return;
     }
     record.value = found;
-    const held = await readBalances(rpc, target).catch(() => [] as Coin[]);
+    const held = await allBalances((key) => {
+      if (stale()) throw new Error('Account changed');
+      return rpc.request(
+        rpc.registry.bank_balances_address,
+        { address: target },
+        `?pagination.limit=300${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`,
+      );
+    }).catch(() => null);
     if (stale()) return;
+    if (!held) {
+      state.value = 'incomplete';
+      return;
+    }
     balances.value = held;
     state.value = 'ready';
     // The pools of the lane are described in the background, once a visit, when the address holds something
@@ -520,24 +532,14 @@ export function useHoldings(source: () => string) {
       });
     }
     // The pools and the tokens are read in the background; each line appears as its own is in.
-    const pools = held.filter((coin) => pairOf(coin.denom));
-    for (const coin of pools) {
-      tokens.pool(coin.denom).then(
-        async (pool) => {
-          if (pool === null) await tokens.describe(coin.denom).catch(() => undefined);
-        },
-        () => {
-          if (!stale()) failed.value[coin.denom] = true;
-        },
-      );
-    }
-    for (const coin of held) {
-      if (!pairOf(coin.denom)) {
-        tokens.describe(coin.denom).catch(() => {
-          if (!stale()) failed.value[coin.denom] = true;
-        });
+    void inBatches(held, 6, async ({ denom }) => {
+      try {
+        if (pairOf(denom) && await tokens.pool(denom)) return;
+        if (!stale()) await tokens.describe(denom);
+      } catch {
+        if (!stale()) failed.value[denom] = true;
       }
-    }
+    }, () => !stale());
   }
   watch([source, chain, client], load, { immediate: true });
 
@@ -574,21 +576,4 @@ export function useHoldings(source: () => string) {
     allocation,
     reload: load,
   };
-}
-
-// An address's balances, every page of them.
-async function readBalances(rpc: CosmosRestClient, address: string): Promise<Coin[]> {
-  const coins = new Map<string, string>();
-  let key = '';
-  for (let page = 0; page < 20; page++) {
-    const answer = await rpc.request<{ balances?: Coin[]; pagination?: { next_key?: string } }>(
-      rpc.registry.bank_balances_address,
-      { address },
-      `?pagination.limit=300${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`,
-    );
-    for (const coin of answer.balances || []) coins.set(coin.denom, coin.amount);
-    key = answer.pagination?.next_key || '';
-    if (!key) break;
-  }
-  return [...coins].map(([denom, amount]) => ({ denom, amount }));
 }

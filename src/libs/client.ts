@@ -108,8 +108,8 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
   }
 
   static newStrategy(endpoint: string, chain: any) {
-    // sdk version of current chain
-    const ver = localStorage.getItem(`sdk_version_${chain.chainName}`) || chain.versions?.cosmosSdk;
+    // The API's reported build is display data. Select the profile from the chain configuration.
+    const ver = chain?.versions?.cosmosSdk;
     let profile;
     if (chain) {
       // find by name first
@@ -506,11 +506,16 @@ export class CosmosRestClient extends BaseRestClient<RequestRegistry> implements
     const node = this.node;
     const indexed = node ? await node.indexed(`tx.hash='${hash.toUpperCase()}'`, 1, 1) : null;
     const item = indexed?.items[0];
+    if (item && item.hash.toUpperCase() !== hash.toUpperCase()) throw new Error('Unexpected transaction');
     const read = node && item ? await this.passedOn(node, [item]) : null;
+    // A present record must decode and match its digest before it can be used or expanded.
+    if (item && !read?.responses.length) throw new Error('Invalid transaction data');
     const fromNode = () => ({ tx: carried(read!.responses[0]), tx_response: read!.responses[0] }) as unknown as { tx: Tx; tx_response: TxResponse };
     if (read?.whole) return fromNode();
     try {
-      return await this.request(this.registry.tx_hash, { hash });
+      const api = await this.request(this.registry.tx_hash, { hash });
+      if (api.tx_response?.txhash?.toUpperCase() !== hash.toUpperCase()) throw new Error('Unexpected transaction');
+      return api;
     } catch (error) {
       if (read?.responses.length) return fromNode();
       throw error;

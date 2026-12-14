@@ -21,7 +21,7 @@ import {
 import type { Coin } from '@/types';
 import type { ChainConfig } from '@/types/chaindata';
 import { useBlockchain } from './useBlockchain';
-import { declined, useKeplr } from './useKeplr';
+import { declined } from './useKeplr';
 import { useWalletStore } from './useWalletStore';
 
 // Casting a vote, from its review to the block that carries it. This is the one place the explorer asks for a
@@ -82,8 +82,6 @@ export const useVote = defineStore('vote', {
       // The transaction's hash, known before it is sent, and the block that carries it once it is in one.
       hash: '',
       height: '',
-      // The reader's acknowledgement, where Keplr holds another lane, that the vote goes to the lane being viewed.
-      understood: false,
       // What the connected address holds of the staking token on this chain, and how much it has delegated. Not
       // read while undefined.
       balance: undefined as Coin | undefined,
@@ -106,15 +104,9 @@ export const useVote = defineStore('vote', {
     price(): number {
       return gasPriceOf(this.chain);
     },
-    // Whether Keplr's entry for the chain-id is the chain being viewed: 'yes', 'no', or nothing where it has not
-    // said and on a chain that is no lane.
-    held(): '' | 'yes' | 'no' {
-      return useKeplr().holdsThisLane;
-    },
-    // The Pledge lanes share one chain-id, so a signature is not for one lane alone. The review asks for that to be
-    // understood where Keplr holds another lane, or has not said which it holds.
-    needsAcknowledgement(): boolean {
-      return edition.sharedChainId && useKeplr().holdsThisLane !== 'yes';
+    // A signature cannot select one fork when independent lanes share a chain ID.
+    signingDisabled(): boolean {
+      return edition.sharedChainId;
     },
     // Nothing is being done that cannot be left: a signature asked for, a vote being sent, or one being waited for.
     busy(): boolean {
@@ -125,16 +117,17 @@ export const useVote = defineStore('vote', {
       return !!this.balance && Number(this.balance.amount) < Number(this.fee.amount);
     },
     // Whether nothing stands between the review and the signature: an option is chosen, the chain names a price of
-    // gas, the acknowledgement is given where it is asked for, and the address can pay the fee.
+    // gas, and the address can pay the fee.
     canSign(): boolean {
       if (!this.chain || !this.proposal || (!this.option && !this.ballot) || !(this.price > 0) || this.busy) return false;
-      if (this.needsAcknowledgement && !this.understood) return false;
+      if (this.signingDisabled) return false;
       return !this.short;
     },
   },
   actions: {
     // Opens the review of a vote on a proposal, with an option where one was chosen.
     review(proposal: string, option?: (typeof OPTIONS)[number], ballot?: Ballot) {
+      if (this.signingDisabled) return;
       this.reviewId++;
       this.ballot = ballot;
       if (ballot) this.option = '';
@@ -146,7 +139,6 @@ export const useVote = defineStore('vote', {
       this.message = '';
       this.hash = '';
       this.height = '';
-      this.understood = false;
       this.feeKeplrSet = undefined;
       this.open = true;
       this.readHolding();

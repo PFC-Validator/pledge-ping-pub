@@ -40,16 +40,29 @@ function split(votes?: string[]) {
   return new Set((votes || []).map((vote) => voteMark(vote).block).filter(Boolean)).size > 1;
 }
 
-// An observer's validator set is authoritative for its height. With only a short vote fingerprint, show a
-// validator name only if it can be matched uniquely. Positions without any evidence stay numbered.
-function signerOf(index: number, rounds: VoteSet[]) {
-  const address = props.validators[index]?.address?.toUpperCase();
-  if (address) return { address, validator: directory.value.get(address) };
-  const fingerprint = rounds.flatMap((set) => [set.prevotes?.[index], set.precommits?.[index]]).map((vote) => /^\s*Vote\{\d+:([a-f0-9]{12})\s/i.exec(vote || '')?.[1].toUpperCase()).find(Boolean);
-  if (!fingerprint) return { address: '', validator: undefined };
-  const matches = [...directory.value.keys()].filter((key) => key.startsWith(fingerprint));
-  return { address: fingerprint, validator: matches.length === 1 ? directory.value.get(matches[0]) : undefined };
-}
+// Match a short vote fingerprint only when the directory identifies one validator.
+const fingerprints = computed(() => {
+  const names = new Map<string, Validator | undefined>();
+  for (const [address, validator] of directory.value) {
+    const key = address.slice(0, 12);
+    names.set(key, names.has(key) ? undefined : validator);
+  }
+  return names;
+});
+
+const signers = computed(() => {
+  const result = new Map<number, string>();
+  for (const round of newest.value) {
+    for (const votes of [round.prevotes, round.precommits]) {
+      votes?.forEach((vote, index) => {
+        if (props.validators[index]?.address || result.has(index)) return;
+        const key = /^\s*Vote\{\d+:([a-f0-9]{12})\s/i.exec(vote || '')?.[1];
+        if (key) result.set(index, key.toUpperCase());
+      });
+    }
+  }
+  return result;
+});
 
 const rows = computed(() => {
   const positions = newest.value.reduce(
@@ -60,7 +73,9 @@ const rows = computed(() => {
   const current = newest.value[0];
   const inspected = newest.value.find((set) => set.round === props.selected);
   return Array.from({ length: positions }, (_, index) => {
-    const { address, validator } = signerOf(index, newest.value);
+    const exact = props.validators[index]?.address?.toUpperCase();
+    const address = exact || signers.value.get(index) || '';
+    const validator = exact ? directory.value.get(exact) : address ? fingerprints.value.get(address) : undefined;
     const name = validator?.description?.moniker || (address ? address.slice(0, 12) : 'Validator #' + (index + 1));
     const power = totalPower.value && props.validators[index] ? Number(props.validators[index].voting_power) / totalPower.value * 100 : null;
     const last = voteMark(current?.precommits?.[index]).type;

@@ -240,14 +240,13 @@ const needs = [
 
 // What connecting Keplr means on this page. That the lanes share one chain-id is said where they do.
 const rules = [
-  [
-    'One signature',
-    'Only a vote is signed, in Keplr, from a proposal’s page. The explorer sends it to the lane being viewed.',
-  ],
   ...(edition.sharedChainId
-    ? [['One lane at a time', 'The lanes share one chain-id, so Keplr keeps a single Pledge network.']]
-    : []),
-  ['Keys stay in Keplr', 'The explorer receives an address, and hands Keplr a vote to sign. The key never leaves it.'],
+    ? [
+        ['Read-only lanes', 'Voting is disabled because these lanes share a chain ID.'],
+        ['One lane at a time', 'Keplr keeps a single Pledge network for these lanes.'],
+      ]
+    : [['Vote signing', 'You can review a proposal and sign your vote in Keplr.']]),
+  ['Keys stay in Keplr', 'The explorer receives your address. Your private key stays in your wallet.'],
 ];
 // Keplr holding an entry added from another lane can only come of chains sharing one chain-id.
 const offLane = computed(() => edition.sharedChainId && keplrStore.holdsThisLane === 'no');

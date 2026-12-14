@@ -3,7 +3,6 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
 import { useVote, VOTE_STAGES, type VoteStep } from '@/stores/useVote';
 import { useFormatter } from '@/stores/useFormatter';
-import { useKeplr } from '@/stores/useKeplr';
 import { useBlockchain } from '@/stores/useBlockchain';
 import { chainTitle, laneName, laneOf } from '@/libs/lanes';
 import { lobbyNamed } from '@/libs/floor';
@@ -24,7 +23,6 @@ const emit = defineEmits<{ (event: 'cast'): void }>();
 
 const vote = useVote();
 const format = useFormatter();
-const keplr = useKeplr();
 // The chain being viewed, as its file describes it. (The prop `chain` is its name in the page's address.)
 const current = computed(() => useBlockchain().current);
 
@@ -83,34 +81,9 @@ const stageState = (stage: (typeof VOTE_STAGES)[number]) => {
 const waitingFor = computed(() => {
   if (!vote.option) return 'Choose an option.';
   if (!(vote.price > 0)) return 'This chain’s file names no price of gas, so no fee can be worked out.';
-  if (vote.needsAcknowledgement && !vote.understood) {
-    return `Acknowledge below where this vote is sent: ${signedOn.value}.`;
-  }
   if (vote.short) return `This address holds less than the fee on this ${edition.noun}.`;
   return '';
 });
-
-// What is said of the lanes, where the chain being viewed shares its chain-id with others.
-const laneNote = computed(() => {
-  const held = keplr.heldTitle;
-  const where = signedOn.value;
-  const shared =
-    'All Pledge lanes share one chain-id, so a signature for this vote is a valid vote on any of them where this ' +
-    'account stands at the same sequence.';
-  const sent = `This explorer sends it to ${where} alone.`;
-  return held
-    ? `Keplr holds ${held}, not ${where}, and shows that lane’s balance. ${shared} ${sent}`
-    : `Keplr has not said which Pledge lane its entry came from. ${shared} ${sent}`;
-});
-
-// What the reader ticks, where a tick is asked for: the lane the vote is sent to, and the one Keplr holds where
-// that is another.
-const acknowledgement = computed(
-  () =>
-    `I understand this vote is sent to ${signedOn.value}` +
-    (keplr.heldTitle ? ', and not to the lane Keplr holds' : '') +
-    '.',
-);
 
 // The focus comes into the dialog as it opens and goes back to what opened it as it closes. Escape closes it,
 // where nothing is being signed or sent.
@@ -230,8 +203,8 @@ watch(
               The fee comes out of what it holds.
             </span>
 
-            <div class="banner vote-lane" :class="{ 'banner--info': !vote.needsAcknowledgement }">
-              <span class="led" :class="vote.needsAcknowledgement ? 'led--warn' : 'led--live'"></span>
+            <div class="banner vote-lane banner--info">
+              <span class="led led--live"></span>
               <div class="banner-body">
                 <strong>Signing on {{ signedOn }}</strong>
                 <p>
@@ -241,13 +214,6 @@ watch(
               </div>
             </div>
 
-            <template v-if="vote.needsAcknowledgement">
-              <p class="note">{{ laneNote }}</p>
-              <label class="vote-check">
-                <input v-model="vote.understood" type="checkbox" class="checkbox checkbox-sm" />
-                <span>{{ acknowledgement }}</span>
-              </label>
-            </template>
           </template>
 
           <!-- What is being done, while it is being done. A step that failed says what went wrong instead. -->

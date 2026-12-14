@@ -8,12 +8,6 @@ import { useStakingStore } from './useStakingStore';
 import router from '@/router';
 import { decryptWallet } from '@/utils/crypto';
 
-function persistConnectedWallet(key: string, value: WalletConnected, storage: Storage) {
-  const plaintext = JSON.stringify(value);
-  storage.setItem(key, plaintext);
-  localStorage.setItem(key, plaintext);
-}
-
 export const useWalletStore = defineStore('walletStore', {
   state: () => {
     return {
@@ -35,12 +29,11 @@ export const useWalletStore = defineStore('walletStore', {
       const key = chainStore.defaultHDPath;
       const storageStore = useStorageStore();
       const storage = storageStore.currentStorage;
-      const raw = storage.getItem(key) || localStorage.getItem(key);
+      const raw = storage.getItem(key);
       if (!raw) return {};
       try {
         const parsed = JSON.parse(raw);
         if (parsed?.cosmosAddress || parsed?.hdPath) {
-          persistConnectedWallet(key, parsed, storage);
           return parsed;
         }
       } catch {
@@ -49,7 +42,7 @@ export const useWalletStore = defineStore('walletStore', {
       const decrypted = decryptWallet(raw);
       try {
         const parsed = JSON.parse(decrypted);
-        persistConnectedWallet(key, parsed, storage);
+        storageStore.saveWallet(key, parsed);
         return parsed;
       } catch {
         return {};
@@ -141,12 +134,7 @@ export const useWalletStore = defineStore('walletStore', {
       if (!value) return;
       const chainStore = useBlockchain();
       const key = chainStore.defaultHDPath;
-      const storageStore = useStorageStore();
-      const storage = storageStore.currentStorage;
-      persistConnectedWallet(key, value, storage);
-      if (!storageStore.isSession) {
-        sessionStorage.removeItem(key);
-      }
+      useStorageStore().saveWallet(key, value);
       this.wallet = value;
       this.loadMyAsset();
     },

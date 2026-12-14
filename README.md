@@ -4,11 +4,10 @@ Block explorer for the three Pledgeway network lanes. The application
 is deployed at `https://ping.pledge.pfc.zone` and reads public LCD and RPC
 endpoints directly; it does not cache chain state.
 
-The one transaction it signs is a vote, and Keplr signs it: the explorer sends it
-to the lane being viewed and to nothing else. Pledge-1, Pledge-2 and Pledge-3 are
-independent forks that share an account prefix and chain identifier, so a
-signature for one lane is a valid vote on any of them. The review of a vote says
-so, and asks for it to be acknowledged before Keplr is asked to sign.
+The Pledge edition is read-only. Its independent rehearsal lanes share a chain
+ID, so a vote signature could apply to multiple lanes. Keep `sharedChainId`
+enabled until every live and staged lane has a distinct on-chain ID. The
+Phoenix edition still supports voting with Keplr.
 
 ## Local verification
 
@@ -92,3 +91,14 @@ separate pair of dates, may include price changes and exclude protocol fees.
 Missing or mismatched holder and earnings files disable those details.
 Run `node --experimental-strip-types --test scripts/test-liquidity.mjs` for
 the query, fallback, accounting and coverage checks.
+
+## Deployment
+
+Pull requests targeting master and testnet run on hosted runners. Restrict the
+testnet runner group to the trusted deployment workflow and protect the
+testnet branch. Replace the previous web root on rollout or remove any stale
+`test.html` from older copy-based deployments. New production builds omit it.
+
+The avatar proxy allows ten requests per second per immediate peer with a
+burst of 32 and up to 32 active connections across a replica. If the proxy
+sits behind ingress, that peer budget may be shared by multiple visitors.

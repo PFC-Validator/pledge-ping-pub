@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { get } from '@/libs/http';
+import { weeklyPrices } from '@/libs/misc';
 import { coingeckoUrl, useDashboard } from '@/stores';
 import { edition } from '@/libs/edition';
 
@@ -133,7 +134,7 @@ export const useMarket = defineStore('market', {
         const answer = (await get(`${coingeckoUrl}/api/v3/coins/${id}/market_chart?vs_currency=usd&days=7`)) as {
           prices?: [number, number][];
         };
-        this.chart[id] = (answer.prices || []).map(([, price]) => price);
+        this.chart[id] = weeklyPrices(answer.prices);
       } catch (error) {
         this.weeks = this.weeks.filter((x) => x !== id);
       }

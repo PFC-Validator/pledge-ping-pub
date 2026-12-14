@@ -55,6 +55,29 @@ test('directory combines factory and module routes, verifies current CW4 and pag
   assert.equal(statusOf({ ...core, pause_info: { paused: {} } }, []), 'Paused');
 });
 
+test('directory waits for proposal block dates within the five active worker slots', async t => {
+  const addresses = [...'abcdefgh'].map(addr);
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/contracts/creator/')) return Response.json({ contract_addresses: addresses });
+    if (url.includes('/code/3604/')) return Response.json({ contracts: [] });
+    const msg = JSON.parse(atob(decodeURIComponent(url.split('/smart/')[1])));
+    if (msg.dump_state) return Response.json({ data: core });
+    if (msg.info) return Response.json({ data: { info: { contract: 'crates.io:dao-voting-cw4' } } });
+    if (msg.reverse_proposals) return Response.json({ data: { proposals: [entry] } });
+    return Response.json({ data: null });
+  });
+  let active = 0, peak = 0, finished = 0;
+  const missing = await readDirectory('https://example.invalid', new AbortController().signal, async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    finished++;
+  });
+  assert.equal(missing, 0);
+  assert.equal(finished, addresses.length);
+  assert.ok(peak <= 5);
+});
+
 function check(overrides = {}, input = entry) {
   const responses = {
     dump_state: core, proposal: input, config: { dao: row.address }, info: { info: { contract: single } },
