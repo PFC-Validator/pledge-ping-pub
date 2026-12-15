@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useElementSize } from '@vueuse/core';
 import { LINEAGE } from '@/libs/lanes';
 
-// The lineage chart: a shared height axis from the Phoenix fork, one track per lane. The tracks are drawn from
+// The lineage chart: a shared height axis from the Phoenix snapshot, one track per lane. The tracks are drawn from
 // the lanes' live heads, so the gap between them is what the chart shows.
 interface Head {
   name: string;
@@ -37,11 +37,11 @@ const X1 = computed(() => W.value - (W.value < 520 ? 112 : 150));
 const Y = [58, 118, 178];
 const DY = Y[1] - Y[0];
 const number = new Intl.NumberFormat('en-US');
-const fork = LINEAGE.phoenixFork + 1;
+const firstHeight = LINEAGE.phoenixState + 1;
 
-const min = LINEAGE.phoenixFork - 260;
+const min = LINEAGE.phoenixState - 260;
 const max = computed(
-  () => Math.max(props.v1?.height || fork, props.v2?.height || fork, props.v3?.height || 0) + 520,
+  () => Math.max(props.v1?.height || firstHeight, props.v2?.height || firstHeight, props.v3?.height || 0) + 520,
 );
 
 const x = (height: number) => X0 + ((height - min) / (max.value - min)) * (X1.value - X0);
@@ -71,13 +71,17 @@ const first = computed(() => track(props.v1, 0));
 const second = computed(() => track(props.v2, 1));
 const third = computed(() => track(props.v3, 2));
 
-const forkX = computed(() => f(x(fork)));
+const startX = computed(() => f(x(firstHeight)));
 const cutX = computed(() => f(x(LINEAGE.v2Cut)));
 
 // Pledge v2 runs on the v1 line until its cut, then follows its own.
-const secondPath = computed(() =>
-  second.value ? `M${forkX.value} ${Y[0]}H${cutX.value}c10 0 10 ${DY} 22 ${DY}H${f(second.value.x)}` : '',
-);
+const secondPath = computed(() => {
+  if (!second.value) return '';
+  // On a narrow chart the v2 head can be less than a full bend beyond its snapshot.
+  const bend = Math.min(22, Math.max(0, second.value.x - x(LINEAGE.v2Cut)));
+  const mid = f(bend / 2);
+  return `M${startX.value} ${Y[0]}H${cutX.value}c${mid} 0 ${mid} ${DY} ${f(bend)} ${DY}H${f(second.value.x)}`;
+});
 
 // Pledge v3 starts from v2.23 state, so it leaves from v2's head: a dashed line while it has not launched.
 const thirdPath = computed(() => {
@@ -113,7 +117,7 @@ const walletHead = computed(() => heads.value.find((head) => head.version === pr
 
 const label = computed(() => {
   const parts = [
-    `Lineage chart. Pledge v1 and Pledge v2 fork from Phoenix state at height ${number.format(LINEAGE.phoenixFork)}.`,
+    `Testnet history. Pledge v1 uses Phoenix state from block ${number.format(LINEAGE.phoenixState)}. Pledge v2 starts from Pledge v1 state.`,
   ];
   if (drift.value) parts.push(`${drift.value.text}.`);
   parts.push(
@@ -147,14 +151,14 @@ const label = computed(() => {
       {{ tick.label }}
     </text>
 
-    <line class="lin-fork" :x1="forkX" y1="30" :x2="forkX" y2="190" />
-    <text class="lin-forklabel" :x="forkX" y="208">Phoenix fork</text>
-    <circle :cx="forkX" :cy="Y[0]" r="4" fill="hsl(var(--ember))" />
+    <line class="lin-start" :x1="startX" y1="30" :x2="startX" y2="190" />
+    <text class="lin-startlabel" :x="startX" y="208">Pledge v1 start</text>
+    <circle :cx="startX" :cy="Y[0]" r="4" fill="hsl(var(--ember))" />
 
-    <line v-if="first" class="lin-track" style="stroke: hsl(var(--lane-ink-v1))" :x1="forkX" :y1="Y[0]" :x2="f(first.x)" :y2="Y[0]" />
+    <line v-if="first" class="lin-track" style="stroke: hsl(var(--lane-ink-v1))" :x1="startX" :y1="Y[0]" :x2="f(first.x)" :y2="Y[0]" />
     <path v-if="second" class="lin-track" style="stroke: hsl(var(--lane-ink-v2))" :d="secondPath" />
     <circle v-if="second" :cx="cutX" :cy="Y[0]" r="4" fill="hsl(var(--panel))" stroke="hsl(var(--lane-ink-v2))" stroke-width="2">
-      <title>{{ second.name }} leaves this line at height {{ number.format(LINEAGE.v2Cut) }}</title>
+      <title>{{ second.name }} uses a snapshot at height {{ number.format(LINEAGE.v2Cut) }}</title>
     </circle>
 
     <path v-if="thirdPath" style="stroke: hsl(var(--lane-ink-v3))" :class="third ? 'lin-track' : 'lin-pending'" :d="thirdPath" />

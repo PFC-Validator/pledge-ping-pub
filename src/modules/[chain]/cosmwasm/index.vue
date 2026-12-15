@@ -24,10 +24,8 @@ const reading = ref(true);
 const keys = ref<string[]>(['']);
 const page = ref(0);
 const nextKey = computed(() => codes.value?.pagination?.next_key || '');
-// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and is
-// said so.
 const sub = edition.rehearsal
-  ? 'Code stored on the lane. Permissions and contract state are carried from the fork.'
+  ? 'This testnet started with contract permissions and state from its initial snapshot.'
   : 'Open a code ID to see its uploader, download the Wasm file or find contracts using it.';
 
 let run = 0;

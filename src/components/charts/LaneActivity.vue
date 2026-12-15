@@ -13,10 +13,13 @@ onUnmounted(() => clearInterval(timer));
   <section class="panel lane-health">
     <div class="panel-h">
       <h2>Block production</h2>
-      <span class="meta">Last 90 seconds · one mark per block</span>
+      <button type="button" class="btn" :aria-busy="lanes.refreshing" @click="lanes.refresh()">
+        {{ lanes.refreshing ? 'Checking…' : 'Refresh' }}
+      </button>
     </div>
-    <div class="lane-grid labels" aria-hidden="true">
-      <span>Lane</span>
+    <div class="window-note">Last 90 seconds · One mark per block</div>
+    <div v-if="lanes.liveCount" class="lane-grid labels" aria-hidden="true">
+      <span>Testnet</span>
       <span>Latest block</span>
       <div class="time-scale"><span>90s ago</span><span>60s</span><span>30s</span><span>Now</span></div>
       <span>Mean interval</span>

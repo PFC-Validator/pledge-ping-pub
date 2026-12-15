@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { themeChange } from 'theme-change';
 import { onMounted, onUnmounted, ref } from 'vue';
-import TxDialog from './components/TxDialog.vue';
 import { useBaseStore } from '@/stores';
 
 const REFRESH_INTERVAL = Number(import.meta.env.VITE_REFRESH_INTERVAL) || 6000;
@@ -51,6 +50,5 @@ onUnmounted(() => {
 <template>
   <div>
     <RouterView />
-    <TxDialog />
   </div>
 </template>

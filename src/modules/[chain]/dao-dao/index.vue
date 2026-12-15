@@ -124,7 +124,7 @@ const visible = computed(() => {
           {{ blockchain.awaitingLaunch ? 'Launch pending. The directory will be available when this lane starts serving contract data.' : 'Directory unavailable. The chain did not return the DAO contracts.' }}
         </div>
         <div v-else-if="!busy && (missing || incomplete || !head)" class="panel-b" role="status">
-          <template v-if="edition.rehearsal">Proposal dates before the fork may be unavailable. Only verified dates count toward recent activity.</template>
+          <template v-if="edition.rehearsal">Dates may be missing for proposals that predate this testnet. Only verified dates count toward recent activity.</template>
           <template v-else>Some chain data is unavailable. Counts may be incomplete.</template>
           <button class="btn btn-sm" :disabled="signing" @click="reload++">Retry</button>
         </div>
