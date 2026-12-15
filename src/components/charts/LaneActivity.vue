@@ -19,7 +19,7 @@ onUnmounted(() => clearInterval(timer));
     </div>
     <div class="window-note">Last 90 seconds · One mark per block</div>
     <div v-if="lanes.liveCount" class="lane-grid labels" aria-hidden="true">
-      <span>Lane</span>
+      <span>Testnet</span>
       <span>Latest block</span>
       <div class="time-scale"><span>90s ago</span><span>60s</span><span>30s</span><span>Now</span></div>
       <span>Mean interval</span>

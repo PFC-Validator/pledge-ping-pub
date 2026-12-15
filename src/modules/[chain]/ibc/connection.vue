@@ -18,10 +18,8 @@ const route = useRoute();
 const detail = computed(() => !!route.params.connection_id);
 
 // The two lists the lane keeps of its IBC traffic: its connections, and the channels that run over them.
-// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and
-// said so.
 const sub = edition.rehearsal
-  ? 'Connections and channels are part of the state each lane carried forward from the fork.'
+  ? 'This testnet’s initial snapshot included IBC connections and channels.'
   : 'Connections and channels as the chain keeps them, and what has passed over each.';
 type View = 'connections' | 'channels';
 const view = ref<View>('connections');

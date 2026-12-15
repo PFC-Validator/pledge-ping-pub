@@ -35,7 +35,7 @@ export const LANES: Lane[] = [
     tag: 'Core upgrade',
     rehearsal: 'The upgrade candidate',
     role:
-      'The upgrade candidate. The verified v1 cut on an independent seven-validator fork, ready for the v2.23 core upgrade rehearsal.',
+      'Seven validators run this testnet using a verified Pledge v1 snapshot to test the v2.23 core upgrade.',
     consensus: 'Ed25519',
     tint: 'v2',
   },
@@ -94,10 +94,9 @@ export function laneName(lane: Lane): string {
 
 const number = new Intl.NumberFormat('en-US');
 
-// Where the lanes part. Pledge's first block is one after the last Phoenix height, and Pledge v2 leaves the
-// v1 line at its own first height.
+// Pledge v1 starts one block after the Phoenix snapshot. v2Cut is the snapshot height used to initialize v2.
 export const LINEAGE = {
-  phoenixFork: 24074915,
+  phoenixState: 24074915,
   v2Cut: 24076318,
 };
 

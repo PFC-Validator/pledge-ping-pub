@@ -67,13 +67,13 @@ const links = [
   ['Liquid staking', 'How xLUNA works, and what is still open', 'https://join.pledge.pfc.zone/liquid-staking/'],
   ['Network manifest', 'Image digests, endpoints and checksums', 'https://join.pledge.pfc.zone/network.json'],
   ['Chain source', 'Pledge branches v2.22.1, v2.23 and v3', 'https://github.com/PFC-Validator/pledge'],
-  ['Explorer source', 'This explorer, as a Pledgeway fork of ping.pub', 'https://github.com/PFC-Validator/pledge-ping-pub'],
+  ['Explorer source', 'Pledgeway’s version of ping.pub', 'https://github.com/PFC-Validator/pledge-ping-pub'],
 ];
 
 const comparison = computed(() => [
   ['Chain ID', chainId.value || '—'],
-  ['Phoenix fork', number.format(LINEAGE.phoenixFork)],
-  ['v2 fork', number.format(LINEAGE.v2Cut)],
+  ['Phoenix state', number.format(LINEAGE.phoenixState)],
+  ['v2 snapshot', number.format(LINEAGE.v2Cut)],
   ['Height gap', gap.value === null ? '—' : number.format(Math.abs(gap.value)) + ' blocks'],
   ['Timestamp gap', timeGap.value],
 ]);
@@ -97,11 +97,14 @@ async function check() {
   <div class="overview">
     <div class="pagehead">
       <div class="pagehead-main">
-        <div class="lineage-label">Phoenix lineage <span></span> Network overview</div>
-        <h1 class="display">Pledge Explorer</h1>
-        <p class="sub">
-          Pledgeway forked from Terra’s Phoenix network at block {{ number.format(LINEAGE.phoenixFork) }}.
-        </p>
+        <div class="testnet-title">
+          <img src="/luna.svg" width="80" height="80" alt="" />
+          <div>
+            <div class="lineage-label">Terra Phoenix <span></span> Testnets</div>
+            <h1 class="display">Pledge Explorer</h1>
+          </div>
+        </div>
+        <p class="sub">Compare block production across the three Pledge test networks.</p>
         <p v-if="keplrStore.heldName" class="sub keplr-line">
           <span class="keplr-dot" :style="held ? ink(heldVersion) : undefined"></span>
           <span
@@ -133,7 +136,7 @@ async function check() {
     <div class="cols cols-split">
       <section class="panel">
         <div class="panel-h">
-          <h2><Icon icon="mdi:source-branch" class="text-base dim" />Phoenix lineage</h2>
+          <h2><Icon icon="mdi:source-branch" class="text-base dim" />Testnet history</h2>
           <span class="meta">Block height</span>
         </div>
         <div v-if="lanes.liveCount" class="panel-b lineage-scroll">
@@ -153,11 +156,11 @@ async function check() {
             <circle cx="190" cy="45" r="10" fill="hsl(var(--panel))" stroke="currentColor" />
             <circle cx="190" cy="45" r="5" fill="hsl(var(--warn))" />
           </svg>
-          <h3>{{ lanes.lanes.some(item => item.reading?.failed && !item.staged) ? 'No current block heights' : 'Reading the lanes…' }}</h3>
+          <h3>{{ lanes.lanes.some(item => item.reading?.failed && !item.staged) ? 'No current block heights' : 'Reading the testnets…' }}</h3>
           <p>The chart appears when a node answers. The explorer retries automatically.</p>
         </div>
         <div v-if="lanes.liveCount" class="panel-f">
-          <span>Each filled dot marks a latest block. A dashed branch marks a planned fork.</span>
+          <span>Pledge v1 started with Phoenix state from block {{ number.format(LINEAGE.phoenixState) }}. A filled dot marks the latest block on each testnet. A dashed line marks a planned testnet.</span>
         </div>
       </section>
 
@@ -172,16 +175,16 @@ async function check() {
           </template>
         </dl>
         <p class="note px-4">
-          {{ gap === null ? 'Both lanes must answer before their heights and times can be compared.' : 'The lanes produce blocks independently. The time gap compares their latest blocks.' }}
+          {{ gap === null ? 'Both testnets must answer before their heights and times can be compared.' : 'The testnets produce blocks independently. The time gap compares their latest blocks.' }}
         </p>
       </section>
     </div>
 
     <section class="panel mt-3">
       <div class="panel-h">
-        <h2><Icon icon="mdi:tune-variant" class="text-base dim" />Lane details</h2>
+        <h2><Icon icon="mdi:tune-variant" class="text-base dim" />Testnet details</h2>
       </div>
-      <div class="tscroll" tabindex="0" role="region" aria-label="Compare lane details">
+      <div class="tscroll" tabindex="0" role="region" aria-label="Compare testnet details">
         <table class="cmp">
           <thead>
             <tr>
@@ -236,7 +239,7 @@ async function check() {
               <th scope="row">Access</th>
               <td v-for="item in lanes.lanes" :key="item.chainName">
                 <div class="actions">
-                  <RouterLink class="btn" :to="'/' + item.chainName">Open lane</RouterLink>
+                  <RouterLink class="btn" :to="'/' + item.chainName">Open testnet</RouterLink>
                   <button v-if="item.live && heldVersion !== item.version" type="button" class="btn" @click="open(item, true)">
                     <Icon icon="mdi:wallet-outline" class="text-base" />Connect Keplr
                   </button>
