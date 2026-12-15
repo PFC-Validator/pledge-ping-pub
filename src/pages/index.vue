@@ -64,7 +64,7 @@ const links = [
   ['Join a network', 'Node setup, genesis, peers and snapshots', 'https://join.pledge.pfc.zone/'],
   ['Pledge Wallet', 'Sign and export a Pledge-3 test transaction offline', 'https://wallet.pledge.pfc.zone/'],
   ['Pledge Streamer', 'Run a block reader, generate signals and archive history', 'https://streamer.pledge.pfc.zone/'],
-  ['Liquid staking', 'How xLUNA works, and what is still open', 'https://join.pledge.pfc.zone/liquid-staking/'],
+  ['xLUNA guide', 'How native liquid staking works on Pledge v2', 'https://join.pledge.pfc.zone/liquid-staking/'],
   ['Network manifest', 'Image digests, endpoints and checksums', 'https://join.pledge.pfc.zone/network.json'],
   ['Chain source', 'Pledge branches v2.22.1, v2.23 and v3', 'https://github.com/PFC-Validator/pledge'],
   ['Explorer source', 'Pledgeway’s version of ping.pub', 'https://github.com/PFC-Validator/pledge-ping-pub'],
@@ -241,6 +241,7 @@ async function check() {
               <td v-for="item in lanes.lanes" :key="item.chainName">
                 <div class="actions">
                   <RouterLink class="btn" :to="'/' + item.chainName">Open testnet</RouterLink>
+                  <RouterLink v-if="item.chain?.features?.includes('liquid-staking')" class="btn" :to="'/' + item.chainName + '/liquid-staking'">Liquid staking</RouterLink>
                   <button v-if="item.live && heldVersion !== item.version" type="button" class="btn" @click="open(item, true)">
                     <Icon icon="mdi:wallet-outline" class="text-base" />Connect Keplr
                   </button>
