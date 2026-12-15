@@ -1,14 +1,5 @@
-// @ping-pub/widget bundles its own Tailwind + daisyUI build and injects it into
-// the document at runtime. That stylesheet re-declares [data-theme=light] and
-// [data-theme=dark], and because it lands after the app's stylesheet it wins on
-// equal specificity - so a project that customises `daisyui.themes` silently
-// gets the widget's values back in the browser.
-//
-// This duplicates each daisyUI theme rule with an `html` prefix, raising it from
-// specificity (0,1,0) to (0,1,1) so the app's own theme wins. Values are copied
-// verbatim, so there is no visual change wherever the two already agree. The
-// original rule is kept, which preserves daisyUI's element-level theming
-// (`<div data-theme="...">`).
+// Match the specificity of html[data-theme] in src/styles/tokens.css for the
+// document theme. Keep the original rules for themes on individual elements.
 const raiseThemeSpecificity = () => ({
   postcssPlugin: 'raise-theme-specificity',
   OnceExit(root) {

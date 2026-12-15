@@ -10,7 +10,6 @@ export * from './useStakingStore';
 export * from './useDistributionStore';
 export * from './useParamsStore';
 export * from './useWalletStore';
-export * from './useTxDialog';
 export * from './useStorageStore';
 export * from './useLanes';
 export * from './useKeplr';
