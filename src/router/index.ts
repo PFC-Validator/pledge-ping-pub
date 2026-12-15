@@ -1,14 +1,12 @@
 import { useBlockchain, useDashboard } from '@/stores';
 import { createRouter, createWebHistory } from 'vue-router';
-// @ts-ignore
-import { setupLayouts } from 'virtual:generated-layouts';
-// @ts-ignore
+import DefaultLayout from '@/layouts/components/DefaultLayout.vue';
 import routes from '~pages';
 import { edition } from '@/libs/edition';
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  routes: [...setupLayouts(routes)],
+  routes: [{ path: '/', component: DefaultLayout, children: routes }],
 });
 
 //update current blockchain

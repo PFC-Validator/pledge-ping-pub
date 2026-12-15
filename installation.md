@@ -101,10 +101,5 @@ Full list: https://daisyui.com/docs/colors/
 
 Tailwind reads the config at startup, so restart the dev server after editing.
 
-Two caveats:
-
-- A component that hardcodes a colour (`text-gray-400`, `bg-green-500`, ...) will
-  not follow the theme. Those are gradually being moved onto tokens.
-- `@ping-pub/widget` injects its own daisyUI build at runtime, which would
-  otherwise override these values. `postcss.config.js` re-emits the theme at a
-  higher specificity so the app's config wins - keep that plugin if you fork.
+Use theme tokens for colours that change between light and dark mode.
+Classes such as `text-gray-400` and `bg-green-500` stay the same in both.
