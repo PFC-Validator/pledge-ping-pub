@@ -33,19 +33,19 @@ const swatch = (tint: string) => ({ '--sw': `hsl(var(--lane-${tint}))` });
     :class="{ 'laneplate--all': !lane }"
     aria-haspopup="dialog"
     :aria-expanded="open"
-    title="Switch lane"
+    title="Switch testnet"
     @click="toggle"
   >
     <template v-if="lane">Pledge {{ lane.version }}<span>· {{ lane.tag }}</span></template>
-    <template v-else-if="home">All lanes</template>
-    <template v-else>{{ blockchain.current?.prettyName || blockchain.chainName || 'All lanes' }}</template>
+    <template v-else-if="home">Testnets</template>
+    <template v-else>{{ blockchain.current?.prettyName || blockchain.chainName || 'Testnets' }}</template>
     <Icon icon="mdi:chevron-down" class="text-base" />
   </button>
 
   <div v-if="open" ref="panel" class="pop" :style="place">
     <div class="pop-h">
-      <div class="pop-title">Lanes</div>
-      <div class="pop-sub">Three rehearsals of one chain, each read from its own node.</div>
+      <div class="pop-title">Terra Phoenix testnets</div>
+      <div class="pop-sub">Each Pledge testnet has its own nodes. All three share a chain ID.</div>
     </div>
     <div class="pop-list">
       <RouterLink
@@ -69,7 +69,7 @@ const swatch = (tint: string) => ({ '--sw': `hsl(var(--lane-${tint}))` });
     <div class="pop-list pop-list--div">
       <RouterLink class="pop-row" to="/" :aria-current="lane ? undefined : 'true'" @click="close">
         <Icon icon="mdi:sitemap-outline" class="text-base dim" />
-        <span>All lanes</span>
+        <span>All testnets</span>
       </RouterLink>
     </div>
   </div>

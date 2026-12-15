@@ -17,10 +17,8 @@ const format = useFormatter();
 const reading = ref(true);
 // The whole of the staking token in existence, in base units.
 const supply = ref('');
-// What the lanes carried from the fork is said as such. A chain that is no rehearsal keeps its own state, and
-// said so.
 const sub = edition.rehearsal
-  ? 'Module parameters as this lane carries them. Governance sets them, so lanes can differ after a fork.'
+  ? 'Governance sets module parameters independently on each testnet.'
   : 'Module parameters as this chain carries them. Governance sets them.';
 
 // Everything the page shows is read for one lane: the module parameters, what the node says about itself, and

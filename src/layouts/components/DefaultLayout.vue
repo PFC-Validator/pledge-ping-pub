@@ -125,7 +125,7 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ journal: edition.lineage }">
     <a class="skip" href="#main">Skip to content</a>
 
     <header class="topbar">
@@ -162,7 +162,7 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
       </div>
     </header>
 
-    <LaneRail />
+    <LaneRail v-if="!home || !edition.lineage" />
 
     <ModuleTabs v-if="!home && blockchain.current" :chain="blockchain.chainName" />
 

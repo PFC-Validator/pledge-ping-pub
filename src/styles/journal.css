@@ -1,0 +1,130 @@
+/* Pledge's network overview and shared reading surfaces. Keep the lane
+   tint on detail pages, and use the guide palette for the comparison. */
+.journal {
+  --r: 3px;
+  --topbar-h: 62px;
+  --mark: #ff9066;
+  --gutter: clamp(16px, 4vw, 68px);
+  --maxw: 1460px;
+}
+html:not([data-lane]) .journal {
+  --water: 181 50% 9%;
+  --panel: 179 42% 12%;
+  --line: 174 20% 27%;
+  --line-strong: 171 21% 43%;
+  --text-2: 160 19% 80%;
+  --text-3: 168 17% 71%;
+  --shell: 180 58% 11%;
+  --shell-line: 173 19% 33%;
+  --shell-btn: 178 34% 17%;
+  --shell-btn-line: 171 21% 43%;
+  --ctl: 178 29% 18%;
+  --ctl-border: 175 23% 40%;
+  --ctl-hover: 177 28% 24%;
+}
+html[data-theme="light"] .journal { --mark: #ae3a1b }
+html[data-theme="light"]:not([data-lane]) .journal {
+  --water: 47 39% 95%;
+  --panel: 48 60% 98%;
+  --text: 181 57% 13%;
+  --text-2: 176 26% 27%;
+  --text-3: 174 19% 33%;
+  --line: 160 10% 75%;
+  --line-strong: 175 20% 49%;
+  --ctl: 145 15% 92%;
+  --ctl-hover: 146 17% 86%;
+  --ctl-border: 164 14% 64%;
+  --lane-ink-v3: 20 75% 35%;
+}
+.journal .page { background:hsl(var(--water)) }
+.journal { background:hsl(var(--water)); color:hsl(var(--text)) }
+.journal .pagehead h1 { font:600 clamp(27px,2.6vw,38px)/1.15 var(--serif); letter-spacing:-.03em }
+.journal .pagehead .sub { font-size:15px; margin-top:10px }
+.journal .pagehead { margin-block:8px 22px }
+.journal .panel { border-radius:var(--r); border-top:2px solid hsl(var(--line-strong)) }
+.journal .panel-h { padding:12px 16px; border-bottom:1px solid hsl(var(--line)) }
+.journal .panel-h h2 { font-size:16px }
+.journal .overview .panel-h h2 { font:600 25px/1.2 var(--serif); letter-spacing:-.02em }
+.journal .overview .panel-h h2 svg { display:none }
+.journal .overview .panel { border-inline:0; border-radius:0; border-top-color:hsl(var(--text)) }
+.journal .overview .pagehead { align-items:center; padding-block:12px 18px; gap:24px }
+.journal .testnet-title { display:flex; align-items:center; gap:clamp(12px,1.5vw,24px) }
+.journal .testnet-title img { width:clamp(48px,7.2vw,98px); height:auto; flex:none }
+.journal .overview h1 { font-size:clamp(30px, min(9.4vw, 38px + 1.8vw),66px); letter-spacing:-.035em }
+.journal .lineage-label {
+  color:var(--mark); font-size:12px; font-weight:700; letter-spacing:.1em;
+  text-transform:uppercase; display:flex; gap:12px; align-items:center; margin-bottom:6px;
+}
+.lineage-label span { width:30px; height:1px; background:currentColor }
+.lookup {
+  display:flex; align-items:center; gap:12px; padding:17px;
+  font-size:16px; font-weight:500; text-align:left; border-radius:4px;
+  background:hsl(var(--panel)); border:1px solid hsl(var(--line-strong)); width:min(410px,100%);
+}
+.lookup:hover { border-color:hsl(var(--link)); color:hsl(var(--link)) }
+.lookup .keycap { margin-left:auto; flex:none }
+@media(max-width:440px) { .lookup .keycap { display:none } }
+.journal .overview .cols,.journal .overview .panel.mt-3,.journal .resources { margin-top:26px }
+.journal .overview .cols { gap:24px }
+.journal .lane-health .btn { min-height:40px }
+.journal .lane-health .panel-h { border-bottom:0; padding-bottom:0 }
+.window-note { color:hsl(var(--text-2)); padding:4px 16px 14px; border-bottom:1px solid hsl(var(--line)); font-size:14px }
+.journal .lane-row { padding-block:17px }
+.journal .lane-row .name { font:600 23px/1.2 var(--serif); letter-spacing:-.025em }
+.journal .lane-row .name:hover { text-decoration:underline }
+.journal .lane-row .caption { font-size:14px; margin-top:4px }
+.journal .lane-row .inactive { display:flex; gap:10px; align-items:center; font-size:14px }
+.journal .lane-row .inactive::before { content:""; width:8px; height:8px; border:1px solid currentColor; border-radius:50% }
+.journal .lane-row .inactive.t-danger { color:hsl(var(--danger-text)) }
+.journal .inactive.t-danger::before { background:currentColor }
+.no-heads { text-align:center; padding:28px 20px 32px; color:hsl(var(--text-2)); font-size:14px }
+.no-heads svg { width:min(360px,95%); margin:0 auto 18px; color:hsl(var(--link)) }
+.no-heads h3 { font:600 22px/1.4 var(--serif); color:hsl(var(--text)); margin-bottom:6px }
+.journal .overview .cmp :is(td,th) { padding:12px 16px }
+.journal .overview .cmp thead th { font-size:16px }
+.journal .overview .cmp th:first-child { position:sticky; left:0; background:hsl(var(--panel)); z-index:1; border-right:1px solid hsl(var(--line)) }
+.journal .overview .cmp td { font-size:14px }
+.journal .overview .resources ul { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.journal .overview .resources li { min-width:0; border-top:1px solid var(--hairline) }
+.journal .resources .li-sub { white-space:normal; overflow-wrap:anywhere }
+.journal :focus-visible,.search-modal :focus-visible { outline:2px solid hsl(var(--focus)); outline-offset:2px }
+.search-modal { position:fixed; margin:9vh auto auto; width:min(620px,94%); max-height:83dvh; padding:0; background:transparent; border:0; color:hsl(var(--text)) }
+.search-modal::backdrop { background:var(--scrim) }
+.search-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px; flex-wrap:wrap }
+.search-heading select { background:hsl(var(--ctl)); color:hsl(var(--ctl-text)); padding:8px; margin-left:6px; border:1px solid hsl(var(--ctl-border)); border-radius:var(--r-sm); max-width:100% }
+.search-modal .dialog-input { padding-block:8px 16px }
+.search-modal .dialog-input input { padding:8px 4px }
+/* The header always uses dark-mode status colors. This dialog follows the page. */
+.search-modal [role="alert"] { color:hsl(var(--text)); font-weight:650; font-size:14px }
+.search-modal [role="alert"]::before { content:""; display:inline-block; width:9px; height:9px; background:var(--mark,hsl(var(--danger))); border-radius:50%; margin-right:8px }
+@media (max-width:1400px) {
+  .journal .topbar-in { padding-inline:18px; gap:12px }
+  .journal .topnav a { padding-inline:6px }
+}
+@media (max-width:1020px) {
+  .journal .overview .pagehead { gap:16px; padding:6px 0 }
+  .lookup { width:100%; min-height:48px; padding:12px; font-size:15px }
+}
+@media (max-width:640px) {
+  .journal { --gutter:14px; --topbar-h:56px }
+  .journal .topbar-in { padding-inline:12px; gap:8px }
+  .journal .overview .resources ul { grid-template-columns:minmax(0,1fr) }
+  .journal .overview .panel-h h2 { font-size:22px }
+  .journal .overview .panel-h { padding:12px }
+  .journal .lineage-label { font-size:10px; gap:8px; margin-bottom:3px }
+  .journal .lane-row .name { font-size:20px }
+  .journal .lane-row .caption,.journal .lane-row .inactive { font-size:13px }
+  .journal .overview .cmp :is(td,th) { padding:10px }
+  .journal .overview .cmp th:first-child { white-space:normal; min-width:84px }
+  .window-note { padding:0 12px 12px; font-size:13px }
+  .search-heading label { display:grid; gap:12px; width:100% }
+  .search-heading select { margin:0 }
+  .search-heading button { position:absolute; right:14px; top:6px }
+}
+@media (max-width:380px) {
+  .journal .topbar-in .brand .name { display:none }
+  .journal .topbar-in { gap:5px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .search-modal .dialog,.journal .lanetab .h.is-new { animation:none }
+}
