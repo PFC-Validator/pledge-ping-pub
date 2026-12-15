@@ -75,9 +75,13 @@ const startX = computed(() => f(x(firstHeight)));
 const cutX = computed(() => f(x(LINEAGE.v2Cut)));
 
 // Pledge v2 runs on the v1 line until its cut, then follows its own.
-const secondPath = computed(() =>
-  second.value ? `M${startX.value} ${Y[0]}H${cutX.value}c10 0 10 ${DY} 22 ${DY}H${f(second.value.x)}` : '',
-);
+const secondPath = computed(() => {
+  if (!second.value) return '';
+  // On a narrow chart the v2 head can be less than a full bend beyond its snapshot.
+  const bend = Math.min(22, Math.max(0, second.value.x - x(LINEAGE.v2Cut)));
+  const mid = f(bend / 2);
+  return `M${startX.value} ${Y[0]}H${cutX.value}c${mid} 0 ${mid} ${DY} ${f(bend)} ${DY}H${f(second.value.x)}`;
+});
 
 // Pledge v3 starts from v2.23 state, so it leaves from v2's head: a dashed line while it has not launched.
 const thirdPath = computed(() => {

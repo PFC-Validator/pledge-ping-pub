@@ -35,7 +35,7 @@ export const LANES: Lane[] = [
     tag: 'Core upgrade',
     rehearsal: 'The upgrade candidate',
     role:
-      'Seven validators run this testnet using a verified Pledge v1 snapshot to test the v2.23 core upgrade.',
+      'Seven validators run this testnet. Pledge v2 upgraded from v2.22.1 to v2.23-rc5.',
     consensus: 'Ed25519',
     tint: 'v2',
   },
@@ -97,7 +97,8 @@ const number = new Intl.NumberFormat('en-US');
 // Pledge v1 starts one block after the Phoenix snapshot. v2Cut is the snapshot height used to initialize v2.
 export const LINEAGE = {
   phoenixState: 24074915,
-  v2Cut: 24076318,
+  v2Cut: 24172684,
+  v2Upgrade: 24184540,
 };
 
 // A span of time in the largest two units that matter: "21 h 26 m".

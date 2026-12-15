@@ -74,6 +74,7 @@ const comparison = computed(() => [
   ['Chain ID', chainId.value || '—'],
   ['Phoenix state', number.format(LINEAGE.phoenixState)],
   ['v2 snapshot', number.format(LINEAGE.v2Cut)],
+  ['v2.23-rc5 upgrade', number.format(LINEAGE.v2Upgrade)],
   ['Height gap', gap.value === null ? '—' : number.format(Math.abs(gap.value)) + ' blocks'],
   ['Timestamp gap', timeGap.value],
 ]);
