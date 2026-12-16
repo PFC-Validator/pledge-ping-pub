@@ -2,22 +2,31 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { bridge, loadLiquidity, samples, snapshotRoot, type Liquidity, type WindowKey } from '@/libs/liquidity';
 import { usd, pct, signed, tone, day } from '@/libs/liquidityFormat';
+import { useRoute, useRouter } from 'vue-router';
+import ChainLiquidity from './ChainLiquidity.vue';
 import LiquidityPools from './LiquidityPools.vue';
 import LiquidityWallets from './LiquidityWallets.vue';
 
 const props = defineProps<{ reload: number }>();
+const route = useRoute();
+const router = useRouter();
+const native = computed(() => route.query.source === 'chain');
+function selectSource(source?: 'chain') {
+  void router.replace({ query: { ...route.query, source } });
+}
 const data = shallowRef<Liquidity>();
 const windowKey = ref<WindowKey>('d30');
 const busy = ref(false);
 const failed = ref(false);
 const retry = ref(0);
 watch(
-  [() => props.reload, retry],
+  [() => props.reload, retry, native],
   async (_, __, cleanup) => {
+    failed.value = false;
+    busy.value = !native.value;
+    if (native.value) return;
     const controller = new AbortController();
     cleanup(() => controller.abort());
-    busy.value = true;
-    failed.value = false;
     try {
       const result = await loadLiquidity(controller.signal);
       if (!controller.signal.aborted) data.value = result;
@@ -102,24 +111,36 @@ function relative(a: number, b: number) {
 
 <template>
   <section class="liquidity" aria-label="TLA liquidity" :aria-busy="busy">
+    <div class="line controls">
+      <div class="seg" role="group" aria-label="Liquidity source">
+        <button :aria-pressed="!native" @click="selectSource()">Published history</button>
+        <button :aria-pressed="native" @click="selectSource('chain')">On-chain pools</button>
+      </div>
+      <div class="seg" role="group" aria-label="Pool comparison period">
+        <button :aria-pressed="windowKey === 'd30'" @click="windowKey = 'd30'">30 days</button>
+        <button :aria-pressed="windowKey === 'd90'" @click="windowKey = 'd90'">90 days</button>
+      </div>
+    </div>
+    <ChainLiquidity v-if="native" :reload="reload" :period="windowKey" />
     <p v-if="busy && !data" role="status">Reading pool and wallet snapshots…</p>
     <p v-if="failed" role="alert" class="warning">
       {{ data ? 'Refresh failed. Showing the previous snapshot.' : 'The liquidity snapshots are unavailable.' }}
       <button class="btn btn-sm" @click="retry++">Retry</button>
     </p>
-    <template v-if="data && r && old && now">
+    <template v-if="!native && data && r && old && now">
       <div class="line period">
         <div>
           <strong>{{ day(old.d, old.d.slice(0, 4) !== now.d.slice(0, 4)) }} – {{ day(now.d, true) }}</strong>
-          <span class="muted"> · {{ busy ? 'Refreshing…' : data.source }}</span>
+          <span class="muted">
+            ·
+            {{
+              busy ? 'Refreshing…' : data.source === 'Phoenix GraphQL' ? 'TLA via Phoenix GraphQL' : data.source
+            }}</span
+          >
           <button v-if="data.gaps.length || r.repaired_pool_days" class="data-notes" @click="viewNotes">
             Data notes
           </button>
           <span v-if="stale" class="warning"> · Older snapshot</span>
-        </div>
-        <div class="seg" role="group" aria-label="Pool comparison period">
-          <button :aria-pressed="windowKey === 'd30'" @click="windowKey = 'd30'">30 days</button>
-          <button :aria-pressed="windowKey === 'd90'" @click="windowKey = 'd90'">90 days</button>
         </div>
       </div>
       <div class="overview">
@@ -295,6 +316,9 @@ function relative(a: number, b: number) {
 }
 .warning {
   color: hsl(var(--warn-text));
+}
+.controls {
+  padding-bottom: 10px;
 }
 .period {
   padding: 10px 0;

@@ -200,20 +200,33 @@ export function liquidityData(
   };
 }
 
+async function request(signal: AbortSignal, url: string, data?: string) {
+  const response = await fetch(url, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(data ? 4500 : 10000)]),
+    ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: data } : {}),
+  });
+  if (!response.ok) throw new Error('Liquidity service unavailable');
+  return response.json();
+}
+
+const graphql = 'https://graphql.phoenix.pfc.zone/graphql';
+
+export async function loadChainReport(signal: AbortSignal) {
+  const response = await request(
+    signal,
+    graphql,
+    JSON.stringify({ query: 'query ChainLiquidity { tlaLiquidityShadow tlaLiquidity { current } }' })
+  );
+  return response.data;
+}
+
 export async function loadLiquidity(signal: AbortSignal) {
-  async function request(url: string, data?: string) {
-    const response = await fetch(url, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(data ? 4500 : 10000)]),
-      ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: data } : {}),
-    });
-    if (!response.ok) throw new Error('Liquidity service unavailable');
-    return response.json();
-  }
   try {
     const response = await request(
-      'https://graphql.phoenix.pfc.zone/graphql',
+      signal,
+      graphql,
       JSON.stringify({ query: 'query Liquidity { tlaLiquidity { thenNow current earning coverage gaps asOf } }' })
     );
     const { thenNow, current, earning, coverage, gaps, asOf } = response.data.tlaLiquidity;
@@ -226,13 +239,14 @@ export async function loadLiquidity(signal: AbortSignal) {
     signal.throwIfAborted();
     // A rolling backend upgrade can leave the field unavailable. Never combine sources.
     const [report, current, earning] = await Promise.all(
-      ['then-now', 'current', 'earning'].map((name) => request(snapshotRoot + name + '.json').catch(() => undefined))
+      ['then-now', 'current', 'earning'].map((name) =>
+        request(signal, snapshotRoot + name + '.json').catch(() => undefined)
+      )
     );
     signal.throwIfAborted();
     const result = liquidityData(report, current, earning, 'TLA snapshots');
     const status = result.current?.counts;
-    if (status?.failed)
-      result.gaps.push('Failed requests during the holder snapshot · ' + status.failed);
+    if (status?.failed) result.gaps.push('Failed requests during the holder snapshot · ' + status.failed);
     if (status?.limit_reached) result.gaps.push('The holder snapshot reached the provider’s request limit.');
     return result;
   }
