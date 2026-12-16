@@ -3,38 +3,82 @@
 .journal {
   --r: 3px;
   --topbar-h: 62px;
-  --mark: #ff9066;
+  --mark: #c999ff;
   --gutter: clamp(16px, 4vw, 68px);
   --maxw: 1460px;
 }
-html:not([data-lane]) .journal {
-  --water: 181 50% 9%;
-  --panel: 179 42% 12%;
-  --line: 174 20% 27%;
-  --line-strong: 171 21% 43%;
-  --text-2: 160 19% 80%;
-  --text-3: 168 17% 71%;
-  --shell: 180 58% 11%;
-  --shell-line: 173 19% 33%;
-  --shell-btn: 178 34% 17%;
-  --shell-btn-line: 171 21% 43%;
-  --ctl: 178 29% 18%;
-  --ctl-border: 175 23% 40%;
-  --ctl-hover: 177 28% 24%;
+/* Pledgeway guide colors. Keep Terra's separate edition and the lane-specific
+   tints in tokens.css. Accent backgrounds always carry dark text. */
+html[data-edition="pledge"] {
+  --sea: 188 100% 64%;
+  --sea-hover: 186 100% 82%;
+  --accent-fill: var(--sea);
+  --accent-hover: var(--sea-hover);
+  --on-accent: 225 51% 7%;
+  --lane-v1: var(--sea);
+  --lane-v2: 268 100% 80%;
+  --shell-text: 222 100% 97%;
+  --shell-text-2: 219 47% 87%;
+  --shell-text-3: 220 34% 79%;
+  --shell-text-4: 221 33% 75%;
 }
-html[data-theme="light"] .journal { --mark: #ae3a1b }
-html[data-theme="light"]:not([data-lane]) .journal {
-  --water: 47 39% 95%;
-  --panel: 48 60% 98%;
-  --text: 181 57% 13%;
-  --text-2: 176 26% 27%;
-  --text-3: 174 19% 33%;
-  --line: 160 10% 75%;
-  --line-strong: 175 20% 49%;
-  --ctl: 145 15% 92%;
-  --ctl-hover: 146 17% 86%;
-  --ctl-border: 164 14% 64%;
+html[data-edition="pledge"]:not([data-theme="light"]) {
+  --link: var(--sea);
+  --accent-line: var(--sea);
+  --accent-edge: var(--sea);
+  --caret: var(--sea);
+  --focus: var(--lane-v2);
+  --relay-node: var(--sea);
+  --text: var(--shell-text);
+  --text-2: var(--shell-text-2);
+  --text-3: var(--shell-text-4);
+}
+html[data-edition="pledge"]:not([data-lane="v2"],[data-lane="v3"]) {
+  --shell: 221 47% 13%;
+  --shell-line: 220 30% 29%;
+  --shell-div: 220 26% 40%;
+  --shell-raise: 221 46% 18%;
+  --shell-raise-2: 220 46% 20%;
+  --shell-btn: 220 46% 20%;
+  --shell-btn-hover: 220 43% 29%;
+  --shell-btn-line: 219 29% 50%;
+}
+html[data-edition="pledge"]:not([data-theme="light"],[data-lane="v2"],[data-lane="v3"]) {
+  --water: 224 51% 7%;
+  --tabs-water: var(--water);
+  --panel: var(--shell);
+  --well: 221 48% 10%;
+  --raise: var(--shell-raise);
+  --line: 219 30% 28%;
+  --line-strong: var(--shell-div);
+  --ctl: var(--shell-btn);
+  --ctl-border: var(--shell-btn-line);
+  --ctl-hover: var(--shell-btn-hover);
+  --ctl-text: var(--text);
+}
+html[data-edition="pledge"][data-theme="light"] {
+  --lane-ink-v1: 192 96% 25%;
   --lane-ink-v3: 20 75% 35%;
+  --accent-line: var(--lane-ink-v1);
+  --accent-edge: var(--lane-ink-v1);
+  --link: var(--lane-ink-v1);
+  --caret: var(--link);
+  --focus: 260 66% 45%;
+  --text: 224 51% 12%;
+  --text-2: 220 36% 27%;
+  --text-3: 220 25% 36%;
+}
+html[data-theme="light"] .journal { --mark: #643cbd }
+html[data-edition="pledge"][data-theme="light"]:not([data-lane="v2"],[data-lane="v3"]) {
+  --water: 220 39% 96%;
+  --well: 222 40% 94%;
+  --raise: 221 43% 91%;
+  --line: 220 23% 81%;
+  --line-strong: 220 20% 51%;
+  --ctl: 220 42% 95%;
+  --ctl-hover: 220 45% 90%;
+  --ctl-border: 220 20% 51%;
+  --ctl-text: var(--text);
 }
 .journal .page { background:hsl(var(--water)) }
 .journal { background:hsl(var(--water)); color:hsl(var(--text)) }

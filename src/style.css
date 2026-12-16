@@ -188,13 +188,13 @@
     color: hsl(var(--shell-text));
   }
   .oceanbtn--sea {
-    background: #a3f0cb;
-    border-color: #a3f0cb;
-    color: #102c29;
+    background: hsl(var(--accent-fill));
+    border-color: hsl(var(--accent-fill));
+    color: hsl(var(--on-accent));
   }
   .oceanbtn--sea:hover {
-    background: #c4ffe1;
-    color: #102c29;
+    background: hsl(var(--accent-hover));
+    color: hsl(var(--on-accent));
   }
   .oceanbtn--ghost {
     background: transparent;
@@ -305,10 +305,10 @@
   }
   @keyframes flash {
     0% {
-      color: #c4ffe1;
+      color: hsl(var(--accent-hover));
     }
     100% {
-      color: #eefaf2;
+      color: hsl(var(--shell-text));
     }
   }
   .rail-end {
@@ -3343,8 +3343,8 @@
     left: 12px;
     top: -64px;
     z-index: 120;
-    background: #a3f0cb;
-    color: #102c29;
+    background: hsl(var(--accent-fill));
+    color: hsl(var(--on-accent));
     padding: 8px 12px;
     border-radius: var(--r-sm);
     font-weight: 600;

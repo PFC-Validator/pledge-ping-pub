@@ -1,3 +1,5 @@
+html[data-edition="pledge"] { --initial-loader-bg: #090e1c; --initial-loader-color: #47e6ff; }
+
 #loading-bg {
   background: var(--initial-loader-bg, #fff);
 }
