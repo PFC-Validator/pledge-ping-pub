@@ -124,6 +124,7 @@ const contract = ref<{ label?: string; code_id?: string; creator?: string; admin
 const reading = ref(false);
 const pool = ref<Pool | null>(null);
 const issued = ref<TokenInfo | null>(null);
+const isLP = computed(() => pool.value?.lp === address.value);
 const reserveOf = (asset: Pool['assets'][number]) => quantity(asset.reserve === undefined ? NaN : Number(asset.reserve) / 10 ** asset.decimals);
 watch(
   state,
@@ -149,11 +150,13 @@ watch(
     contract.value = found;
     if (!found) return;
     reading.value = true;
-    const [at, info] = await Promise.all([catalog.poolAt(target).catch(() => null), catalog.tokenInfo(target).catch(() => null)]);
+    const info = await catalog.tokenInfo(target).catch(() => null);
+    if (stale()) return;
+    issued.value = info;
+    const at = await catalog.accountPool(target, found.creator, info).catch(() => null);
     if (stale()) return;
     reading.value = false;
     pool.value = at;
-    issued.value = info;
   },
   { immediate: true },
 );
@@ -187,7 +190,10 @@ const sub = computed(() => {
   const parts: string[] = [];
   if (yours.value) parts.push('This is the address of your connected wallet.');
   if (isTreasury.value) parts.push(`${treasury.value?.label} of this ${edition.noun}.`);
-  if (pool.value) parts.push(`A ${pool.value.protocol} pool, ${pool.value.assets.map((asset) => asset.token.symbol).join(' and ')}, on this ${edition.noun}.`);
+  if (pool.value && isLP.value) {
+    const pair = pool.value.assets.map((asset) => asset.token.symbol).join(' / ');
+    parts.push(`This contract issues LP tokens that represent a share of the ${pool.value.protocol} ${pair} pool.`);
+  } else if (pool.value) parts.push(`A ${pool.value.protocol} pool, ${pool.value.assets.map((asset) => asset.token.symbol).join(' and ')}, on this ${edition.noun}.`);
   else if (issued.value?.symbol) parts.push(`The contract of the ${issued.value.name || issued.value.symbol} token on this ${edition.noun}.`);
   else if (contract.value) parts.push(contract.value.label ? `The contract “${contract.value.label}” on this ${edition.noun}.` : `A contract on this ${edition.noun}.`);
   if (moduleAccount.value) parts.push(`The ${moduleName(moduleAccount.value)} module account on this ${edition.noun}.`);
@@ -440,7 +446,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
             <div class="panel-h">
               <h2>Contract</h2>
               <span class="meta">{{
-                pool ? `${pool.protocol} pool` : issued?.symbol ? 'Token contract' : reading ? 'Reading…' : `On this ${edition.noun}`
+                pool ? `${pool.protocol} ${isLP ? 'LP token' : 'pool'}` : issued?.symbol ? 'Token contract' : reading ? 'Reading…' : `On this ${edition.noun}`
               }}</span>
             </div>
             <dl class="kv panel-b">
@@ -462,7 +468,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
                     </span>
                   </span>
                 </dd>
-                <dt>Reserves</dt>
+                <dt>Pool reserves</dt>
                 <dd class="reserves">
                   <span v-for="asset in pool.assets" :key="asset.token.ref" class="reserve">
                     <TokenFace :token="asset.token" small />
@@ -470,14 +476,20 @@ const releasingEntries = computed(() => unbondingRows.value.length);
                     <b>{{ asset.token.symbol }}</b>
                   </span>
                 </dd>
-                <dt>Pool token</dt>
-                <dd>
-                  <span v-if="pool.supply" class="num">{{ quantity(Number(pool.supply) / 10 ** pool.lpDecimals) }} LP</span>
-                  <span v-else class="dim">Not read</span>
-                </dd>
+                <template v-if="!isLP">
+                  <dt>LP supply</dt>
+                  <dd>
+                    <span v-if="pool.supply !== undefined" class="num">{{ quantity(Number(pool.supply) / 10 ** pool.lpDecimals) }} LP</span>
+                    <span v-else class="dim">Not read</span>
+                  </dd>
+                  <template v-if="pool.lp.startsWith('terra1')">
+                    <dt>LP contract</dt>
+                    <dd><RouterLink class="hash" :to="`/${chain}/account/${pool.lp}`"><span>{{ pool.lp }}</span></RouterLink></dd>
+                  </template>
+                </template>
               </template>
               <template v-if="issued?.symbol">
-                <dt>Name</dt>
+                <dt>On-chain name</dt>
                 <dd>{{ issued.name || '—' }}</dd>
                 <dt>Symbol</dt>
                 <dd>
@@ -488,9 +500,10 @@ const releasingEntries = computed(() => unbondingRows.value.length);
                 </dd>
                 <dt>Supply</dt>
                 <dd><span class="num">{{ quantity(Number(issued.total_supply || 0) / 10 ** (issued.decimals ?? 0)) }}</span> {{ issued.symbol }}</dd>
-                <dt>Minter</dt>
+                <dt>{{ isLP ? 'Pool contract' : 'Minter' }}</dt>
                 <dd>
                   <RouterLink v-if="issued.mint?.minter" class="hash" :to="`/${chain}/account/${issued.mint.minter}`"><span>{{ issued.mint.minter }}</span></RouterLink>
+                  <span v-else-if="issued.minterUnread" class="dim">Not read</span>
                   <span v-else class="dim">None. The supply is fixed.</span>
                 </dd>
               </template>

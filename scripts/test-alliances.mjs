@@ -294,3 +294,27 @@ test('the same reward rate drives weekly, per-block and annual comparisons', () 
   assert.equal(projectionRate(basis, '12 months'), 36500);
   assert.ok(Number.isNaN(projectionRate(undefined, '7 days')));
 });
+
+test('CW20 pools verify the LP and factory and match reserves by asset even in reverse order', async (t) => {
+  const reader = allianceReader('https://lane.example', new AbortController().signal);
+  const assets = ['PAXG', 'WBTC'].map((denom) => ({ native_token: { denom } }));
+  let creator = 'terra14x9fr055x5hvr48hzy2t4q7kvjvfttsvxusa4xsdcy702mnzsvuqprer8r';
+  let unavailable = false;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (!url.includes('/smart/')) return Response.json({ contract_info: { creator } });
+    const query = JSON.parse(atob(decodeURIComponent(url.split('/').pop())));
+    if (query.pair) return Response.json({ data: {
+      contract_addr: 'terra1pool', liquidity_token: 'terra1lp', asset_infos: assets, pair_type: { custom: 'concentrated' },
+    } });
+    if (unavailable) return new Response(null, { status: 503 });
+    return Response.json({ data: { assets: [{ info: assets[1], amount: '12' }, { info: assets[0], amount: '34' }] } });
+  });
+  const pool = await reader.cw20Pool('terra1pool', 'terra1lp');
+  assert.equal(pool.kind, 'concentrated');
+  assert.deepEqual(pool.reserves, ['34', '12']);
+  assert.equal(await reader.cw20Pool('terra1pool', 'terra1other'), undefined);
+  unavailable = true;
+  assert.deepEqual((await reader.cw20Pool('terra1pool')).reserves, [undefined, undefined]);
+  creator = 'other';
+  assert.equal(await reader.cw20Pool('terra1pool'), undefined);
+});

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@/plugins/icons';
-import { useBlockchain, useMarket, useStakingStore, useTokens, type Metadata } from '@/stores';
+import { useBlockchain, useMarket, useStakingStore, useTokens } from '@/stores';
 import { dollars, figure, pairOf, pricesIn, price, shortName, tagsOf, type Pool, type Token, type TokenKind } from '@/libs/tokens';
 import { useCopy } from '@/composables/useCopy';
 import PageHead from '@/components/PageHead.vue';
@@ -52,14 +52,17 @@ async function load() {
   if (!target || !blockchain.rpc) return;
   // Another asset, or another chain, was opened while this one was being read.
   const stale = () => target !== denom.value || chain !== props.chain;
-  const [described, howMuch] = await Promise.all([
+  const [described, howMuch, said] = await Promise.all([
     catalog.describe(target).catch(() => null),
     catalog.supplyOf(target).catch(() => null),
+    /^(ibc|factory)\//.test(target) ? catalog.readMetadata(target).catch(() => null) : null,
   ]);
   if (stale()) return;
   token.value = described;
+  if (described?.kind === 'ibc' && !described.path && said?.display) {
+    token.value = { ...described, path: said.display, channel: /channel-(\d+)/.exec(said.display)?.[1] };
+  }
   supply.value = howMuch;
-  const said = catalog.metadata[catalog.key(target)] as Metadata | null | undefined;
   description.value = said?.description || '';
 
   // The pool behind a pool token, or the pools that trade the token. A pool is found by its description, which

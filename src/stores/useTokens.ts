@@ -3,7 +3,8 @@ import { fromBase64, toBase64, toHex } from '@cosmjs/encoding';
 import { useBlockchain } from '@/stores';
 import { fieldText, fields, stringField } from '@/libs/proto';
 import { inBatches, POOL_ASSET_LIMIT, POOL_LIMIT, supportedPoolAssets } from '@/libs/portfolio';
-import { listedAsset } from '@/libs/assetRegistry';
+import { allianceReader, astroport, isPoolFactory } from '@/libs/alliances';
+import { archivedAsset, bankSymbol, contractDecimals, listedAsset, tracePath } from '@/libs/assetRegistry';
 import {
   LOGOS,
   pairKind,
@@ -40,6 +41,7 @@ export interface TokenInfo {
   decimals?: number;
   total_supply?: string;
   mint?: { minter?: string };
+  minterUnread?: boolean;
 }
 const ADDRESS = /^[a-z0-9]{1,12}1[a-z0-9]{20,}$/;
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -89,6 +91,7 @@ export const useTokens = defineStore('tokens', {
     pools: {} as Record<string, Pool | null>,
     supply: {} as Record<string, bigint | null>,
     metadata: {} as Record<string, Metadata | null>,
+    seeded: {} as Record<string, boolean>,
     issued: {} as Record<string, TokenInfo | null>,
     // Each pool's description, by its token: the two sides of the pool and how each is counted.
     pairs: {} as Record<string, PairInfo | null>,
@@ -154,8 +157,11 @@ export const useTokens = defineStore('tokens', {
         }
       });
     },
-    // A value a contract keeps under one key of its storage. The lane runs no contract code for a reader, so the
-    // storage is read as it lies.
+    async smart(address: string, message: object): Promise<unknown> {
+      const query = encodeURIComponent(toBase64(bytes(JSON.stringify(message))));
+      return (await this.rest(`/cosmwasm/wasm/v1/contract/${address}/smart/${query}`)).data;
+    },
+    // Raw storage also works on nodes with smart queries disabled.
     async stored(contract: string, key: Uint8Array): Promise<unknown> {
       const { data } = await this.rest(`/cosmwasm/wasm/v1/contract/${contract}/raw/${encodeURIComponent(toBase64(key))}`);
       return data ? parse(data) : null;
@@ -189,7 +195,7 @@ export const useTokens = defineStore('tokens', {
         return fromBase64(answer.value);
       });
     },
-    async metadata(denom: string): Promise<Metadata | null> {
+    async readMetadata(denom: string): Promise<Metadata | null> {
       const key = this.key(denom);
       if (key in this.metadata) return this.metadata[key];
       return this.once(
@@ -261,8 +267,9 @@ export const useTokens = defineStore('tokens', {
     async describe(denom: string, decimals?: number): Promise<Token> {
       const key = this.key(denom);
       const known = this.tokens[key];
-      if (known && (decimals === undefined || known.exact)) return known;
+      if (known && !this.seeded[key] && (decimals === undefined || known.exact)) return known;
       const token = (await this.once('token', denom, () => this.readToken(denom, decimals), (value: Token) => {
+        delete this.seeded[key];
         this.tokens[key] = value;
       })) as Token;
       return this.counted(key, token, decimals);
@@ -272,8 +279,38 @@ export const useTokens = defineStore('tokens', {
       // what a contract issued, are named by the bank's description of them.
       const own = this.blockchain.current?.assets?.some((x) => x.base === denom);
       const asked = !own && !pairOf(denom) && (denom.startsWith('ibc/') || denom.startsWith('factory/'));
-      const meta = asked ? await this.metadata(denom).catch(() => null) : null;
-      return this.tokenOf(denom, meta, decimals);
+      const chainId = this.blockchain.current?.chainId;
+      if (!asked || listedAsset(chainId, denom)) return this.tokenOf(denom, this.metadata[this.key(denom)] || null, decimals);
+      const endpoint = this.api;
+      const [meta, archive] = await Promise.all([
+        this.readMetadata(denom).catch(() => null),
+        oneAtATime(() => archivedAsset(chainId, denom)).catch(() => undefined),
+      ]);
+      if (this.api !== endpoint) throw new Error('Chain changed');
+      let path = meta?.display || '';
+      if (chainId === 'phoenix-1' && /^ibc\/[0-9A-F]{64}$/.test(denom) && !archive?.symbol && !bankSymbol(meta?.symbol, path)) {
+        path = await this.rest('/ibc/apps/transfer/v1/denom_traces/' + denom.slice(4))
+          .then((result) => tracePath(denom, result.denom_trace)).catch(() => undefined) || path;
+      }
+      let precision = decimals ?? archive?.decimals;
+      if (precision === undefined && !meta?.exponent && this.api === endpoint) {
+        precision = await contractDecimals(chainId, endpoint, astroport, denom, async (address, message) => {
+          if (this.api !== endpoint) throw new Error('Chain changed');
+          return this.smart(address, message);
+        }).catch(() => undefined);
+      }
+      if (this.api !== endpoint) throw new Error('Chain changed');
+      const token = this.tokenOf(denom, meta, precision);
+      if (token.kind === 'ibc' && path) {
+        token.path = path;
+        token.channel = /channel-(\d+)/.exec(path)?.[1];
+        if (token.symbol === shortName(denom)) {
+          token.symbol = bankSymbol('', path) || bankSymbol(path.split('/').pop()) || token.symbol;
+        }
+      }
+      token.symbol = archive?.symbol || token.symbol;
+      token.name = archive?.name || token.name;
+      return token;
     },
     // What a denomination is. The chain's own file says it for its own token, and a pool's token is named by what
     // the pool holds; the rest is the bank's to describe. The bank's description may be null: then the path a
@@ -302,7 +339,7 @@ export const useTokens = defineStore('tokens', {
         return {
           ref: denom,
           kind: 'ibc',
-          symbol: arrived?.symbol || shortName(denom),
+          symbol: arrived?.symbol || bankSymbol(meta?.symbol, path) || shortName(denom),
           decimals: arrived?.decimals ?? decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!arrived || (meta?.exponent || 0) > 0,
           coin: arrived?.coin,
@@ -316,7 +353,7 @@ export const useTokens = defineStore('tokens', {
         return {
           ref: denom,
           kind: 'issued',
-          symbol: issued?.symbol || meta?.symbol || denom,
+          symbol: issued?.symbol || bankSymbol(meta?.symbol, denom) || denom,
           name: issued?.name || meta?.name || meta?.description || undefined,
           decimals: issued?.decimals ?? decimals ?? meta?.exponent ?? 0,
           exact: decimals !== undefined || !!issued || (meta?.exponent || 0) > 0,
@@ -337,7 +374,13 @@ export const useTokens = defineStore('tokens', {
       const byDenom = new Map(metadatas.filter((x) => x?.base).map((x) => [x.base, x]));
       for (const coin of coins) {
         const key = this.key(coin.denom);
-        if (!this.tokens[key]) this.tokens[key] = this.tokenOf(coin.denom, byDenom.get(coin.denom) || null);
+        const meta = byDenom.get(coin.denom);
+        if (meta) this.metadata[key] = meta;
+        if (this.tokens[key]) continue;
+        const token = this.tokenOf(coin.denom, meta || null);
+        this.tokens[key] = token;
+        // The bulk asset list must not suppress a later, individual contract lookup.
+        if (!token.exact && (token.kind === 'ibc' || token.kind === 'issued')) this.seeded[key] = true;
       }
     },
     // Everything the bank says there is, and what it calls each: for the page that lists every asset. It is read
@@ -374,7 +417,14 @@ export const useTokens = defineStore('tokens', {
       return this.once(
         'cw20',
         address,
-        () => this.item(address, 'token_info') as Promise<TokenInfo | null>,
+        async () => {
+          const stored = await this.item(address, 'token_info').catch(() => null) as TokenInfo | null;
+          if (stored?.symbol || this.blockchain.current?.chainId !== 'phoenix-1') return stored;
+          const info = await this.smart(address, { token_info: {} }).catch(() => null) as TokenInfo | null;
+          if (!info?.symbol || !Number.isInteger(info.decimals)) return null;
+          const mint = await this.smart(address, { minter: {} }).catch(() => undefined) as TokenInfo['mint'] | null;
+          return { ...info, mint: mint || undefined, minterUnread: mint === undefined };
+        },
         (info) => {
           this.issued[key] = info;
         },
@@ -389,14 +439,19 @@ export const useTokens = defineStore('tokens', {
         'token',
         address,
         async () => {
+          const chainId = this.blockchain.current?.chainId;
           const info = await this.tokenInfo(address);
+          const fallback = !info?.symbol || info.decimals === undefined
+            ? await oneAtATime(() => archivedAsset(chainId, address)).catch(() => undefined)
+            : undefined;
+          const precision = decimals ?? info?.decimals ?? fallback?.decimals;
           return {
             ref: address,
             kind: 'contract',
-            symbol: info?.symbol || shortName(address),
-            name: info?.name,
-            decimals: decimals ?? info?.decimals ?? 0,
-            exact: !!info || decimals !== undefined,
+            symbol: info?.symbol || fallback?.symbol || shortName(address),
+            name: info?.name || fallback?.name,
+            decimals: precision ?? 0,
+            exact: precision !== undefined,
           } as Token;
         },
         (value: Token) => {
@@ -645,6 +700,31 @@ export const useTokens = defineStore('tokens', {
       const start = await this.startedWith(pair);
       const address = start?.asset_infos?.[index]?.token?.contract_addr || '';
       return ADDRESS.test(address) ? address : '';
+    },
+    // A CW20 LP and its pool have separate accounts. Read either end of the relationship.
+    async accountPool(address: string, creator?: string, token?: TokenInfo | null): Promise<Pool | null> {
+      const minter = token?.mint?.minter;
+      if (this.blockchain.current?.chainId === 'phoenix-1' && (isPoolFactory(creator) || (minter && ADDRESS.test(minter)))) {
+        const reader = allianceReader(this.api, AbortSignal.timeout(15000));
+        const pair = await reader.cw20Pool(minter || address, minter ? address : undefined).catch(() => null);
+        if (pair && supportedPoolAssets(pair.assets)) {
+          const lp = minter ? token : await this.tokenInfo(pair.lp);
+          if (lp?.mint?.minter !== pair.address || lp.decimals === undefined) return null;
+          const assets = await Promise.all(pair.assets.map(async (asset, index) => {
+            const side = await this.sideToken(asset, index, pair.address);
+            if (!side) throw new Error('Missing pool asset');
+            const raw = pair.reserves[index];
+            const reserve = side.exact && raw && /^\d+$/.test(raw) ? BigInt(raw) : undefined;
+            return { token: side, decimals: side.decimals, reserve };
+          }));
+          return {
+            address: pair.address, lp: pair.lp, protocol: pair.app, assets,
+            kind: pair.kind === 'concentrated' ? 'Concentrated liquidity' : pairKind(pair.kind),
+            lpDecimals: lp.decimals, supply: lp.total_supply ? BigInt(lp.total_supply) : undefined,
+          };
+        }
+      }
+      return token ? null : this.poolAt(address);
     },
     // The pool a pair contract runs, for a page opened on the contract itself.
     async poolAt(contract: string): Promise<Pool | null> {

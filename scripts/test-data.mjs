@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { listedAsset } from '../src/libs/assetRegistry.ts';
+import { archivedAsset, bankSymbol, contractDecimals, listedAsset, tracePath } from '../src/libs/assetRegistry.ts';
 import { selectEndpoint } from '../src/libs/endpoints.ts';
 import { verifiedTxBytes } from '../src/libs/misc.ts';
 import { allBalances, inBatches, supportedPoolAssets } from '../src/libs/portfolio.ts';
@@ -96,4 +96,65 @@ test('transaction details require the requested bytes even for partially decoded
   assert.equal(readTxDetail(item, '', '0'.repeat(64)), null);
   assert.equal(readTxDetail({ ...item, tx: 'AQ==' }, '', hash), null);
   assert.equal(readTxDetail({ hash, tx: detail.tx, tx_response: detail.tx_response }, '', hash), null);
+});
+
+test('Phoenix pool assets match the full transfer trace and token precision', () => {
+  for (const [trace, symbol, decimals] of [
+    ['channel-255/inj', 'INJ', 18],
+    ['channel-229/factory/neutron1zl2htquajn50vxu5ltz0y5hf2qzvkgnjaaza2rssef268xplq6vsjuruxm/fuel', 'FUEL', 6],
+    ['channel-0/transfer/08-wasm-1369/0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', 'WBTC', 8],
+    ['channel-0/transfer/08-wasm-1369/0x45804880de22913dafe09f4980848ece6ecbaf78', 'PAXG', 18],
+  ]) {
+    const denom = 'ibc/' + createHash('sha256').update('transfer/' + trace).digest('hex').toUpperCase();
+    assert.deepEqual(listedAsset('phoenix-1', denom), { symbol, decimals });
+  }
+});
+
+test('bundled assets skip the contract, unlisted assets share factory discovery and keep zero precision', async () => {
+  const registry = 'terra1zuf8fla02926nhpfvk09k2pg6qv9aayflp0qt4a0msppu2h4exqs6af275';
+  const calls = [];
+  const smart = async (address, message) => {
+    calls.push([address, message]);
+    if (message.config) return { coin_registry_address: registry };
+    return message.native_token.denom === 'ibc/a' ? 0 : 8;
+  };
+  const read = (denom, chain = 'phoenix-1') => contractDecimals(chain, 'https://test.example', 'factory', denom, smart);
+  await read('ibc/88386AC48152D48B34B082648DF836F975506F0B57DBBFC10A54213B1BF484CB');
+  await read('ibc/a', 'other');
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await Promise.all([read('ibc/a'), read('ibc/b')]), [0, 8]);
+  assert.deepEqual(calls, [
+    ['factory', { config: {} }],
+    [registry, { native_token: { denom: 'ibc/a' } }],
+    [registry, { native_token: { denom: 'ibc/b' } }],
+  ]);
+});
+
+test('bank names reject paths and opaque addresses and retain factory symbols', () => {
+  assert.equal(bankSymbol('wstETH'), 'wstETH');
+  assert.equal(bankSymbol('TRANSFER/CHANNEL-1/0X1234'), undefined);
+  assert.equal(bankSymbol('0x1234'), undefined);
+  assert.equal(bankSymbol('FACTORY/NEUTRON1EXAMPLE/FUEL', 'transfer/channel-229/factory/neutron1example/fuel'), 'FUEL');
+});
+
+test('Phoenix queries the archive by exact key only on a registry miss', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    calls.push(JSON.parse(init.body));
+    return Response.json({ data: { tokenMetadata: calls.length === 1 ? { symbol: 'TEST', decimals: 0 } : null } });
+  });
+  await archivedAsset('phoenix-1', 'ibc/25BC59386BB65725F735EFC0C369BB717AA8B5DAD846EAF9CBF5D0F18F207211');
+  await archivedAsset('other', 'ibc/example');
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await archivedAsset('phoenix-1', 'ibc/example'), { symbol: 'TEST', decimals: 0 });
+  assert.deepEqual(await archivedAsset('phoenix-1', 'terra1example'), {});
+  assert.equal(calls[0].variables.ref, 'ibc/example');
+  assert.match(calls[0].query, /tokenMetadata\(denom:/);
+  assert.match(calls[1].query, /tokenMetadata\(cw20:/);
+});
+
+test('a trace must match the full IBC hash including the transfer channel', async () => {
+  const denom = 'ibc/25BC59386BB65725F735EFC0C369BB717AA8B5DAD846EAF9CBF5D0F18F207211';
+  assert.equal(await tracePath(denom, { path: 'transfer/channel-255', base_denom: 'inj' }), 'transfer/channel-255/inj');
+  assert.equal(await tracePath(denom, { path: 'transfer/channel-254', base_denom: 'inj' }), undefined);
 });

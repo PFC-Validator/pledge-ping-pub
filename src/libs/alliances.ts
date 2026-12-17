@@ -262,7 +262,7 @@ const treasury = 'terra16st8yfprkdl06kccktshd3p2vccq93xcn9mkhjl8s4jumyjtd4kqye0m
 // Phoenix and its rehearsal forks share the original factory addresses. SkeletonSwap
 // uses White Whale pool code, so contract names alone would misidentify the app.
 // Venue cross-check: https://phoenix-foundation-irregularities.pfc.zone/
-const astroport = 'terra14x9fr055x5hvr48hzy2t4q7kvjvfttsvxusa4xsdcy702mnzsvuqprer8r';
+export const astroport = 'terra14x9fr055x5hvr48hzy2t4q7kvjvfttsvxusa4xsdcy702mnzsvuqprer8r';
 const skeleton = 'terra1f4cr4sr5eulp3f2us8unu6qv8a5rhjltqsg7ujjx6f2mrlqh923sljwhn3';
 const lending = 'terra1y6hfmr3lxxj6srduhlfz96x7sga2984pr757a0nrfuqxa9rqxapqcjv4zz';
 
@@ -270,8 +270,11 @@ type AssetInfo = { native_token?: { denom: string }; token?: { contract_addr: st
 interface Pair {
   contract_addr: string;
   liquidity_token: string | AssetInfo;
+  pair_type?: Record<string, unknown>;
   asset_infos: AssetInfo[];
 }
+
+export const isPoolFactory = (address?: string) => address === astroport || address === skeleton;
 
 export function allianceReader(endpoint: string, signal: AbortSignal) {
   async function get<T>(path: string): Promise<T> {
@@ -366,19 +369,36 @@ export function allianceReader(endpoint: string, signal: AbortSignal) {
     return result.contract_info.creator;
   }
 
-  async function destination(id: string, nativePair: string) {
+  async function destination(id: string, nativePair: string): Promise<{ app: string; address: string; assets?: AssetInfo[] } | undefined> {
     if (!nativePair && !id.startsWith('terra1')) return;
     const address = nativePair || (await smart<{ minter?: string } | null>(id, 'minter').catch(() => null))?.minter;
     if (!address) {
       if ((await creator(id)) === lending) return { app: 'Credia lending', address: id };
       return;
     }
+    const pool = await pairAt(address);
+    if (pool?.lp === id) return pool;
+  }
+
+  async function pairAt(address: string) {
     const [pair, factory] = await Promise.all([smart<Pair>(address, 'pair'), creator(address).catch(() => '')]);
     const token = pair.liquidity_token;
     const lp = typeof token === 'string' ? token : (token?.token?.contract_addr ?? token?.native_token?.denom);
-    if (pair.contract_addr !== address || lp !== id) return;
+    if (pair.contract_addr !== address || !lp) return;
     const app = factory === astroport ? 'Astroport' : factory === skeleton ? 'SkeletonSwap' : 'Unknown app';
-    return { app, address, assets: pair.asset_infos };
+    const type = pair.pair_type;
+    const kind = typeof type?.custom === 'string' ? type.custom : Object.keys(type || {})[0];
+    return { app, address, assets: pair.asset_infos, lp, kind };
   }
-  return { list, routes, destination };
+
+  // Only follow a CW20 minter if its factory and the reverse link to the token agree.
+  async function cw20Pool(address: string, expectedLP?: string) {
+    const pair = await pairAt(address);
+    if (!pair || pair.app === 'Unknown app' || !pair.lp.startsWith('terra1') || (expectedLP && pair.lp !== expectedLP)) return;
+    const pool = await smart<{ assets: { info: AssetInfo; amount: string }[] }>(address, 'pool').catch(() => null);
+    const ref = (asset: AssetInfo) => asset.native_token?.denom || asset.token?.contract_addr;
+    const reserves = pair.assets.map((asset) => pool?.assets?.find((row) => ref(row.info) === ref(asset))?.amount);
+    return { ...pair, reserves };
+  }
+  return { list, routes, destination, cw20Pool };
 }
