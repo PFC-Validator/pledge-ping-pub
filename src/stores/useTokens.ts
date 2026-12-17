@@ -4,6 +4,7 @@ import { useBlockchain } from '@/stores';
 import { fieldText, fields, stringField } from '@/libs/proto';
 import { inBatches, POOL_ASSET_LIMIT, POOL_LIMIT, supportedPoolAssets } from '@/libs/portfolio';
 import { allianceReader, astroport, isPoolFactory } from '@/libs/alliances';
+import { walletAssets } from '@/libs/walletRegistry';
 import { archivedAsset, bankSymbol, contractDecimals, listedAsset, tracePath } from '@/libs/assetRegistry';
 import {
   LOGOS,
@@ -274,6 +275,16 @@ export const useTokens = defineStore('tokens', {
       })) as Token;
       return this.counted(key, token, decimals);
     },
+    async walletDirectory() {
+      const lane = this.blockchain.chainName;
+      const endpoint = this.api;
+      const directory = await walletAssets(lane, this.blockchain.current?.chainId, endpoint, (address, message) => {
+        if (this.api !== endpoint || lane !== this.blockchain.chainName) throw Error('Chain changed');
+        return this.smart(address, message);
+      }).catch(() => undefined);
+      if (this.api !== endpoint || lane !== this.blockchain.chainName) throw Error('Chain changed');
+      return directory;
+    },
     async readToken(denom: string, decimals?: number): Promise<Token> {
       // A token the chain's own file names, and a pool's, need nothing from the bank. What arrived over IBC, and
       // what a contract issued, are named by the bank's description of them.
@@ -282,6 +293,8 @@ export const useTokens = defineStore('tokens', {
       const chainId = this.blockchain.current?.chainId;
       if (!asked || listedAsset(chainId, denom)) return this.tokenOf(denom, this.metadata[this.key(denom)] || null, decimals);
       const endpoint = this.api;
+      const registered = (await this.walletDirectory())?.get(denom);
+      if (registered) return { ...this.tokenOf(denom, this.metadata[this.key(denom)] || null), ...registered, exact: true };
       const [meta, archive] = await Promise.all([
         this.readMetadata(denom).catch(() => null),
         oneAtATime(() => archivedAsset(chainId, denom)).catch(() => undefined),
@@ -370,14 +383,21 @@ export const useTokens = defineStore('tokens', {
     },
     // Names every denomination of a list at once, from the bank's own list of what it calls each, so that a page
     // listing every asset does not ask once per denomination. What is known already stays as it is.
-    seed(coins: Coin[], metadatas: Metadata[]) {
+    async seed(coins: Coin[], metadatas: Metadata[]) {
+      const directory = await this.walletDirectory();
       const byDenom = new Map(metadatas.filter((x) => x?.base).map((x) => [x.base, x]));
       for (const coin of coins) {
         const key = this.key(coin.denom);
         const meta = byDenom.get(coin.denom);
         if (meta) this.metadata[key] = meta;
-        if (this.tokens[key]) continue;
         const token = this.tokenOf(coin.denom, meta || null);
+        const registered = directory?.get(coin.denom);
+        if (registered && (token.kind === 'ibc' || token.kind === 'issued') && !listedAsset(this.blockchain.current?.chainId, coin.denom)) {
+          this.tokens[key] = { ...token, ...registered, exact: true };
+          delete this.seeded[key];
+          continue;
+        }
+        if (this.tokens[key]) continue;
         this.tokens[key] = token;
         // The bulk asset list must not suppress a later, individual contract lookup.
         if (!token.exact && (token.kind === 'ibc' || token.kind === 'issued')) this.seeded[key] = true;
@@ -440,6 +460,8 @@ export const useTokens = defineStore('tokens', {
         address,
         async () => {
           const chainId = this.blockchain.current?.chainId;
+          const registered = (await this.walletDirectory())?.get('cw20:' + address);
+          if (registered) return { ref: address, kind: 'contract', ...registered, exact: true } as Token;
           const info = await this.tokenInfo(address);
           const fallback = !info?.symbol || info.decimals === undefined
             ? await oneAtATime(() => archivedAsset(chainId, address)).catch(() => undefined)
