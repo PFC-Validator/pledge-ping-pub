@@ -39,7 +39,8 @@ async function load() {
     // Another chain was opened while this one's bank was being read.
     if (chain !== props.chain) return;
     // Every token is named from the bank's own list of what it calls each, in the one read.
-    catalog.seed(held.coins, held.metadatas);
+    await catalog.seed(held.coins, held.metadatas);
+    if (chain !== props.chain) return;
     supply.value = held.coins;
   } catch (error) {
     if (chain === props.chain) supply.value = [];
