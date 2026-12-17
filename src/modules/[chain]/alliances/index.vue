@@ -74,8 +74,7 @@ const shown = computed(() => next.value?.exits ?? current.value?.exits ?? []);
 const share = computed(() => groups.value.reduce((sum, g) => sum + g.share, 0));
 const account = (addr: string) => '/' + props.chain + '/account/' + addr;
 const target = (exit: Exit) => pairOf(exit.id) || (exit.id.startsWith('terra1') ? exit.id : '');
-const paxg = 'ibc/0EF5630576C66968EF0787868CF09FD866FAD131BC148D24A148358A85F0EB62';
-const symbols = (id: string) => destinations.value[id]?.tokens.map((t) => (t.ref === paxg ? 'PAXG' : t.symbol)).join(' / ');
+const symbols = (id: string) => destinations.value[id]?.tokens.map((t) => t.symbol).join(' / ');
 function label(exit: Exit) {
   if (exit.label) return exit.label;
   const pair = symbols(exit.id);
