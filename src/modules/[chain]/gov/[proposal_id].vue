@@ -619,7 +619,7 @@ const voters = computed(() => deposits.value?.deposits?.length);
             <p v-if="myVote">This address voted {{ optionOf(myVote) }}.</p>
           </div>
           <div v-else-if="!wallet.currentAddress" class="panel-b">
-            <Empty icon="mdi:wallet-outline" title="Connect Keplr to vote">
+            <Empty icon="mdi:wallet-outline" title="Connect your wallet to vote">
               Your vote is signed in Keplr and sent to this {{ edition.noun }}. Nothing is signed until you ask for it.
               <template #action><ConnectButton primary /></template>
             </Empty>

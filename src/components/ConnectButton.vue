@@ -20,6 +20,6 @@ async function connect() {
 <template>
   <button type="button" class="btn" :class="{ 'btn-primary': primary }" :disabled="keplr.busy" @click="connect">
     <Icon icon="mdi:wallet-outline" class="text-base" />
-    {{ keplr.busy ? 'Waiting for Keplr' : 'Connect Keplr' }}
+    {{ keplr.label }}
   </button>
 </template>

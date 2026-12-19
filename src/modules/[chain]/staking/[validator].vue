@@ -482,7 +482,7 @@ const details = computed(() => v.value?.description?.details?.trim() || '');
             <Empty icon="mdi:wallet-outline" title="No delegation to this validator" />
           </div>
           <div v-else class="panel-b">
-            <Empty icon="mdi:wallet-outline" title="Connect Keplr to see your stake here">
+            <Empty icon="mdi:wallet-outline" title="Connect your wallet to see your stake here">
               Delegations and rewards are read from {{ laneName }} for your address.
               <template #action><ConnectButton /></template>
             </Empty>

@@ -245,10 +245,10 @@ const rules = [
   ...(edition.sharedChainId
     ? [
         ['Read-only lanes', 'Voting is disabled because these lanes share a chain ID.'],
-        ['One lane at a time', 'Keplr keeps a single Pledge network for these lanes.'],
+        ['Viewing balances', 'Select a lane in the explorer to see your balance on that lane.'],
       ]
     : [['Vote signing', 'You can review a proposal and sign your vote in Keplr.']]),
-  ['Keys stay in Keplr', 'The explorer receives your address. Your private key stays in your wallet.'],
+  ['Keys stay in your wallet', 'The explorer receives your address. Your private key stays in your wallet.'],
 ];
 // Keplr holding an entry added from another lane can only come of chains sharing one chain-id.
 const offLane = computed(() => edition.sharedChainId && keplrStore.holdsThisLane === 'no');
@@ -291,7 +291,7 @@ async function copy(text: string) {
         </RouterLink>
         <button v-if="!wallet.currentAddress" type="button" class="btn btn-primary" :disabled="keplrStore.busy" @click="connect">
           <Icon icon="mdi:wallet-outline" class="text-base" />
-          {{ keplrStore.busy ? 'Waiting for Keplr' : 'Connect Keplr' }}
+          {{ keplrStore.label }}
         </button>
       </div>
     </div>
@@ -591,7 +591,7 @@ async function copy(text: string) {
             <h2><Icon icon="mdi:wallet-outline" class="text-base dim" />Your stake</h2>
             <span v-if="wallet.currentAddress" class="status" :class="{ 'status--warn': offLane }">
               <span class="led" :class="{ 'led--warn': offLane }"></span
-              >{{ offLane ? `Keplr on ${keplrStore.heldTitle}` : 'Connected' }}
+              >{{ offLane ? `${keplrStore.walletName} on ${keplrStore.heldTitle}` : 'Connected' }}
             </span>
           </div>
           <template v-if="wallet.currentAddress">
@@ -621,11 +621,11 @@ async function copy(text: string) {
           </template>
           <template v-else>
             <div class="panel-b">
-              <p class="muted">Connect Keplr to see your balance, delegations and rewards on {{ title }}.</p>
+              <p class="muted">Connect your wallet to see your balance, delegations and rewards on {{ title }}.</p>
               <div class="gap"></div>
               <button type="button" class="btn btn-primary" :disabled="keplrStore.busy" @click="connect">
                 <Icon icon="mdi:wallet-outline" class="text-base" />
-                {{ keplrStore.busy ? 'Waiting for Keplr' : 'Connect Keplr' }}
+                {{ keplrStore.label }}
               </button>
             </div>
             <ul class="list panel-b panel-b--flush list--bleed-b">

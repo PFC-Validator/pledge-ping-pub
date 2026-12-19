@@ -90,6 +90,7 @@ function open(item: LaneView, connect: boolean) {
 // Asks Keplr which lane its entry came from, because the user asked. Keplr may ask the user to unlock it first.
 async function check() {
   const outcome = await keplrStore.checkLane();
+  if (outcome.ok && keplrStore.heldTitle) notice.show(`${keplrStore.walletName} is on ${keplrStore.heldTitle}.`);
   if (!outcome.ok && outcome.message) notice.show(outcome.message, 'warn');
 }
 </script>
@@ -106,21 +107,21 @@ async function check() {
           </div>
         </div>
         <p class="sub">Compare block production across the three Pledge test networks.</p>
-        <p v-if="keplrStore.heldName" class="sub keplr-line">
+        <p v-if="keplrStore.canCheckLane && keplrStore.heldName" class="sub keplr-line">
           <span class="keplr-dot" :style="held ? ink(heldVersion) : undefined"></span>
           <span
-            >Keplr is on <strong>{{ keplrStore.heldTitle }}</strong
+            >{{ keplrStore.walletName }} is on <strong>{{ keplrStore.heldTitle }}</strong
             ><template v-if="heldView && !heldView.live"
               >, which is {{ heldView.staged ? 'pending its launch' : 'not answering' }}</template
             ></span
           >
         </p>
-        <p v-else-if="walletConnected" class="sub keplr-line">
+        <p v-else-if="walletConnected && keplrStore.canCheckLane" class="sub keplr-line">
           <span class="keplr-dot"></span>
           <span>
-            Keplr is connected.
+            {{ keplrStore.walletName }} is connected.
             <button type="button" class="linklike" :disabled="keplrStore.busy" @click="check">
-              Check which lane Keplr is on
+              Check which lane {{ keplrStore.walletName }} is on
             </button>
           </span>
         </p>
@@ -197,11 +198,11 @@ async function check() {
           </thead>
           <tbody>
             <!-- Every lane shares one chain-id, so Keplr holds one entry. The lane it is on is marked here. -->
-            <tr v-if="keplrStore.heldName">
-              <th scope="row">Keplr</th>
+            <tr v-if="keplrStore.canCheckLane && keplrStore.heldName">
+              <th scope="row">{{ keplrStore.walletName }}</th>
               <td v-for="item in lanes.lanes" :key="item.chainName">
                 <span v-if="heldVersion === item.version" class="keplr-tag" :style="ink(item.version)">
-                  <Icon icon="mdi:wallet-outline" class="text-sm" />Keplr is here
+                  <Icon icon="mdi:wallet-outline" class="text-sm" />{{ keplrStore.walletName }} is here
                 </span>
                 <span v-else class="dim">—</span>
               </td>
@@ -243,7 +244,7 @@ async function check() {
                   <RouterLink class="btn" :to="'/' + item.chainName">Open testnet</RouterLink>
                   <RouterLink v-if="item.chain?.features?.includes('liquid-staking')" class="btn" :to="'/' + item.chainName + '/liquid-staking'">Liquid staking</RouterLink>
                   <button v-if="item.live && heldVersion !== item.version" type="button" class="btn" @click="open(item, true)">
-                    <Icon icon="mdi:wallet-outline" class="text-base" />Connect Keplr
+                    <Icon icon="mdi:wallet-outline" class="text-base" />Connect wallet
                   </button>
                 </div>
               </td>
@@ -251,7 +252,7 @@ async function check() {
           </tbody>
         </table>
       </div>
-      <p v-if="keplrStore.heldName" class="note px-4">
+      <p v-if="!keplrStore.pledgeConnected && keplrStore.canCheckLane && keplrStore.heldName" class="note px-4">
         Keplr keeps one entry for this chain-id, and does not let a page replace it. To put it on another lane,
         remove the chain in Keplr and connect from that lane’s page.
       </p>
