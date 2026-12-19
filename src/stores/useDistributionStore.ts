@@ -19,7 +19,7 @@ export const useDistributionStore = defineStore('distributionStore', {
   },
   actions: {
     initial() {
-      this.fetchParams();
+      void this.fetchParams().catch(() => undefined);
     },
     async fetchParams() {
       const client = this.blockchain.rpc;

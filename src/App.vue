@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import { themeChange } from 'theme-change';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useBaseStore } from '@/stores';
 
 const REFRESH_INTERVAL = Number(import.meta.env.VITE_REFRESH_INTERVAL) || 6000;
 
+const route = useRoute();
 const blockStore = useBaseStore();
 const requestCounter = ref(0);
 let pollingTimer: ReturnType<typeof setInterval> | null = null;
@@ -12,7 +14,7 @@ let pollingTimer: ReturnType<typeof setInterval> | null = null;
 function startPolling() {
   if (pollingTimer !== null) return;
   pollingTimer = setInterval(() => {
-    if (requestCounter.value >= 5) return;
+    if (route.path === '/' || requestCounter.value >= 5) return;
     requestCounter.value += 1;
     blockStore.fetchLatest().finally(() => {
       requestCounter.value -= 1;

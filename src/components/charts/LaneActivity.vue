@@ -13,7 +13,7 @@ onUnmounted(() => clearInterval(timer));
   <section class="panel lane-health">
     <div class="panel-h">
       <h2>Block production</h2>
-      <button type="button" class="btn" :aria-busy="lanes.refreshing" @click="lanes.refresh()">
+      <button type="button" class="btn" :aria-busy="lanes.refreshing" @click="lanes.refresh(true)">
         {{ lanes.refreshing ? 'Checking…' : 'Refresh' }}
       </button>
     </div>

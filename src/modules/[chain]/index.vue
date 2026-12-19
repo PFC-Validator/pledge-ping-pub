@@ -55,14 +55,16 @@ const role = computed(() => lane.value?.role || '');
 const pending = computed(() => blockchain.awaitingLaunch);
 // The light of the lane's title, as on every page: out while it answers, idle while it is being asked or staged,
 // red once it has stayed silent.
-const headLed = computed(() => (base.connected ? '' : endpoint.silent && !lane.value?.staged ? 'led--danger' : 'led--idle'));
+const unreachable = computed(() => !pending.value && !base.latest?.block?.header?.height &&
+  (lanes.readings[blockchain.chainName]?.failed || endpoint.silent));
+const headLed = computed(() => (base.connected ? '' : (unreachable.value || endpoint.silent) && !lane.value?.staged ? 'led--danger' : 'led--idle'));
 
 // Wait for the lane and its client before asking for dashboard data.
-const client = computed(() => pending.value ? undefined : blockchain.rpc);
+const client = computed(() => pending.value || !base.latest?.block?.header?.height ? undefined : blockchain.rpc);
 watch(client, (rpc) => {
   if (!rpc) return;
   wallet.loadMyAsset();
-  paramStore.handleAbciInfo();
+  void paramStore.handleAbciInfo().catch(() => undefined);
 }, { immediate: true });
 
 // A connect asked for from another page runs here, once this lane is open and its API answers.
@@ -330,6 +332,13 @@ async function copy(text: string) {
         </section>
       </div>
     </template>
+
+    <section v-else-if="unreachable" class="panel" role="status">
+      <div class="panel-h"><h2>{{ title }} is unreachable</h2></div>
+      <p class="panel-b">No block data is available from this network. Explorer will retry automatically.
+        <RouterLink v-if="lane" class="underline" to="/">Check other networks</RouterLink>
+      </p>
+    </section>
 
     <template v-else>
       <p v-if="delayed" class="t-warn">

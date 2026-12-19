@@ -472,7 +472,7 @@
     height: 19px;
   }
   .footer-line b {
-    color: hsl(var(--ember));
+    color: hsl(var(--lane-ink-v3));
     font-weight: 700;
     text-transform: uppercase;
   }

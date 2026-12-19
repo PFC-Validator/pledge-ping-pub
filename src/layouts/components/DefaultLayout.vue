@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { Icon } from '@/plugins/icons';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, watch } from 'vue';
 import dayjs from 'dayjs';
 
 // Components
@@ -54,15 +54,23 @@ async function openChain() {
 // again: whatever it read for itself is read again, and nothing of what it read before stays on show.
 const pageKey = computed(() => `${blockchain.chainName}/${blockchain.endpoint?.address || ''}`);
 
-const current = ref(blockchain.chainName); // the current chain
-blockchain.$subscribe((m, s) => {
-  if (s.chainName && s.chainName !== current.value) {
-    current.value = s.chainName;
-    openChain();
+// The comparison page owns a single poll per lane. Opening the default
+// chain here would also start every module, even when its node is down.
+watch([home, () => blockchain.chainName], ([overview, name]) => {
+  lanes.overview = overview;
+  if (overview || !name) {
+    opening++;
+    endpoint.stop();
+    return;
   }
-});
-// The route names the chain before the shell mounts, or names it a moment later, once the chains have loaded.
-if (blockchain.chainName) openChain();
+  endpoint.start();
+  void openChain();
+}, { immediate: true });
+
+watch(
+  () => !!baseStore.latest?.block?.header?.height,
+  (ready) => { if (ready && !home.value && !blockchain.awaitingLaunch) void blockchain.loadModules(); },
+);
 
 // A staged lane may start producing blocks while its overview is open.
 watch(() => blockchain.awaitingLaunch, (waiting, wasWaiting) => {
@@ -111,7 +119,6 @@ async function checkKeplr() {
 
 onMounted(() => {
   lanes.start();
-  endpoint.start();
 });
 
 onUnmounted(() => {

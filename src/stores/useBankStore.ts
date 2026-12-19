@@ -31,6 +31,8 @@ export const useBankStore = defineStore('bankstore', {
         client.getBankSupplyByDenom(denom).then((res) => {
           // The lane, or its endpoint, was changed while the supply was being read: what answered is another's.
           if (res.amount && client === this.blockchain.rpc) this.supply = res.amount;
+        }).catch(() => {
+          // Leave supply unknown if the chain is unreachable.
         });
       }
     },
