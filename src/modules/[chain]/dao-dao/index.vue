@@ -188,7 +188,7 @@ const visible = computed(() => {
                     </div>
                     <DaoBallots v-if="member(row) && row.state === 'Operational'"
                       :key="chain + row.address + address" :chain="chain" :row="row" :voter="address" />
-                    <p v-else-if="!address" class="dim">Connect Keplr to view your groups and voting power.</p>
+                    <p v-else-if="!address" class="dim">Connect your wallet to view your groups and voting power.</p>
                     <p v-else-if="row.members && !member(row)" class="dim">The connected wallet has no voting weight in this group.</p>
                     <div v-if="row.members?.length">
                       <div v-for="member in row.members" :key="member.addr" class="member">

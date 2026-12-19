@@ -38,6 +38,7 @@ export interface KeplrSigner {
 }
 
 export interface Keplr {
+  isPledgeWallet?: boolean;
   enable(chainId: string): Promise<void>;
   getKey(chainId: string): Promise<KeplrKey>;
   experimentalSuggestChain(chainInfo: Record<string, unknown>): Promise<void>;

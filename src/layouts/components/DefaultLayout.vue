@@ -106,6 +106,7 @@ async function addKeplr() {
 }
 async function checkKeplr() {
   const outcome = await keplr.checkLane();
+  if (outcome.ok && keplr.heldTitle) notice.show(`${keplr.walletName} is on ${keplr.heldTitle}.`);
   if (!outcome.ok && outcome.message) notice.show(outcome.message, 'warn');
 }
 
@@ -209,32 +210,33 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
       <div v-if="edition.sharedChainId && !home && keplr.holdsThisLane === 'no'" class="banner" role="status">
         <span class="led led--warn"></span>
         <span class="banner-body">
-          <strong v-if="keplr.heldLane">Keplr is on {{ keplr.heldTitle }}.</strong>
+          <strong v-if="keplr.heldLane || keplr.pledgeConnected">{{ keplr.walletName }} is on {{ keplr.heldTitle }}.</strong>
           <strong v-else>Keplr holds this chain-id under another name, {{ keplr.heldTitle }}.</strong>
           This page is {{ laneTitle }}. Figures here are read from this {{ edition.noun }}, so they can differ from
-          what Keplr shows.
-          <p v-if="quiet">{{ laneTitle }} is not answering from here, so Keplr would not reach it either.</p>
+          what {{ keplr.walletName }} shows.
+          <p v-if="quiet && !keplr.pledgeConnected">{{ laneTitle }} is not answering from here, so Keplr would not reach it either.</p>
           <!-- Keplr keeps an entry it holds, so the lane takes only once the other one has been removed there. -->
-          <p>
+          <p v-if="!keplr.pledgeConnected">
             Keplr does not let a page replace an entry. To use this lane there, remove the chain in Keplr, then add
             it again here.
           </p>
         </span>
-        <button type="button" class="btn" :disabled="keplr.busy" @click="addKeplr">Add this lane to Keplr</button>
+        <button v-if="!keplr.pledgeConnected" type="button" class="btn" :disabled="keplr.busy" @click="addKeplr">Add this lane to Keplr</button>
       </div>
       <!-- A wallet connected before Keplr was ever asked which lane its entry came from is invited to ask. -->
       <div
-        v-else-if="edition.sharedChainId && !home && walletConnected && !keplr.asked"
+        v-else-if="edition.sharedChainId && !home && walletConnected && keplr.canCheckLane && !keplr.asked"
         class="banner banner--info"
         role="status"
       >
         <span class="led led--idle"></span>
-        <span class="banner-body">
+        <span v-if="keplr.pledgeConnected" class="banner-body">Pledge Wallet may use a different lane from this page.</span>
+        <span v-else class="banner-body">
           <strong>Keplr holds one entry for every lane, since they share a chain-id.</strong>
           Which lane that entry came from has not been read in this browser. Keplr may ask you to unlock it.
         </span>
         <button type="button" class="btn" :disabled="keplr.busy" @click="checkKeplr">
-          Check which lane Keplr is on
+          Check which lane {{ keplr.walletName }} is on
         </button>
       </div>
       <RouterView v-slot="{ Component }">
