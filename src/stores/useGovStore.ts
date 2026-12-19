@@ -35,7 +35,10 @@ export const useGovStore = defineStore('govStore', {
     // The shell empties the module when a lane is opened; this only reads it.
     initial() {
       this.fetchParams();
-      this.fetchProposals('2');
+      const client = this.blockchain.rpc;
+      void this.fetchProposals('2').catch(() => {
+        if (client === this.blockchain.rpc) this.loading['2'] = LoadingStatus.Empty;
+      });
     },
     async fetchProposals(status: string, pagination?: PageRequest) {
       this.loading[status] = LoadingStatus.Loading;

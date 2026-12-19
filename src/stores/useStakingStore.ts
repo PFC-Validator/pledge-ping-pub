@@ -51,8 +51,9 @@ export const useStakingStore = defineStore('stakingStore', {
   actions: {
     async init() {
       this.$reset();
-      this.fetchPool();
-      this.fetchAcitveValdiators();
+      // Each panel can be unavailable independently.
+      void this.fetchPool().catch(() => undefined);
+      void this.fetchAcitveValdiators().catch(() => undefined);
       return await this.fetchParams();
     },
     async fetchParams() {

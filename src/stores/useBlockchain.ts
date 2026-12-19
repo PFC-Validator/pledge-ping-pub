@@ -123,7 +123,7 @@ export const useBlockchain = defineStore('blockchain', {
       const blocks = useBlockModule();
       const distribution = useDistributionStore();
       const params = useParamStore();
-      if (this.awaitingLaunch) staking?.$reset();
+      staking?.$reset();
       bank.$reset();
       // A patch given as an object is merged into what is there, so the blocks are replaced one by one.
       base.$patch((state) => {
@@ -138,15 +138,18 @@ export const useBlockchain = defineStore('blockchain', {
       params.$reset();
 
       base.initial();
-      // Continue the block polls, but wait for the first reading before loading module data.
-      if (this.awaitingLaunch) return;
-      const stakingRead = staking?.init();
-      gov.initial();
-      mint.initial();
-      distribution.initial();
+    },
+
+    // The shell starts these reads once the first block arrives, including after an outage.
+    async loadModules() {
+      const client = this.rpc;
+      const stakingRead = this.isConsumerChain ? undefined : useStakingStore().init();
+      useGovStore().initial();
+      useMintStore().initial();
+      useDistributionStore().initial();
       // The supply is asked for in the staking token, so it waits for the staking parameters.
       await stakingRead?.catch(() => undefined);
-      bank.initial();
+      if (client === this.rpc) useBankStore().initial();
     },
 
     randomEndpoint(chainName: string): Endpoint | undefined {

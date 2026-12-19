@@ -59,6 +59,8 @@ export const useLanes = defineStore('lanes', {
   state: () => {
     return {
       refreshing: false,
+      overview: false,
+      retries: {} as Record<string, { delay: number; after: number }>,
       readings: {} as Record<string, LaneReading>,
       releases: {} as Record<string, LaneRelease>,
     };
@@ -89,16 +91,16 @@ export const useLanes = defineStore('lanes', {
     },
   },
   actions: {
-    async refresh() {
+    async refresh(manual = false) {
       if (document.hidden || this.refreshing) return;
       this.refreshing = true;
       try {
-        await this.readLanes();
+        await this.readLanes(manual);
       } finally {
         this.refreshing = false;
       }
     },
-    async readLanes() {
+    async readLanes(manual = false) {
       const chains = useDashboard().chains;
       const base = useBaseStore();
       const blockchain = useBlockchain();
@@ -106,7 +108,9 @@ export const useLanes = defineStore('lanes', {
       await Promise.all(
         railTabs(chains).map(async (tab) => {
           const lane = { chainName: tab.chainName };
-          const current = blockchain.chainName === lane.chainName;
+          const current = !this.overview && blockchain.chainName === lane.chainName;
+          const retry = this.retries[tab.chainName];
+          if (!current && !manual && retry && Date.now() < retry.after) return;
           const endpoint = current
             ? blockchain.endpoint?.address
             : chains[lane.chainName]?.endpoints?.rest?.[0]?.address;
@@ -149,8 +153,11 @@ export const useLanes = defineStore('lanes', {
               blockMs,
               failed: false,
             };
+            delete this.retries[tab.chainName];
             if (!this.releases[lane.chainName]) await this.readRelease(lane.chainName, endpoint);
           } catch (error) {
+            const delay = Math.min(60000, (retry?.delay || REFRESH_INTERVAL) * 2);
+            this.retries[tab.chainName] = { delay, after: Date.now() + delay };
             this.readings[lane.chainName] = {
               height: '',
               time: '',

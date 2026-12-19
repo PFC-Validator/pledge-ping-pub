@@ -33,6 +33,8 @@ const ageLabel = computed(() => !Number.isFinite(age.value) ? '—' : age.value 
         <span class="caption" v-if="unavailable">History unavailable</span>
         <span class="caption" v-else-if="!blocks.length">Reading blocks…</span>
         <span class="late" v-else-if="!visible.length">No blocks in this window</span>
+        <i v-for="block in visible" :key="'tick-' + block.height" class="tick" aria-hidden="true"
+          :style="{ left: (1 - (now - block.time) / 90000) * 100 + '%' }" />
         <RouterLink v-for="block in visible" :key="block.height" class="mark"
           :to="'/' + item.chainName + '/block/' + block.height"
           :style="{ left: (1 - (now - block.time) / 90000) * 100 + '%' }"
@@ -51,6 +53,14 @@ const ageLabel = computed(() => !Number.isFinite(age.value) ? '—' : age.value 
           <i v-for="n in reading.activeSet" :key="n" :class="{ missing: n > reading.signed.length }"></i>
         </span>
       </RouterLink>
+      <details v-if="visible.length" class="block-list">
+        <summary>Browse recent blocks</summary>
+        <RouterLink v-for="block in [...visible].reverse()" :key="block.height"
+          :to="'/' + item.chainName + '/block/' + block.height">
+          <span>#{{ int(block.height) }}</span>
+          <span>{{ clock(block.time) }}</span>
+        </RouterLink>
+      </details>
     </template>
     <span v-else class="inactive" :class="{ 't-danger': reading?.failed && !item.staged }">
       {{ item.staged ? 'Launch pending' : reading?.failed ? 'Node unreachable' : 'Connecting…' }}
@@ -83,6 +93,14 @@ a:hover { text-decoration: underline; }
 .count i { flex: 1; max-width: 12px; height: 7px; background: hsl(var(--live)); }
 .count .missing { background: hsl(var(--danger)); }
 .narrow { display: none; }
+.block-list, .tick { display: none; }
+@media (max-width: 1100px), (pointer: coarse) {
+  .mark { display: none; }
+  .tick { display: block; position: absolute; width: 5px; height: 24px; transform: translateX(-50%); background: hsl(var(--ink)); }
+  .block-list { display: block; grid-column: 1 / -1; }
+  .block-list summary, .block-list a { min-height: 44px; padding-block: 12px; color: hsl(var(--ink)); cursor: pointer; }
+  .block-list a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; border-top: 1px solid hsl(var(--line)); }
+}
 @media (max-width: 900px) {
   .track { grid-column: 1 / -1; grid-row: 2; }
   .narrow { display: block; }
