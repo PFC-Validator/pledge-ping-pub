@@ -18,6 +18,8 @@ import BlockActivity from '@/components/charts/BlockActivity.vue';
 import BlockRelay from '@/components/charts/BlockRelay.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import CoinLines from '@/components/CoinLines.vue';
+import VeronaOverview from '@/components/VeronaOverview.vue';
+import VeronaServices from '@/components/VeronaServices.vue';
 import MarketPanel from '@/components/MarketPanel.vue';
 import type { Endpoint } from '@/types/chaindata';
 import type { Coin, Validator } from '@/types';
@@ -270,7 +272,8 @@ async function copy(text: string) {
 
 <template>
   <div>
-    <div class="pagehead">
+    <VeronaOverview v-if="edition.edition === 'verona'" />
+    <div v-else class="pagehead">
       <div class="pagehead-main">
         <h1>
           <span class="status" :class="{ 'status--idle': headLed === 'led--idle', 'status--danger': headLed === 'led--danger' }">
@@ -295,6 +298,8 @@ async function copy(text: string) {
         </button>
       </div>
     </div>
+
+    <VeronaServices v-if="edition.edition === 'verona'" />
 
     <!-- A staged lane, before its API answers -->
     <!-- The shell carries the banner that says the lane is not answering. -->

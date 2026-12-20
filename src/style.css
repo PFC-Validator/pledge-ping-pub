@@ -1,5 +1,6 @@
 @import './styles/tokens.css';
 @import './styles/journal.css';
+@import './styles/verona.css';
 
 @tailwind base;
 @tailwind components;

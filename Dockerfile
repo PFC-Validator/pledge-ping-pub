@@ -5,7 +5,7 @@ COPY package.json yarn.lock ./
 RUN yarn install --frozen-lockfile
 COPY . .
 
-# Which edition of the explorer to build, "pledge" or "phoenix". The build reads it, as it reads VITE_EDITION
+# Which edition of the explorer to build, "pledge", "phoenix" or "verona". The build reads it, as it reads VITE_EDITION
 # locally; see editions/.
 ARG VITE_EDITION=pledge
 ARG VITE_BUILD_VERSION

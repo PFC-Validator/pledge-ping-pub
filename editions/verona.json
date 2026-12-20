@@ -1,0 +1,17 @@
+{
+  "edition": "verona",
+  "chains": "verona",
+  "name": "Verona",
+  "title": "Verona Explorer",
+  "description": "Explore Xion mainnet blocks, transactions, validators and IBC transfers on Verona.",
+  "icon": "/verona.svg",
+  "iconAlt": "Verona",
+  "mark": "/verona.svg",
+  "brand": "Verona",
+  "noun": "chain",
+  "lineage": false,
+  "sharedChainId": false,
+  "readOnly": true,
+  "rehearsal": false,
+  "sites": [{ "label": "Verona", "href": "https://verona.dev/" }]
+}

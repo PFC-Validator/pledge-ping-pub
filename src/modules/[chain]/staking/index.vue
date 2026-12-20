@@ -190,7 +190,11 @@ const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
 
 <template>
   <div>
-    <PageHead page="Staking" :sub="sub" />
+    <PageHead page="Staking" :sub="sub">
+      <template v-if="edition.edition === 'verona'" #actions>
+        <RouterLink class="btn" to="/verona/insights?view=power">Voting power concentration</RouterLink>
+      </template>
+    </PageHead>
 
     <dl class="readout">
       <div>

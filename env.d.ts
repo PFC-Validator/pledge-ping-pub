@@ -15,7 +15,7 @@ interface ImportMetaEnv {
     readonly VITE_IBC_USE_GITHUB_API?: string,
     readonly VITE_DEFAULT_THEME?: 'light' | 'dark',
     // Which edition this build is. See editions/.
-    readonly VITE_EDITION?: 'pledge' | 'phoenix',
+    readonly VITE_EDITION?: 'pledge' | 'phoenix' | 'verona',
 }
 
 interface ImportMeta {

@@ -26,6 +26,7 @@ import type { Block } from '@/types';
 // The tab order of the module pages. A module that is not named goes after these, in the order of its route.
 const TAB_ORDER = [
   'dashboard',
+  'insights',
   'staking',
   'liquid-staking',
   'alliances',

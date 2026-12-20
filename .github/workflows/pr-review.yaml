@@ -31,7 +31,7 @@ jobs:
       - name: Run explorer regression tests
         run: node --test scripts/test-*.mjs
 
-      - name: Test archive proxy for both editions
+      - name: Test archive proxy for all editions
         run: sh scripts/test-archive-proxy.sh
 
       - name: Build
@@ -46,3 +46,9 @@ jobs:
         env:
           NODE_OPTIONS: --max_old_space_size=4096
           VITE_EDITION: phoenix
+
+      - name: Build the Verona edition
+        run: yarn build-only
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+          VITE_EDITION: verona

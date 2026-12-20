@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 const json = file => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
 
 test('editions with duplicate lane IDs must keep signing disabled', () => {
-  for (const name of ['pledge', 'phoenix']) {
+  for (const name of ['pledge', 'phoenix', 'verona']) {
     const edition = json('editions/' + name + '.json');
     const folder = 'chains/' + edition.chains + '/';
     const ids = readdirSync(new URL('../' + folder, import.meta.url))

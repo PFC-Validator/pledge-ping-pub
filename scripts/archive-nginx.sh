@@ -22,6 +22,14 @@ map $request_uri $archive_target {
 }
 MAP
     ;;
+  verona)
+    # Verona has a GraphQL reader, no Terra REST archive.
+    sed -e 's/server_name _;/server_name verona.pfc.zone;/' -e '/^map .*[$]archive_read {/,/^}/d' \
+        -e '/^  location \^~ \/archive\//,/^  }/c\
+  location ^~ /archive/ { return 404; }
+' -e '/# EDITION_SERVICES/r scripts/verona-services.conf' nginx.conf
+    exit 0
+    ;;
   *) echo "Unknown explorer edition" >&2; exit 1 ;;
 esac
 sed "s|ARCHIVE_PREFIX|$prefix|g" nginx.conf

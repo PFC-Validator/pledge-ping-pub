@@ -11,7 +11,7 @@ import { fromBase64 } from '@cosmjs/encoding';
 const FETCH_ALL_BLOCKS = import.meta.env.VITE_FETCH_ALL_BLOCKS === 'true';
 const RECENT_BLOCKS_LIMIT = Number(import.meta.env.VITE_RECENT_BLOCK_LIMIT) || 50;
 type Theme = 'light' | 'dark';
-const DEFAULT_THEME: Theme = import.meta.env.VITE_DEFAULT_THEME === 'light' ? 'light' : 'dark';
+const DEFAULT_THEME: Theme = (import.meta.env.VITE_DEFAULT_THEME || (import.meta.env.VITE_EDITION === 'verona' ? 'light' : 'dark')) === 'light' ? 'light' : 'dark';
 
 // The chain the run of recent blocks belongs to. The three Pledge lanes share one chain-id, so the chain-id
 // cannot tell them apart; the chain the store is on can.

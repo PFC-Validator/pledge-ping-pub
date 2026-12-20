@@ -144,7 +144,7 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
           <span class="lite">Explorer</span>
         </RouterLink>
 
-        <NavBarLaneSwitcher />
+        <NavBarLaneSwitcher v-if="edition.edition !== 'verona'" />
 
         <nav class="topnav" :aria-label="`${edition.brand} sites`">
           <a
@@ -164,7 +164,7 @@ const quiet = computed(() => !home.value && endpoint.silent && !(baseStore.conne
         <div class="topbar-ctl">
           <NavbarSearch />
           <NavBarI18n />
-          <NavBarKeplr />
+          <NavBarKeplr v-if="edition.edition !== 'verona'" />
           <NavbarThemeSwitcher />
         </div>
       </div>
