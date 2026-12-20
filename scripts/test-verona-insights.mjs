@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activity, concentration, summarize } from '../src/libs/veronaActivity.ts';
+import { concentration } from '../src/libs/votingPower.ts';
+import { activity, summarize } from '../src/libs/veronaActivity.ts';
 import { extend, units } from '../src/libs/veronaReader.ts';
 
 const alice = 'xion1' + 'a'.repeat(38),

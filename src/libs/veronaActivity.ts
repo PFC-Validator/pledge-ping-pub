@@ -226,24 +226,3 @@ export function summarize(rows: Activity[]) {
     relayers: [...relayers].sort((a, b) => b[1].count - a[1].count),
   };
 }
-
-export function concentration(input: { key: string; power: number }[]) {
-  const sorted = [...input].sort((a, b) => b.power - a.power);
-  const total = sorted.reduce((s, v) => s + v.power, 0);
-  if (
-    !Number.isSafeInteger(total) ||
-    !total ||
-    sorted.some((v) => v.power <= 0 || !Number.isSafeInteger(v.power)) ||
-    new Set(sorted.map((v) => v.key)).size !== sorted.length
-  )
-    throw Error('Invalid voting power');
-  let cumulative = 0;
-  const rows = sorted.map((v) => ({ ...v, share: v.power / total, cumulative: (cumulative += v.power) / total }));
-  return {
-    rows,
-    third: rows.findIndex((v) => v.cumulative >= 1 / 3) + 1,
-    quorum: rows.findIndex((v) => v.cumulative > 2 / 3) + 1,
-    effective: 1 / rows.reduce((s, v) => s + v.share ** 2, 0),
-    gini: rows.reduce((s, v, i) => s + (rows.length - 2 * i - 1) * v.share, 0) / rows.length,
-  };
-}

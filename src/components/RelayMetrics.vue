@@ -13,6 +13,7 @@ type Path = {
 };
 const props = defineProps<{ chain: string }>();
 const paths = ref<Path[]>([]);
+const feed = ref('');
 const stamp = ref('');
 const warning = ref('');
 const failed = ref(false);
@@ -27,6 +28,18 @@ onMounted(async () => {
     if (!r.ok) throw Error();
     const data = await r.json();
     if (data.storage_error || data.window_ms !== 86400000) throw Error();
+    const local = data.feeds?.find(
+      (f: { chain: string }) => f.chain === props.chain
+    );
+    if (local)
+      feed.value = [
+        local.name,
+        local.status,
+        local.height && '#' + local.height.toLocaleString('en-US'),
+        local.gaps && local.gaps + ' gaps',
+      ]
+        .filter(Boolean)
+        .join(' · ');
     paths.value = [...(data.paths || []), ...(data.discovered || [])]
       .filter((p) => p.source === props.chain || p.destination === props.chain)
       .sort(
@@ -37,9 +50,15 @@ onMounted(async () => {
       .slice(0, 16)
       .replace('T', ' ');
     warning.value = [
-      data.truncated || data.discovery_truncated ? 'Some paths were omitted from this report.' : '',
-      Date.now() - data.generated_ms > 600000 ? 'These metrics are over ten minutes old.' : '',
-    ].filter(Boolean).join(' ');
+      data.truncated || data.discovery_truncated
+        ? 'Some paths were omitted from this report.'
+        : '',
+      Date.now() - data.generated_ms > 600000
+        ? 'These metrics are over ten minutes old.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
   } catch {
     failed.value = true;
   }
@@ -51,6 +70,7 @@ const seconds = (ms: number) =>
   <section class="panel">
     <div class="panel-h">
       <h2>Packet round trips · 24h</h2>
+      <span v-if="feed" class="meta">{{ feed }}</span>
       <a href="https://ibc.pfc.zone/">PFC IBC ↗</a>
     </div>
     <div class="panel-b">
@@ -63,29 +83,48 @@ const seconds = (ms: number) =>
         </p>
         <p v-if="warning" class="t-warn">{{ warning }}</p>
         <p v-if="!paths.length">No paths reported for {{ chain }}.</p>
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-left">
+        <div v-else class="tscroll">
+          <table class="tbl">
             <thead>
               <tr>
                 <th>Route</th>
                 <th>Coverage</th>
-                <th>Samples</th>
+                <th class="r">Sent</th>
+                <th class="r">Timeouts</th>
+                <th class="r">Samples</th>
                 <th>Median</th>
                 <th>95th percentile</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(p, i) in paths" :key="i">
-                <td>
+                <td data-label="Route">
                   {{ p.source }} · {{ p.source_channel }} →
                   {{ p.destination }} · {{ p.destination_channel }}
                 </td>
-                <td>{{ p.coverage }} {{ p.observed_on?.join(', ') }}</td>
-                <td>{{ p.roundtrip?.samples || '—' }}</td>
-                <td>
+                <td data-label="Coverage">
+                  {{ p.coverage }}
+                  {{
+                    p.coverage === 'partial' ? p.observed_on?.join(', ') : ''
+                  }}
+                </td>
+                <td data-label="Sent" class="r">
+                  {{ p.coverage === 'full' || p.sent ? (p.sent ?? '—') : '—' }}
+                </td>
+                <td data-label="Timeouts" class="r">
+                  {{
+                    p.coverage === 'full' || p.timeouts
+                      ? (p.timeouts ?? '—')
+                      : '—'
+                  }}
+                </td>
+                <td data-label="Samples" class="r">
+                  {{ p.roundtrip?.samples || '—' }}
+                </td>
+                <td data-label="Median">
                   {{ p.roundtrip?.samples ? seconds(p.roundtrip.p50_ms) : '—' }}
                 </td>
-                <td>
+                <td data-label="95th percentile">
                   {{ p.roundtrip?.samples ? seconds(p.roundtrip.p95_ms) : '—' }}
                 </td>
               </tr>
@@ -97,10 +136,38 @@ const seconds = (ms: number) =>
   </section>
 </template>
 <style scoped>
-th,
-td {
-  padding: 0.7rem 0.75rem 0.7rem 0;
-  border-bottom: 1px solid hsl(var(--line));
-  white-space: nowrap;
+@media (max-width: 700px) {
+  .tbl thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .tbl,
+  .tbl tbody {
+    display: block;
+  }
+  .tbl tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 14px 0;
+    border-bottom: 1px solid hsl(var(--line));
+  }
+  .tbl tbody td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tbl tbody td:first-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .tbl tbody td:not(:first-child)::before {
+    display: block;
+    content: attr(data-label);
+    color: hsl(var(--text-3));
+    font-size: var(--fs-11);
+  }
 }
 </style>

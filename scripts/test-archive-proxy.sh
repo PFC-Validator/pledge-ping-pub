@@ -78,6 +78,10 @@ for edition in pledge phoenix verona; do
     continue
   fi
   if [ "$edition" = phoenix ]; then
+    result=$(curl -fsS -H 'Cookie: fixture=true' -H 'Authorization: fixture' "$root/ibc/stats")
+    test "$result" = "streamer-portal.$reader/api/stats?window=24h||"
+    test "$(curl -s -o /dev/null -w '%{http_code}' "$root/ibc/stats?window=7d")" = 404
+    test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/ibc/stats")" = 405
     lanes="phoenix legacy"
     forbidden="pledge-2/coverage pledge-3/coverage"
   else

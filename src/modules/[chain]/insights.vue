@@ -2,7 +2,7 @@
 import { computed, shallowRef, ref, watch, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import PageHead from '@/components/PageHead.vue';
-import VeronaPower from '@/components/VeronaPower.vue';
+import VotingPower from '@/components/VotingPower.vue';
 import RelayMetrics from '@/components/RelayMetrics.vue';
 import VeronaIBC from '@/components/VeronaIBC.vue';
 import VeronaAccounts from '@/components/VeronaAccounts.vue';
@@ -98,7 +98,7 @@ watch(windowData, () => (selected.value = ''));
         >{{ label }}</RouterLink
       >
     </nav>
-    <VeronaPower v-if="view === 'power'" :key="refresh" />
+    <VotingPower v-if="view === 'power'" :key="refresh" />
     <template v-else>
       <RelayMetrics v-if="view === 'ibc'" chain="xion-mainnet-1" :key="refresh" />
       <div class="note" role="status">

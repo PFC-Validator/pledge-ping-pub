@@ -5,6 +5,7 @@ import { useBlockchain } from '@/stores';
 import { int } from '@/libs/format';
 import { PageRequest, type Channel, type Connection, type Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
+import RelayMetrics from '@/components/RelayMetrics.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import { edition } from '@/libs/edition';
@@ -100,9 +101,16 @@ const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
       v-if="!detail"
       page="IBC"
       :sub="sub"
-    />
+    >
+      <template v-if="edition.edition === 'phoenix'" #actions>
+        <RouterLink class="btn" :to="{ query: route.query.view === 'relays' ? {} : {view: 'relays'} }">
+          {{ route.query.view === 'relays' ? 'Connections and channels' : 'Relay metrics · 24h' }}
+        </RouterLink>
+      </template>
+    </PageHead>
 
-    <div v-if="!detail" class="cols">
+    <RelayMetrics v-if="!detail && edition.edition === 'phoenix' && route.query.view === 'relays'" chain="phoenix-1" />
+    <div v-else-if="!detail" class="cols">
       <section class="panel">
         <div class="panel-h">
           <h2>{{ view === 'connections' ? 'Connections' : 'Channels' }}</h2>

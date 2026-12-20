@@ -2,37 +2,25 @@
 import { computed, shallowRef, watch, ref } from 'vue';
 import { useBlockchain, useStakingStore } from '@/stores';
 import { int, percent } from '@/libs/format';
-import { concentration } from '@/libs/veronaActivity';
-import { lcd, short } from '@/libs/veronaReader';
+import { readPower } from '@/libs/votingPower';
+import ValidatorWho from '@/components/ValidatorWho.vue';
 const chain = useBlockchain(),
   staking = useStakingStore();
 const names = computed(() => new Map(staking.validators.map((v) => [v.consensus_pubkey?.key, v])));
-const set = shallowRef<ReturnType<typeof concentration>>();
-const failed = ref(false),
-  height = ref('');
+const set = shallowRef<Awaited<ReturnType<typeof readPower>>>();
+const failed = ref(false);
+const retry = ref(0);
 watch(
-  () => chain.endpoint?.address,
-  async (endpoint, _, cleanup) => {
+  [() => chain.endpoint?.address, () => chain.chainName, retry],
+  async ([endpoint], _, cleanup) => {
+    set.value = undefined;
+    failed.value = !endpoint;
     if (!endpoint) return;
     const c = new AbortController();
     cleanup(() => c.abort());
-    failed.value = false;
-    set.value = undefined;
     try {
-      const data = await lcd(
-        endpoint,
-        '/cosmos/base/tendermint/v1beta1/validatorsets/latest?pagination.limit=100',
-        c.signal
-      );
-      if (c.signal.aborted) return;
-      if (data.pagination?.next_key || data.validators.length !== Number(data.pagination?.total)) throw Error();
-      set.value = concentration(
-        data.validators.map((v: { pub_key: { key: string }; voting_power: string }) => ({
-          key: v.pub_key.key,
-          power: Number(v.voting_power),
-        }))
-      );
-      height.value = data.block_height;
+      const result = await readPower(endpoint, c.signal);
+      if (!c.signal.aborted) set.value = result;
     } catch {
       if (!c.signal.aborted) failed.value = true;
     }
@@ -41,7 +29,7 @@ watch(
 );
 </script>
 <template>
-  <div v-if="set">
+  <div v-if="set" class="power-report">
     <dl class="readout">
       <div>
         <dt>Validators</dt>
@@ -67,7 +55,7 @@ watch(
     <section class="panel">
       <div class="panel-h">
         <h2>Cumulative voting power</h2>
-        <span class="meta">Consensus set · #{{ int(height) }}</span>
+        <span class="meta">Consensus set · #{{ int(set.height) }}</span>
       </div>
       <p class="panel-b">
         If the largest {{ set.third }} validators stop signing together, the remaining power cannot commit a block.
@@ -90,11 +78,8 @@ watch(
             <tr v-for="(r, i) in set.rows" :key="r.key">
               <td>{{ i + 1 }}</td>
               <td>
-                <RouterLink
-                  v-if="names.has(r.key)"
-                  :to="'/verona/staking/' + names.get(r.key)?.operator_address"
-                  >{{ names.get(r.key)?.description.moniker }}</RouterLink
-                ><span v-else :title="r.key">{{ short(r.key) }}</span>
+                <ValidatorWho v-if="names.has(r.key)" :validator="names.get(r.key)" sub="" />
+                <span v-else class="mono" :title="r.key">{{ r.key.slice(0, 10) }}…{{ r.key.slice(-6) }}</span>
               </td>
               <td>{{ int(r.power) }}</td>
               <td>{{ percent(r.share) }}</td>
@@ -118,5 +103,14 @@ watch(
   </div>
   <p v-else role="status">
     {{ failed ? 'The API did not return a complete consensus set.' : 'Reading voting power…' }}
+    <button v-if="failed" class="btn" @click="retry++">Retry</button>
   </p>
 </template>
+<style scoped>
+.power-report .panel { margin-top: 1rem; }
+.power-report .bar { margin-right: .5rem; }
+.power-report .bar i { background: hsl(var(--accent-line)); }
+@media (max-width: 640px) {
+  .readout > div:last-child { grid-column: 1 / -1; }
+}
+</style>

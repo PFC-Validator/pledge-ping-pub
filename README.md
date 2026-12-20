@@ -29,7 +29,7 @@ each has its own chains, wordmark and vocabulary:
 | Edition | `VITE_EDITION` | Site | Chains | Image tags |
 | --- | --- | --- | --- | --- |
 | Pledge (the default) | `pledge` | `ping.pledge.pfc.zone` | `chains/pledge/` | `sha-<sha>`, `latest`, `vX.Y.Z` |
-| Terra, Phoenix-1 | `phoenix` | `ping.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix`, `vX.Y.Z-phoenix` |
+| Terra, Phoenix-1 | `phoenix` | `explorer.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix`, `vX.Y.Z-phoenix` |
 | Verona, Xion mainnet | `verona` | `verona.pfc.zone` | `chains/verona/` | `sha-<sha>-verona`, `verona`, `vX.Y.Z-verona` |
 
 The image is `ghcr.io/pfc-validator/pledge-ping-pub`; the workflow builds and
@@ -173,3 +173,15 @@ relay panel filters by chain ID and labels one-sided observations. The homepage
 samples up to 100 archived transactions. The three RPC reads fall back to the
 public Burnt RPC on upstream 502/503/504 and identify that source in
 `X-Verona-Source`. No archive data is sent to the fallback.
+
+### Shared network reports
+
+On Phoenix and Pledge, open Staking → Voting power concentration. The report
+reads the selected endpoint's consensus set at one height. Incomplete sets
+and duplicate keys suppress the calculation. Verona uses the same report in
+Insights. Validator images use the shared Keybase lookup and fall back to initials.
+
+Phoenix IBC → Relay metrics reads the same fixed 24-hour relay portal report
+as Verona through GET /ibc/stats. This route requires access to the
+streamer-portal Service in phoenix-reader. Pledge does not expose the mainnet
+report because its rehearsal lanes share the Phoenix chain ID.

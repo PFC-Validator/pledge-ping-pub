@@ -4,12 +4,16 @@ import { useBaseStore, useBlockchain, useFormatter, useMintStore, useStakingStor
 import { int, percent, span } from '@/libs/format';
 import { consensusAddress } from '@/libs/validators';
 import { useActiveSet } from '@/composables/useActiveSet';
+import VotingPower from '@/components/VotingPower.vue';
+import { useRoute } from 'vue-router';
 import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import type { SlashingParam, Validator } from '@/types';
 import { edition } from '@/libs/edition';
 
+const route = useRoute();
+const showPower = computed(() => edition.edition !== 'verona' && route.query.view === 'power');
 const props = defineProps(['chain']);
 
 const staking = useStakingStore();
@@ -194,8 +198,16 @@ const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
       <template v-if="edition.edition === 'verona'" #actions>
         <RouterLink class="btn" to="/verona/insights?view=power">Voting power concentration</RouterLink>
       </template>
+      <template v-else #actions>
+        <nav class="seg" aria-label="Staking view">
+          <RouterLink class="btn" :aria-current="!showPower ? 'page' : undefined" :to="{query: {}}">Validators</RouterLink>
+          <RouterLink class="btn" :aria-current="showPower ? 'page' : undefined" :to="{query: {view: 'power'}}">Voting power concentration</RouterLink>
+        </nav>
+      </template>
     </PageHead>
 
+    <VotingPower v-if="showPower" :key="props.chain" />
+    <template v-else>
     <dl class="readout">
       <div>
         <dt>Inflation</dt>
@@ -316,5 +328,9 @@ const unbondingSpan = computed(() => span(staking.params?.unbonding_time));
         </div>
       </section>
     </div>
+    </template>
   </div>
 </template>
+<style scoped>
+.seg a[aria-current] { background: hsl(var(--accent-fill)); color: hsl(var(--on-accent)); }
+</style>

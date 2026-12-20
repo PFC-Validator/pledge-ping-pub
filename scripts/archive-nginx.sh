@@ -21,13 +21,15 @@ map $request_uri $archive_target {
   default phoenix-archive-api.phoenix-reader.svc.cluster.local:8080/v1/phoenix-1/1;
 }
 MAP
+    sed -e "s|ARCHIVE_PREFIX|$prefix|g" -e '/# EDITION_SERVICES/r scripts/relay-stats.conf' nginx.conf
+    exit 0
     ;;
   verona)
     # Verona has a GraphQL reader, no Terra REST archive.
     sed -e 's/server_name _;/server_name verona.pfc.zone;/' -e '/^map .*[$]archive_read {/,/^}/d' \
         -e '/^  location \^~ \/archive\//,/^  }/c\
   location ^~ /archive/ { return 404; }
-' -e '/# EDITION_SERVICES/r scripts/verona-services.conf' nginx.conf
+' -e '/# EDITION_SERVICES/r scripts/verona-services.conf' -e '/# EDITION_SERVICES/r scripts/relay-stats.conf' nginx.conf
     exit 0
     ;;
   *) echo "Unknown explorer edition" >&2; exit 1 ;;

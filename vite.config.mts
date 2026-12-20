@@ -68,6 +68,18 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      ...(['phoenix', 'verona'].includes(editionName) ? {
+        '^/ibc/stats$': {
+          target: 'https://ibc.pfc.zone', changeOrigin: true,
+          rewrite: () => '/api/stats?window=24h',
+          configure(proxy) {
+            proxy.on('proxyReq', request => {
+              request.removeHeader('cookie');
+              request.removeHeader('authorization');
+            });
+          },
+        },
+      } : {}),
       ...(editionName === 'verona' ? {
         '^/graphql$': {
           target: 'http://127.0.0.1:18787',
@@ -78,16 +90,6 @@ export default defineConfig({
                 // The local reader's Nginx forwards Host 127.0.0.1:8787 to GraphQL.
                 request.setHeader('Origin', 'http://127.0.0.1:8787');
               }
-              request.removeHeader('cookie');
-              request.removeHeader('authorization');
-            });
-          },
-        },
-        '^/ibc/stats$': {
-          target: 'https://ibc.pfc.zone', changeOrigin: true,
-          rewrite: () => '/api/stats?window=24h',
-          configure(proxy) {
-            proxy.on('proxyReq', request => {
               request.removeHeader('cookie');
               request.removeHeader('authorization');
             });
