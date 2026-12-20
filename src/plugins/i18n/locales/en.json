@@ -2,6 +2,7 @@
   "module": {
     "overview": "Overview",
     "insights": "Insights",
+    "graphql": "GraphQL",
     "dashboard": "Dashboard",
     "blocks": "Blocks",
     "treasury": "Treasury",

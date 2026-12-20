@@ -185,3 +185,11 @@ Phoenix IBC → Relay metrics reads the same fixed 24-hour relay portal report
 as Verona through GET /ibc/stats. This route requires access to the
 streamer-portal Service in phoenix-reader. Pledge does not expose the mainnet
 report because its rehearsal lanes share the Phoenix chain ID.
+
+### Verona GraphQL reference
+
+Open `/verona/graphql` for live archive coverage, a block-height check, and
+the searchable public query schema. Run a fixed example or copy its cURL
+request for `POST https://verona.pfc.zone/graphql`. Coverage counts only
+stored inclusive ranges and excludes internal gaps. The page relies on the
+existing same-origin reader and is excluded from Phoenix and Pledge.

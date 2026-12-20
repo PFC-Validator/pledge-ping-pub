@@ -15,7 +15,7 @@
   "assets": [
     { "base": "uxion", "symbol": "VERONA", "exponent": "6", "coingecko_id": "xion-2", "logo": "/verona.svg" }
   ],
-  "features": ["dashboard", "insights", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account"],
+  "features": ["dashboard", "insights", "graphql", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account"],
   "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"],
   "keplr_price_step": { "low": 0.001, "average": 0.001, "high": 0.01 }
 }

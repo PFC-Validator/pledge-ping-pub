@@ -46,7 +46,7 @@ export default defineConfig({
     vue(),
     Pages({
       dirs: ['./src/modules', './src/pages'],
-      exclude: editionName === 'verona' ? ['**/*.ts'] : ['**/*.ts', '**/insights.vue'], // only load .vue as modules
+      exclude: editionName === 'verona' ? ['**/*.ts'] : ['**/*.ts', '**/insights.vue', '**/graphql.vue'], // only load .vue as modules
     }),
     AutoImport({
       imports: ['vue', 'vue-router', '@vueuse/core', 'vue-i18n', 'pinia'],

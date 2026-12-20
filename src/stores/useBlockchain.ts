@@ -27,6 +27,7 @@ import type { Block } from '@/types';
 const TAB_ORDER = [
   'dashboard',
   'insights',
+  'graphql',
   'staking',
   'liquid-staking',
   'alliances',

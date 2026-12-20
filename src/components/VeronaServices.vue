@@ -51,11 +51,7 @@ onUnmounted(() => {
         <p v-else>{{ rpc === null ? 'Unavailable' : 'Reading…' }}</p>
       </div>
       <div>
-        <details>
-          <summary class="underline">GraphQL archive</summary>
-          <code>POST /graphql</code>
-          <p class="mono">{archive{chainId firstHeight lastHeight}}</p>
-        </details>
+        <RouterLink class="underline" to="/verona/graphql">GraphQL archive →</RouterLink>
         <p v-if="archive" class="num">
           #{{ int(archive.first) }} – #{{ int(archive.last) }}
         </p>
@@ -98,9 +94,6 @@ onUnmounted(() => {
   grid-template-columns: 1fr 1.4fr 2.5fr;
   gap: 1rem;
   overflow-wrap: anywhere;
-}
-summary {
-  cursor: pointer;
 }
 @media (max-width: 800px) {
   .services {
