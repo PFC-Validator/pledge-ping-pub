@@ -68,3 +68,31 @@ test('wrong windows and storage errors cannot masquerade as empty reports', () =
   assert.equal(peer.local, undefined);
   assert.equal(peer.inbound, 9);
 });
+test('distinguishes historical network gaps from pending and local losses', () => {
+  const warning = (extra) =>
+    summarizeRelay({ ...report, discovery_truncated: true, ...extra }, '24h')
+      .warnings;
+  assert.match(
+    warning({ discovery_unattributed_gap_ms: 60000 })[0],
+    /1970-01-01 00:01 UTC.*unknown/
+  );
+  assert.match(warning({})[0], /network/);
+  const feeds = [
+    { ...report.feeds[0], evicted: 120, discovery_evicted: 15 },
+    {
+      chain: 'other',
+      name: 'Other',
+      status: 'fresh',
+      discovery_repair_pending: 3,
+    },
+  ];
+  assert.deepEqual(warning({ feeds }), ['Replaying blocks for Other.']);
+  assert.deepEqual(
+    warning({ feeds: [{ ...feeds[0], discovery_last_gap_ms: 60000 }] }),
+    ['Discovery gaps recorded for Verona.']
+  );
+  assert.match(
+    warning({ feeds: [{ ...feeds[0], discovery_rejected: 1 }] }).join(' '),
+    /Verona reader coverage/
+  );
+});

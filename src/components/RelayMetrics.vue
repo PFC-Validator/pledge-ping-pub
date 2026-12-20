@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { relayCoverage } from '@/libs/relayCoverage';
 import { ref, onMounted, onUnmounted } from 'vue';
 type Path = {
   source: string;
@@ -50,9 +51,7 @@ onMounted(async () => {
       .slice(0, 16)
       .replace('T', ' ');
     warning.value = [
-      data.truncated || data.discovery_truncated
-        ? 'Some paths were omitted from this report.'
-        : '',
+      ...relayCoverage(data),
       Date.now() - data.generated_ms > 600000
         ? 'These metrics are over ten minutes old.'
         : '',

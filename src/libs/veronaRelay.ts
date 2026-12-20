@@ -1,3 +1,4 @@
+import { relayCoverage } from './relayCoverage.ts';
 export const windows = {
   '1h': 3600000,
   '6h': 21600000,
@@ -44,6 +45,7 @@ type Feed = {
   evicted: number;
   discovery_status: string;
   discovery_gaps: number;
+  discovery_rejected: number;
 };
 type Route = Traffic & {
   source: string;
@@ -134,16 +136,14 @@ export function summarizeRelay(data: Report, period: Period) {
   ].sort((a, b) => b.packets - a.packets);
   const count = (inbound: boolean) =>
     paths.reduce((n, p) => n + (p.inbound === inbound ? p.packets : 0), 0);
-  const warnings: string[] = [];
-  if (data.truncated || data.discovery_truncated)
-    warnings.push('The portal omitted some records.');
+  const warnings = relayCoverage(data);
   if (!feed || feed.status !== 'fresh' || !local)
     warnings.push('Local observations may be missing.');
   if (
     feed &&
     (feed.gaps ||
       feed.rejected ||
-      feed.evicted ||
+      feed.discovery_rejected ||
       feed.discovery_gaps ||
       (feed.discovery_status && feed.discovery_status !== 'fresh'))
   )
