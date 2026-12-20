@@ -57,22 +57,24 @@ for edition in pledge phoenix verona; do
     exit 1
   fi
   if [ "$edition" = verona ]; then
-    for path in rpc/status rpc/block 'rpc/block_results?height=123' ibc/observations ibc/stats graphql; do
+    for path in rpc/status rpc/block 'rpc/block_results?height=123' ibc/observations ibc/stats ibc/stats/1h ibc/stats/6h ibc/stats/7d graphql; do
       method=GET
       target=verona-reader.pfc.svc.cluster.local/$path
       case "$path" in
         ibc/stats) target="streamer-portal.$reader/api/stats?window=24h" ;;
+        ibc/stats/*) target="streamer-portal.$reader/api/stats?window=${path##*/}" ;;
         graphql) method=POST ;;
         rpc/*) target=verona-rpc.pfc.svc.cluster.local/${path#rpc/} ;;
       esac
       result=$(curl -fsS -X "$method" -H 'Cookie: fixture=true' -H 'Authorization: fixture' "$root/$path")
       test "$result" = "$target||" || { echo "Unexpected route $result"; exit 1; }
     done
-    for path in archive/coverage archive/legacy/coverage rpc/other 'ibc/stats?window=7d' 'rpc/status?extra=1' 'rpc/block?height=0' 'rpc/block?height=1&extra=2'; do
+    for path in archive/coverage archive/legacy/coverage rpc/other ibc/stats/30d 'ibc/stats/7d?source=foo' 'ibc/stats?window=7d' 'rpc/status?extra=1' 'rpc/block?height=0' 'rpc/block?height=1&extra=2'; do
       test "$(curl -s -o /dev/null -w '%{http_code}' "$root/$path")" = 404
     done
     test "$(curl -s -o /dev/null -w '%{http_code}' "$root/graphql")" = 405
     test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/rpc/status")" = 405
+    test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/ibc/stats/6h")" = 405
     docker stop "$network-$edition" >/dev/null
     echo "Verona services OK"
     continue

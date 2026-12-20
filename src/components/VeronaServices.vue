@@ -40,7 +40,7 @@ onUnmounted(() => {
     <div class="panel-h">
       <h2>Network services</h2>
       <RouterLink to="/verona/insights">Network insights →</RouterLink>
-      <RouterLink to="/verona/ibc/connection">IBC connections</RouterLink>
+      <RouterLink to="/verona/ibc/connection?view=connections">IBC connections</RouterLink>
     </div>
     <div class="services panel-b">
       <div>

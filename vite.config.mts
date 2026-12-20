@@ -69,9 +69,9 @@ export default defineConfig({
   server: {
     proxy: {
       ...(['phoenix', 'verona'].includes(editionName) ? {
-        '^/ibc/stats$': {
+        [editionName === 'verona' ? '^/ibc/stats(?:/(?:1h|6h|7d))?$' : '^/ibc/stats$']: {
           target: 'https://ibc.pfc.zone', changeOrigin: true,
-          rewrite: () => '/api/stats?window=24h',
+          rewrite: (path: string) => '/api/stats?window=' + (path.split('/')[3] || '24h'),
           configure(proxy) {
             proxy.on('proxyReq', request => {
               request.removeHeader('cookie');

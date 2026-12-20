@@ -84,7 +84,7 @@ const shown = computed(() => props.packets.filter((p) => !filter.value || p.chan
     <section class="panel">
       <div class="panel-h">
         <h2>Transfer channels</h2>
-        <RouterLink to="/verona/ibc/connection">All connections</RouterLink>
+        <RouterLink to="/verona/ibc/connection?view=connections">All connections</RouterLink>
       </div>
       <div class="tscroll">
         <table class="tbl">

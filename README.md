@@ -169,7 +169,13 @@ burst of 32 and up to 32 active connections across a replica. If the proxy
 sits behind ingress, that peer budget may be shared by multiple visitors.
 
 The fixed GET route `/ibc/stats` reads the PFC IBC portal's 24-hour report. The
-relay panel filters by chain ID and labels one-sided observations. The homepage
+Verona IBC tab at `/verona/ibc/connection` also offers `/ibc/stats/1h`,
+`/ibc/stats/6h` and `/ibc/stats/7d`. It refreshes every minute while visible.
+Route totals include packets observed by counterparties. Local event counts,
+timings and relayer attribution come from the Verona reader. Use
+`?view=connections` for the connections and channels lists.
+
+The homepage
 samples up to 100 archived transactions. The three RPC reads fall back to the
 public Burnt RPC on upstream 502/503/504 and identify that source in
 `X-Verona-Source`. No archive data is sent to the fallback.

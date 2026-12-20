@@ -105,7 +105,7 @@ watch(
       </template>
       <template #sub>Between this {{ edition.noun }} and {{ state?.chain_id || 'its counterparty' }}.</template>
       <template #actions>
-        <RouterLink class="btn" :to="`/${chain}/ibc/connection`"><Icon icon="mdi:arrow-left" class="text-base" />All connections</RouterLink>
+        <RouterLink class="btn" :to="edition.edition === 'verona' ? '/verona/ibc/connection?view=connections' : `/${chain}/ibc/connection`"><Icon icon="mdi:arrow-left" class="text-base" />All connections</RouterLink>
       </template>
     </PageHead>
 

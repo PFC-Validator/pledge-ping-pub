@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useBlockchain } from '@/stores';
 import { int } from '@/libs/format';
@@ -10,6 +10,9 @@ import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import { edition } from '@/libs/edition';
 
+const VeronaRoutes = import.meta.env.VITE_EDITION === 'verona'
+  ? defineAsyncComponent(() => import('@/components/VeronaRoutes.vue'))
+  : undefined;
 const props = defineProps(['chain']);
 
 const chainStore = useBlockchain();
@@ -19,6 +22,7 @@ const route = useRoute();
 const detail = computed(() => !!route.params.connection_id);
 
 // The two lists the lane keeps of its IBC traffic: its connections, and the channels that run over them.
+const dashboard = computed(() => edition.edition === 'verona' && route.query.view !== 'connections');
 const sub = edition.rehearsal
   ? 'This testnet’s initial snapshot included IBC connections and channels.'
   : 'Connections and channels as the chain keeps them, and what has passed over each.';
@@ -60,18 +64,15 @@ async function pageload(p: number) {
     if (chain === props.chain && which === view.value) reading.value = false;
   }
 }
-onMounted(() => {
-  if (!detail.value) pageload(1);
-});
 watch(
-  () => props.chain,
+  [() => props.chain, detail, dashboard],
   () => {
-    // Nothing of the lane opened before is left under this one while its lists are being read.
     connections.value = [];
     channels.value = [];
     page.value = undefined;
-    if (!detail.value) pageload(1);
+    if (!detail.value && !dashboard.value) pageload(1);
   },
+  { immediate: true },
 );
 
 const show = (which: View) => {
@@ -100,16 +101,22 @@ const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
     <PageHead
       v-if="!detail"
       page="IBC"
-      :sub="sub"
+      :sub="dashboard ? 'Packet activity across Verona and its counterparties' : sub"
     >
       <template v-if="edition.edition === 'phoenix'" #actions>
         <RouterLink class="btn" :to="{ query: route.query.view === 'relays' ? {} : {view: 'relays'} }">
           {{ route.query.view === 'relays' ? 'Connections and channels' : 'Relay metrics · 24h' }}
         </RouterLink>
       </template>
+      <template v-else-if="edition.edition === 'verona'" #actions>
+        <RouterLink class="btn" :to="{ query: dashboard ? {view:'connections'} : {} }">
+          {{ dashboard ? 'Connections and channels' : 'IBC dashboard' }}
+        </RouterLink>
+      </template>
     </PageHead>
 
-    <RelayMetrics v-if="!detail && edition.edition === 'phoenix' && route.query.view === 'relays'" chain="phoenix-1" />
+    <VeronaRoutes v-if="!detail && dashboard" />
+    <RelayMetrics v-else-if="!detail && edition.edition === 'phoenix' && route.query.view === 'relays'" chain="phoenix-1" />
     <div v-else-if="!detail" class="cols">
       <section class="panel">
         <div class="panel-h">

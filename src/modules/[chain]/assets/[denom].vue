@@ -213,7 +213,7 @@ const holds = (pool: Pool) =>
             </dd>
             <dt>Channel</dt>
             <dd>
-              <RouterLink v-if="token.channel" :to="`/${chain}/ibc/connection`">channel-{{ token.channel }}</RouterLink>
+              <RouterLink v-if="token.channel" :to="edition.edition === 'verona' ? '/verona/ibc/connection?view=connections' : `/${chain}/ibc/connection`">channel-{{ token.channel }}</RouterLink>
               <span v-else class="dim">Not in the path the bank gives</span>
             </dd>
           </template>
