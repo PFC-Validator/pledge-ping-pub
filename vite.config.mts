@@ -46,7 +46,7 @@ export default defineConfig({
     vue(),
     Pages({
       dirs: ['./src/modules', './src/pages'],
-      exclude: ['**/*.ts'], // only load .vue as modules
+      exclude: editionName === 'verona' ? ['**/*.ts'] : ['**/*.ts', '**/insights.vue'], // only load .vue as modules
     }),
     AutoImport({
       imports: ['vue', 'vue-router', '@vueuse/core', 'vue-i18n', 'pinia'],
@@ -68,6 +68,38 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      ...(editionName === 'verona' ? {
+        '^/graphql$': {
+          target: 'http://127.0.0.1:18787',
+          changeOrigin: true,
+          configure(proxy) {
+            proxy.on('proxyReq', (request, incoming) => {
+              if (incoming.headers.origin === 'http://' + incoming.headers.host) {
+                // The local reader's Nginx forwards Host 127.0.0.1:8787 to GraphQL.
+                request.setHeader('Origin', 'http://127.0.0.1:8787');
+              }
+              request.removeHeader('cookie');
+              request.removeHeader('authorization');
+            });
+          },
+        },
+        '^/ibc/stats$': {
+          target: 'https://ibc.pfc.zone', changeOrigin: true,
+          rewrite: () => '/api/stats?window=24h',
+          configure(proxy) {
+            proxy.on('proxyReq', request => {
+              request.removeHeader('cookie');
+              request.removeHeader('authorization');
+            });
+          },
+        },
+        '^/ibc/observations$': { target: 'http://127.0.0.1:18798', changeOrigin: true },
+        '^/rpc/(status|(?:block|block_results)(?:[?]height=[1-9][0-9]{0,18})?)$': {
+          target: 'http://127.0.0.1:37657',
+          changeOrigin: true,
+          rewrite: (path: string) => path.slice(4),
+        },
+      } : {}),
       '^/validator-avatar/[a-fA-F0-9]{16,40}$': {
         target: 'https://keybase.io',
         changeOrigin: true,
