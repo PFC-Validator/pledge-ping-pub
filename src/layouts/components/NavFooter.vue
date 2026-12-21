@@ -10,7 +10,8 @@ const buildVersion = __BUILD_VERSION__;
     <RouterLink to="/" class="brand" :aria-label="`${wordmark} home`">
       <BrandMark />{{ edition.brand }}
     </RouterLink>
-    <span class="footer-line"><b>P</b>ractical <b>f</b>inance, <b>c</b>arefully operated.</span>
+    <span v-if="edition.edition === 'verona'" class="footer-line"><b>P</b>ublic <b>F</b>acts. <b>C</b>learly.</span>
+    <span v-else class="footer-line"><b>P</b>ractical <b>f</b>inance, <b>c</b>arefully operated.</span>
     <span class="spacer"></span>
     <a
       href="https://github.com/PFC-Validator/pledge-ping-pub/blob/master/LICENSE"
