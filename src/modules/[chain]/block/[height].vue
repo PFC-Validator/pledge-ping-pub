@@ -17,7 +17,7 @@ import ValidatorWho from '@/components/ValidatorWho.vue';
 import EventLog from '@/components/EventLog.vue';
 import type { Event } from '@/components/EventLog.vue';
 import type { Block } from '@/types';
-import { archiveSource, selectedArchive } from '@/composables/useArchive';
+import { selectedArchive } from '@/composables/useArchive';
 import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
@@ -88,7 +88,7 @@ async function load(signal: AbortSignal) {
   }
 }
 // The same height on another lane is another page: the block is read again for it.
-watch(() => [props.height, props.chain, archiveSource.value], (_, __, cleanup) => {
+watch(() => [props.height, props.chain], (_, __, cleanup) => {
   const controller = new AbortController();
   cleanup(() => controller.abort());
   load(controller.signal);

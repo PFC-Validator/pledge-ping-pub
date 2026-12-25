@@ -22,9 +22,7 @@ server {
 }
 EOF
 reader=phoenix-reader.svc.cluster.local
-legacy=pledge-archive-api.pledge-backend-phoenix.svc.cluster.local
-docker run --rm -d --name "$network-api" --network "$network" --network-alias "$legacy" \
-  --network-alias "phoenix-archive-api.$reader" --network-alias "pledge-1-archive-api.$reader" \
+docker run --rm -d --name "$network-api" --network "$network" --network-alias "phoenix-archive-api.$reader" --network-alias "pledge-1-archive-api.$reader" \
   --network-alias "pledge-2-archive-api.$reader" \
   -v "$tmp/echo.conf:/etc/nginx/conf.d/default.conf:ro" "$image" >/dev/null
 for edition in pledge phoenix; do
@@ -53,8 +51,8 @@ for edition in pledge phoenix; do
     exit 1
   fi
   if [ "$edition" = phoenix ]; then
-    lanes="phoenix legacy"
-    forbidden="pledge-2/coverage pledge-3/coverage"
+    lanes="phoenix"
+    forbidden="pledge-2/coverage pledge-3/coverage legacy/coverage legacy/blocks/123"
   else
     # Pledge-3 can be staged after the explorer has started, with no DNS entry at startup.
     docker run --rm -d --name "$network-staged" --network "$network" \
@@ -69,7 +67,6 @@ for edition in pledge phoenix; do
   for lane in $lanes; do
     case "$lane" in
       phoenix) prefix=; target=phoenix-archive-api.$reader/v1/phoenix-1/1 ;;
-      legacy) prefix=legacy/; target=$legacy/v1/phoenix-1/1 ;;
       pledge-1) prefix=; target=$lane-archive-api.$reader/v1/$lane/1 ;;
       *) prefix=$lane/; target=$lane-archive-api.$reader/v1/$lane/1 ;;
     esac

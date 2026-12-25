@@ -14,10 +14,9 @@ map $request_uri $archive_target {
 MAP
     ;;
   phoenix)
-    prefix='(?:legacy/)?'
+    prefix=''
     cat <<'MAP'
 map $request_uri $archive_target {
-  ~^/archive/legacy/ pledge-archive-api.pledge-backend-phoenix.svc.cluster.local:8080/v1/phoenix-1/1;
   default phoenix-archive-api.phoenix-reader.svc.cluster.local:8080/v1/phoenix-1/1;
 }
 MAP

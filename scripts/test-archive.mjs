@@ -13,11 +13,9 @@ test('archive selection uses the route even when chain IDs are shared', () => {
   assert.ok(phoenix && pledge);
   for (const name of ['pledge-1', 'pledge-2', 'pledge-3']) {
     assert.ok(archiveFor('pledge', name));
-    assert.equal(archiveFor('pledge', name, 'legacy'), null);
     assert.equal(archiveFor('phoenix', name), null);
   }
   for (const name of ['pledge-4', 'pledge-2/', 'pledgeway-rehearsal-1', 'terra']) assert.equal(archiveFor('pledge', name), null);
-  assert.equal(archiveFor('phoenix', 'terra', 'unknown'), null);
   assert.equal(archiveFor('other', 'terra'), null);
 });
 
@@ -29,7 +27,6 @@ test('all reads stay on the selected archive even when that service is unavailab
   });
   for (const [api, prefix] of [
     [phoenix, '/archive/'],
-    [archiveFor('phoenix', 'terra', 'legacy'), '/archive/legacy/'],
     [pledge, '/archive/'],
     [archiveFor('pledge', 'pledge-2'), '/archive/pledge-2/'],
     [archiveFor('pledge', 'pledge-3'), '/archive/pledge-3/'],

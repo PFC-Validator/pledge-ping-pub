@@ -128,15 +128,12 @@ async function request<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 // The rehearsal lanes share a chain ID. Only the exact route in its own edition is eligible.
-export type ArchiveSource = 'current' | 'legacy';
-export function archiveFor(edition: string, chain: string, source: ArchiveSource = 'current') {
+export function archiveFor(edition: string, chain: string) {
   const phoenix = edition === 'phoenix' && chain === 'terra';
   const pledge = edition === 'pledge' && ['pledge-1', 'pledge-2', 'pledge-3'].includes(chain);
   if (!phoenix && !pledge) return null;
-  if (source !== 'current' && !(phoenix && source === 'legacy')) return null;
   const chainID = phoenix ? 'phoenix-1' : 'pledgeway-rehearsal-1';
-  const prefix = source === 'legacy' ? '/archive/legacy/'
-    : pledge && chain !== 'pledge-1' ? `/archive/${chain}/` : '/archive/';
+  const prefix = pledge && chain !== 'pledge-1' ? `/archive/${chain}/` : '/archive/';
   const read = <T>(path: string, signal: AbortSignal) => request<T>(prefix + path, signal);
   return {
     async coverage(signal: AbortSignal) {

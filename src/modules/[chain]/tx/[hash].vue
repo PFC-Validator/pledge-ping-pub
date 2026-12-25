@@ -6,7 +6,7 @@ import { readTxDetail, type TransactionDetail } from '@/libs/transaction';
 import { useCopy } from '@/composables/useCopy';
 import { ago, clock, int, pct } from '@/libs/format';
 import JsonTree from '@/components/JsonTree.vue';
-import { archiveSource, selectedArchive } from '@/composables/useArchive';
+import { selectedArchive } from '@/composables/useArchive';
 import ArchiveCoverage from '@/components/ArchiveCoverage.vue';
 import PageHead from '@/components/PageHead.vue';
 import Empty from '@/components/Empty.vue';
@@ -25,7 +25,7 @@ const tx = ref<TransactionDetail | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
 
 const archived = ref(false);
-watch(() => [props.chain, props.hash, archiveSource.value], async ([chain, hash], _, cleanup) => {
+watch(() => [props.chain, props.hash], async ([chain, hash], _, cleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
   cleanup(() => controller.abort());
