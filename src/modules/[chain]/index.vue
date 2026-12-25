@@ -18,9 +18,12 @@ import BlockActivity from '@/components/charts/BlockActivity.vue';
 import BlockRelay from '@/components/charts/BlockRelay.vue';
 import BlocksTable from '@/components/BlocksTable.vue';
 import CoinLines from '@/components/CoinLines.vue';
+import VeronaOverview from '@/components/VeronaOverview.vue';
+import VeronaServices from '@/components/VeronaServices.vue';
 import MarketPanel from '@/components/MarketPanel.vue';
 import type { Endpoint } from '@/types/chaindata';
-import type { Coin, Validator } from '@/types';
+import ValidatorWho from '@/components/ValidatorWho.vue';
+import type { Coin } from '@/types';
 import { isCommit } from '@/libs/misc';
 import { edition } from '@/libs/edition';
 
@@ -125,7 +128,6 @@ const { active, share, rank } = useActiveSet();
 const proposer = computed(() =>
   active.value.find((v) => consensusAddress(v) === block.value?.header?.proposer_address),
 );
-const monogram = (v: Validator) => (v.description?.moniker || '?').trim().slice(0, 2).toUpperCase();
 // The header at height H carries the commit for H - 1. Active power is a current estimate.
 const signers = computed(() => new Set(signatures.value.filter((s) => isCommit(s.block_id_flag)).map((s) => s.validator_address)));
 const members = computed(() => active.value.map((validator) => ({
@@ -270,7 +272,8 @@ async function copy(text: string) {
 
 <template>
   <div>
-    <div class="pagehead">
+    <VeronaOverview v-if="edition.edition === 'verona'" />
+    <div v-else class="pagehead">
       <div class="pagehead-main">
         <h1>
           <span class="status" :class="{ 'status--idle': headLed === 'led--idle', 'status--danger': headLed === 'led--danger' }">
@@ -295,6 +298,8 @@ async function copy(text: string) {
         </button>
       </div>
     </div>
+
+    <VeronaServices v-if="edition.edition === 'verona'" />
 
     <!-- A staged lane, before its API answers -->
     <!-- The shell carries the banner that says the lane is not answering. -->
@@ -389,15 +394,8 @@ async function copy(text: string) {
             <dl class="kv">
               <dt>Proposer</dt>
               <dd>
-                <span v-if="proposer" class="who">
-                  <span class="mg">{{ monogram(proposer) }}</span>
-                  <span class="who-text">
-                    <RouterLink class="who-name" :to="`/${chain}/staking/${proposer.operator_address}`">{{
-                      proposer.description?.moniker || proposer.operator_address
-                    }}</RouterLink>
-                    <span class="who-sub">Rank {{ rank(proposer) }} · {{ pct(share(proposer) * 100) }} of voting power</span>
-                  </span>
-                </span>
+                <ValidatorWho v-if="proposer" :validator="proposer"
+                  :sub="`Rank ${rank(proposer)} · ${pct(share(proposer) * 100)} of voting power`" />
                 <span v-else class="dim">—</span>
               </dd>
               <dt>Block time</dt>
@@ -648,15 +646,8 @@ async function copy(text: string) {
           </div>
           <ul v-if="active.length" class="list panel-b panel-b--flush">
             <li v-for="v in listed" :key="v.operator_address" class="li">
-              <span class="who">
-                <span class="mg">{{ monogram(v) }}</span>
-                <span class="who-text">
-                  <RouterLink class="who-name" :to="`/${chain}/staking/${v.operator_address}`">{{
-                    v.description?.moniker || v.operator_address
-                  }}</RouterLink>
-                  <span class="who-sub">{{ v.description?.website || `Commission ${format.formatCommissionRate(v.commission?.commission_rates?.rate)}` }}</span>
-                </span>
-              </span>
+              <ValidatorWho :validator="v"
+                :sub="v.description?.website || `Commission ${format.formatCommissionRate(v.commission?.commission_rates?.rate)}`" />
               <span class="cellbar">
                 <span class="bar" aria-hidden="true"><i :style="{ width: `${Math.max(1.5, share(v) * 100)}%` }"></i></span>
                 <span class="num li-side">{{ pct(share(v) * 100) }}</span>

@@ -23,13 +23,14 @@ The health endpoint is `/healthz`.
 
 ## Editions
 
-One codebase builds two explorers. The build picks one by `VITE_EDITION`, and
+One codebase builds three explorers. The build picks one by `VITE_EDITION`, and
 each has its own chains, wordmark and vocabulary:
 
 | Edition | `VITE_EDITION` | Site | Chains | Image tags |
 | --- | --- | --- | --- | --- |
 | Pledge (the default) | `pledge` | `ping.pledge.pfc.zone` | `chains/pledge/` | `sha-<sha>`, `latest`, `vX.Y.Z` |
-| Terra, Phoenix-1 | `phoenix` | `ping.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix`, `vX.Y.Z-phoenix` |
+| Terra, Phoenix-1 | `phoenix` | `explorer.pfc.zone` | `chains/phoenix/` | `sha-<sha>-phoenix`, `phoenix`, `vX.Y.Z-phoenix` |
+| Verona, Xion mainnet | `verona` | `verona.pfc.zone` | `chains/verona/` | `sha-<sha>-verona`, `verona`, `vX.Y.Z-verona` |
 
 The image is `ghcr.io/pfc-validator/pledge-ping-pub`; the workflow builds and
 pushes one for each edition. The footer shows the Git version used to build it.
@@ -41,6 +42,59 @@ docker build --build-arg VITE_EDITION=phoenix \
   --build-arg VITE_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always HEAD)" \
   -t phoenix-ping-pub:local .
 ```
+
+## Verona
+
+Run `VITE_EDITION=verona yarn dev` and open `/verona`. This read-only edition follows
+[Verona on the Cosmos chain registry](https://github.com/cosmos/chain-registry/tree/master/xion)
+for its mark, chain ID `xion-mainnet-1`, `xion` addresses and VERONA display unit
+(1,000,000 `uxion`). Live chain pages use Burnt’s API and RPC independently of PFC’s reader.
+
+The overview refreshes these same-origin services every 30 seconds. Vite expects
+the local Verona ports below on loopback. The container needs DNS and network
+access to the matching Services in the `pfc` namespace. Route HTTPS for
+`verona.pfc.zone` to the Verona image on port 8080, including all three paths.
+
+| Request | Vite port | Container upstream |
+| --- | --- | --- |
+| `POST /graphql` with JSON | 18787 | `verona-reader:8787/graphql` |
+| `GET /rpc/status`, `/rpc/block`, `/rpc/block_results` | 37657 | `verona-rpc:26657` without the `/rpc` prefix |
+| `GET /ibc/observations` | 18798 | `verona-reader:8798/ibc/observations` |
+
+Block reads accept an optional positive `height`. The GraphQL range starts at the
+reader’s checkpoint. IBC events cover a rolling window of monitored transfer
+channels. Missing blocks and evictions can leave gaps. Verona has no Terra
+`/archive/` routes. To check the local archive, run
+
+```sh
+curl -fsS http://localhost:5173/graphql -H 'Content-Type: application/json' \
+  --data '{"query":"{archive{chainId firstHeight lastHeight}}"}'
+```
+
+### Read-only insights
+
+Open `/verona/insights`. The adoption, meta-account, sponsorship and IBC reports
+use Streamer’s `transactionHistory` with a fixed upper block height. They prefer
+`Transaction.veronaEvents`, a JSON array of selected ABCI events. Older archives
+that reject this field use the full `result` locally. No database migration or
+replay is needed. Rebuild the archive API to enable the smaller responses.
+
+Choose a rolling 24-hour, 7-day or 30-day interval ending at the archive tip.
+Each read loads up to 1,000 transactions. Use **Load earlier transactions** until
+the cursor is exhausted. Partial coverage stays labelled. Refresh starts a new
+snapshot. Daily buckets use UTC and include only days with observed activity.
+
+- Active addresses are transaction signers or message senders. Returning addresses
+  appear on multiple UTC dates. Registrations and contract calls require success.
+- A fee counts once when a fee-grant use matches the recorded payer. Totals use
+  `uxion`, including committed fees on failed transactions. Registration methods
+  come from creation events. Account type, fee allowances and outgoing Authz
+  permissions are live REST reads, independent of the selected archive window.
+- Packet totals use transfer-port events. Acknowledgement latency requires both
+  events on Verona. Relayer attribution requires an indexed IBC message sender.
+  Current commitments come from the eight configured transfer channels.
+- Concentration uses live consensus voting power. A third of the set’s power
+  can prevent a commit. A commit needs strictly more than two thirds.
 
 ## Network configuration
 
@@ -64,13 +118,13 @@ and contributor history are retained.
 
 ### Archive reads
 
-The current archives are served by pledge-rpc. The Phoenix build uses the Terra route. Its History menu switches between the current archive and the separate legacy Phoenix archive for older coverage during backfill. The selection follows links within the app and resets on reload. Changing archives resets pagination and cash-flow snapshots. Reports use only the selected history and may differ where coverage differs.
+The current archives are served by pledge-rpc. The Phoenix build uses the Terra route. Reports cover only the block ranges shown.
 
-The Pledge build routes pledge-1, pledge-2 and pledge-3 separately because these rehearsals share a chain ID but have different histories. It never reads the legacy Pledge archive. If a reader is offline or still being staged, the other lanes stay available.
+The Pledge build routes pledge-1, pledge-2 and pledge-3 separately because these rehearsals share a chain ID but have different histories. If a reader is offline or still being staged, the other lanes stay available.
 
 The Archive tab lists account roles in indexed blocks, including fee payers and contract activity. Sent and Received keep their existing live searches. The coverage indicator refreshes every minute and preserves separate ranges during backfill. Transaction and block detail pages fall back to the node when an archive read fails or misses.
 
-The container build fixes the allowed Services, lanes and incarnations in the Nginx template. The default path serves current Phoenix or pledge-1 according to the edition. Phoenix additionally allows `/archive/legacy/`. Pledge additionally allows `/archive/pledge-2/` and `/archive/pledge-3/`. Nginx resolves each Service at request time. The browser uses same-origin GETs under `/archive/` for coverage, transaction and block lookups, paginated account history, and the archive reports below. These responses are public. The proxy omits request headers, cookies and bodies. Each replica shares 20 requests per second, a burst allowance of 20 and eight concurrent requests across clients. No database configuration belongs in the web image. A plain Vite server has no archive proxy and uses live fallback.
+The container build fixes the allowed Services, lanes and incarnations in the Nginx template. The default path serves current Phoenix or pledge-1 according to the edition. Pledge additionally allows `/archive/pledge-2/` and `/archive/pledge-3/`. Nginx resolves each Service at request time. The browser uses same-origin GETs under `/archive/` for coverage, transaction and block lookups, paginated account history, and the archive reports below. These responses are public. The proxy omits request headers, cookies and bodies. Each replica shares 20 requests per second, a burst allowance of 20 and eight concurrent requests across clients. No database configuration belongs in the web image. A plain Vite server has no archive proxy and uses live fallback.
 
 The treasury and account pages show monthly native transfer totals by denomination. Select a month and denomination to see counterparties, then select a counterparty to inspect its transfers. The report pins its upper block height when opened. Proposal pages show successful direct MsgVote submissions and compare votes by the same address across loaded pages. Contract detail pages group distinct direct senders by the UTC month of their first observed successful call. Look up a sender and load older records to see its first archived call and transaction.
 
@@ -113,3 +167,21 @@ must remove that page when upgrading.
 The avatar proxy allows ten requests per second per immediate peer with a
 burst of 32 and up to 32 active connections across a replica. If the proxy
 sits behind ingress, that peer budget may be shared by multiple visitors.
+
+The fixed GET route `/ibc/stats` reads the PFC IBC portal's 24-hour report. The
+relay panel filters by chain ID and labels one-sided observations. The homepage
+samples up to 100 archived transactions. The three RPC reads fall back to the
+public Burnt RPC on upstream 502/503/504 and identify that source in
+`X-Verona-Source`. No archive data is sent to the fallback.
+
+### Shared network reports
+
+On Phoenix and Pledge, open Staking → Voting power concentration. The report
+reads the selected endpoint's consensus set at one height. Incomplete sets
+and duplicate keys suppress the calculation. Verona uses the same report in
+Insights. Validator images use the shared Keybase lookup and fall back to initials.
+
+Phoenix IBC → Relay metrics reads the same fixed 24-hour relay portal report
+as Verona through GET /ibc/stats. This route requires access to the
+streamer-portal Service in phoenix-reader. Pledge does not expose the mainnet
+report because its rehearsal lanes share the Phoenix chain ID.

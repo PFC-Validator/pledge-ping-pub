@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { HeightRange } from '@/libs/archive';
-import { archiveSource, selectedArchive } from '@/composables/useArchive';
-import { edition } from '@/libs/edition';
+import { selectedArchive } from '@/composables/useArchive';
 import { int } from '@/libs/format';
 import { useBaseStore } from '@/stores';
 
@@ -41,13 +40,6 @@ watch(archive, (api, _, cleanup) => {
 
 <template>
   <div v-if="archive" class="coverage muted" role="status">
-    <label v-if="edition.edition === 'phoenix'" class="picker">
-      History
-      <select v-model="archiveSource" class="select select-sm">
-        <option value="current">Current archive</option>
-        <option value="legacy">Legacy archive</option>
-      </select>
-    </label>
     <span v-if="source" class="chip">{{ source }}</span>
     <span v-if="failed">Archive coverage unavailable</span>
     <span v-else-if="!ranges">Checking archive coverage…</span>
@@ -61,15 +53,10 @@ watch(archive, (api, _, cleanup) => {
       <span v-if="ranges.length > 1">Gaps between ranges</span>
       <span v-if="lag > 0">{{ int(lag) }} {{ lag === 1 ? 'block' : 'blocks' }} behind live</span>
     </template>
-    <span v-if="edition.edition === 'phoenix'" class="note">
-      {{ archiveSource === 'current' ? 'Try the legacy archive for older blocks during backfill.' : 'Legacy coverage is separate. Switch to the current archive for recent blocks.' }}
-    </span>
   </div>
 </template>
 
 <style scoped>
 .coverage { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .75rem; font-size: .82rem; margin-block: .7rem; }
-.picker { display: inline-flex; gap: .45rem; align-items: center; }
-.note { flex-basis: 100%; }
 .coverage a { text-decoration: underline; text-underline-offset: .15em; }
 </style>

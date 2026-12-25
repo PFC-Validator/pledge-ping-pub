@@ -1,7 +1,8 @@
+import verona from '../../editions/verona.json';
 import phoenix from '../../editions/phoenix.json';
 import pledge from '../../editions/pledge.json';
 
-// What one build of the explorer is. The two editions are the same code with another set of chains, wordmark and
+// What one build of the explorer is. All editions are the same code with another set of chains, wordmark and
 // vocabulary. The build picks one by `VITE_EDITION` (see editions/), and the chains are read from the folder
 // the edition names.
 export interface Edition {
@@ -29,6 +30,7 @@ export interface Edition {
   // Whether the chains are rehearsals forked from another network, so that what they carried from the fork is
   // said as such.
   rehearsal: boolean;
+  readOnly?: boolean;
   // The sites linked from the top bar.
   sites: { label: string; href: string }[];
 }
@@ -36,6 +38,7 @@ export interface Edition {
 const EDITIONS: Record<string, Edition> = {
   pledge: pledge,
   phoenix: phoenix,
+  verona,
 };
 
 export const edition: Edition = EDITIONS[import.meta.env.VITE_EDITION || 'pledge'] || pledge;

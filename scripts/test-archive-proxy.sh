@@ -1,13 +1,13 @@
 #!/bin/sh
-# Exercise both production templates against a local echo fixture.
+# Exercise production templates against a local echo fixture.
 set -eu
 image=nginxinc/nginx-unprivileged:1.27-alpine
 tmp=$(mktemp -d)
 network="ping-archive-$$"
 cleanup() {
-  docker rm -f "$network-pledge" "$network-phoenix" "$network-api" "$network-staged" >/dev/null 2>&1 || true
+  docker rm -f "$network-pledge" "$network-phoenix" "$network-verona" "$network-api" "$network-staged" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
-  rm -f "$tmp/echo.conf" "$tmp/pledge.template" "$tmp/phoenix.template"
+  rm -f "$tmp/echo.conf" "$tmp/pledge.template" "$tmp/phoenix.template" "$tmp/verona.template"
   rmdir "$tmp"
 }
 trap cleanup EXIT
@@ -15,6 +15,9 @@ docker network create "$network" >/dev/null
 cat > "$tmp/echo.conf" <<'EOF'
 server {
   listen 8080;
+  listen 8787;
+  listen 8798;
+  listen 26657;
   location / {
     default_type text/plain;
     return 200 "$host$request_uri|$http_cookie|$http_authorization";
@@ -22,12 +25,11 @@ server {
 }
 EOF
 reader=phoenix-reader.svc.cluster.local
-legacy=pledge-archive-api.pledge-backend-phoenix.svc.cluster.local
-docker run --rm -d --name "$network-api" --network "$network" --network-alias "$legacy" \
+docker run --rm -d --name "$network-api" --network "$network" --network-alias "streamer-portal.$reader" --network-alias verona-reader.pfc.svc.cluster.local --network-alias verona-rpc.pfc.svc.cluster.local \
   --network-alias "phoenix-archive-api.$reader" --network-alias "pledge-1-archive-api.$reader" \
   --network-alias "pledge-2-archive-api.$reader" \
   -v "$tmp/echo.conf:/etc/nginx/conf.d/default.conf:ro" "$image" >/dev/null
-for edition in pledge phoenix; do
+for edition in pledge phoenix verona; do
   sh scripts/archive-nginx.sh "$edition" > "$tmp/$edition.template"
   docker run -d --name "$network-$edition" --network "$network" -p 127.0.0.1::8080 \
     -e NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 -e 'NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$' \
@@ -52,9 +54,34 @@ for edition in pledge phoenix; do
     docker logs "$network-$edition"
     exit 1
   fi
+  if [ "$edition" = verona ]; then
+    for path in rpc/status rpc/block 'rpc/block_results?height=123' ibc/observations ibc/stats graphql; do
+      method=GET
+      target=verona-reader.pfc.svc.cluster.local/$path
+      case "$path" in
+        ibc/stats) target="streamer-portal.$reader/api/stats?window=24h" ;;
+        graphql) method=POST ;;
+        rpc/*) target=verona-rpc.pfc.svc.cluster.local/${path#rpc/} ;;
+      esac
+      result=$(curl -fsS -X "$method" -H 'Cookie: fixture=true' -H 'Authorization: fixture' "$root/$path")
+      test "$result" = "$target||" || { echo "Unexpected route $result"; exit 1; }
+    done
+    for path in archive/coverage archive/legacy/coverage rpc/other 'ibc/stats?window=7d' 'rpc/status?extra=1' 'rpc/block?height=0' 'rpc/block?height=1&extra=2'; do
+      test "$(curl -s -o /dev/null -w '%{http_code}' "$root/$path")" = 404
+    done
+    test "$(curl -s -o /dev/null -w '%{http_code}' "$root/graphql")" = 405
+    test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/rpc/status")" = 405
+    docker stop "$network-$edition" >/dev/null
+    echo "Verona services OK"
+    continue
+  fi
   if [ "$edition" = phoenix ]; then
-    lanes="phoenix legacy"
-    forbidden="pledge-2/coverage pledge-3/coverage"
+    result=$(curl -fsS -H 'Cookie: fixture=true' -H 'Authorization: fixture' "$root/ibc/stats")
+    test "$result" = "streamer-portal.$reader/api/stats?window=24h||"
+    test "$(curl -s -o /dev/null -w '%{http_code}' "$root/ibc/stats?window=7d")" = 404
+    test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$root/ibc/stats")" = 405
+    lanes="phoenix"
+    forbidden="pledge-2/coverage pledge-3/coverage legacy/coverage legacy/blocks/123"
   else
     # Pledge-3 can be staged after the explorer has started, with no DNS entry at startup.
     docker run --rm -d --name "$network-staged" --network "$network" \
@@ -69,7 +96,6 @@ for edition in pledge phoenix; do
   for lane in $lanes; do
     case "$lane" in
       phoenix) prefix=; target=phoenix-archive-api.$reader/v1/phoenix-1/1 ;;
-      legacy) prefix=legacy/; target=$legacy/v1/phoenix-1/1 ;;
       pledge-1) prefix=; target=$lane-archive-api.$reader/v1/$lane/1 ;;
       *) prefix=$lane/; target=$lane-archive-api.$reader/v1/$lane/1 ;;
     esac
