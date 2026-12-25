@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import PageHead from '@/components/PageHead.vue';
-import { useBlockchain, useStakingStore } from '@/stores';
-import { display, loadPool, preview, type PoolState } from '@/libs/liquidStaking';
+import XlunaPosition from '@/components/XlunaPosition.vue';
+import { useBlockchain, useStakingStore, useWalletStore } from '@/stores';
+import { display, loadPool, preview, units, type PoolState } from '@/libs/liquidStaking';
+import { exitTimes, redeemPreview, spanOf } from '@/libs/liquidPosition';
+import { edition } from '@/libs/edition';
+import { chainTitle } from '@/libs/lanes';
+import { decodeAddress } from '@/libs/address';
+import { ago, dayTime, span } from '@/libs/format';
 
 const props = defineProps<{ chain: string }>();
 const blockchain = useBlockchain();
@@ -16,6 +23,46 @@ const failed = ref(false);
 const pool = shallowRef<PoolState>();
 const amount = ref('1');
 const quote = computed(() => pool.value && preview(pool.value, amount.value));
+
+// The same panel prices an exit: how much LUNA an amount of xLUNA brings, and when it can be claimed.
+const mode = ref<'deposit' | 'redeem'>('deposit');
+const leaving = ref('1');
+const exit = computed(() => pool.value && redeemPreview(pool.value, units(leaving.value.trim())));
+const unbonding = computed(() => {
+  try {
+    return spanOf(staking.params?.unbonding_time);
+  } catch {
+    return 0;
+  }
+});
+const times = computed(() => pool.value && unbonding.value ? exitTimes(pool.value.next, unbonding.value) : undefined);
+
+// The address whose xLUNA is looked up: the one in the page's own link, or the connected wallet's.
+const route = useRoute();
+const router = useRouter();
+const wallet = useWalletStore();
+const asked = computed(() => String(route.query.address || '') || wallet.currentAddress || '');
+const typed = ref('');
+const wrong = ref('');
+watch(asked, (address) => { typed.value = address; }, { immediate: true });
+function valid(address: string) {
+  try {
+    const { prefix, data } = decodeAddress(address);
+    return prefix === (blockchain.current?.bech32Prefix || 'terra') && [20, 32].includes(data.length);
+  } catch {
+    return false;
+  }
+}
+const holder = computed(() => (valid(asked.value) ? asked.value : ''));
+watch([asked, supported], () => {
+  wrong.value = asked.value && supported.value && !holder.value ? 'That is not a Terra account address. It starts with terra1.' : '';
+}, { immediate: true });
+function look() {
+  const address = typed.value.trim();
+  if (address === asked.value) reload.value++;
+  else if (address && !valid(address)) wrong.value = 'That is not a Terra account address. It starts with terra1.';
+  else void router.replace({ query: { ...route.query, address: address || undefined } });
+}
 const next = computed(() => pool.value && new Date(pool.value.next).toLocaleString('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
 }));
@@ -55,13 +102,21 @@ watch([endpoint, reload], async ([url], _, cleanup) => {
     <p v-else-if="failed || (!endpoint && blockchain.connErr)" role="alert">Could not verify the xLUNA pool. Refresh or select another endpoint.</p>
     <p v-else-if="!pool" role="status">Checking deposits and validator eligibility…</p>
     <template v-else>
-      <section class="panel" aria-label="Deposit preview">
+      <section class="panel" :aria-label="mode === 'deposit' ? 'Deposit preview' : 'Redemption preview'">
+        <div class="panel-h">
+          <div class="seg" role="group" aria-label="What to preview">
+            <button type="button" :aria-pressed="mode === 'deposit'" @click="mode = 'deposit'">Stake LUNA</button>
+            <button type="button" :aria-pressed="mode === 'redeem'" @click="mode = 'redeem'">Redeem xLUNA</button>
+          </div>
+          <a class="meta act" href="https://wallet.pledge.pfc.zone/" target="_blank" rel="noopener noreferrer">Open Pledge Wallet ↗</a>
+        </div>
+        <template v-if="mode === 'deposit'">
         <div class="state">
           <div>
             <h2 :class="pool.blocker ? 'warning' : 'good'">{{ pool.blocker ? 'Deposits unavailable' : 'Deposit preview' }}</h2>
             <p>{{ pool.blocker || 'Eligible validators can receive stake. The chain checks limits when a deposit executes.' }}</p>
           </div>
-          <div class="context"><strong>Pledge v2 · Rehearsal</strong><p>Read-only · Test assets</p></div>
+          <div class="context"><strong>{{ chainTitle(blockchain.current!) }}{{ edition.rehearsal ? ' · Rehearsal' : '' }}</strong><p>Read-only{{ edition.rehearsal ? ' · Test assets' : '' }}</p></div>
         </div>
         <div class="flow">
           <div>
@@ -89,12 +144,63 @@ watch([endpoint, reload], async ([url], _, cleanup) => {
         </div>
         <div v-if="!pool.blocker && quote?.shares" class="prepare">
           <h3>Prepare an unsigned deposit</h3>
-          <p>Use the Pledge v2 CLI with your own test address as FROM. This sets the estimate as your minimum receipt. If fewer shares would be issued, the deposit fails.</p>
-          <code>terrad tx liquidstaking deposit {{ quote.amount }}uluna {{ quote.shares }} --from "$FROM" --chain-id pledgeway-rehearsal-1 --node https://rpc.pledge-v2.pfc.zone --generate-only</code>
-          <p>The lanes share a chain ID. Review the lane and transaction before signing outside the explorer.</p>
+          <p>Use the chain’s CLI with your own {{ edition.rehearsal ? 'test ' : '' }}address as FROM. This sets the estimate as your minimum receipt. If fewer shares would be issued, the deposit fails.</p>
+          <code>terrad tx liquidstaking deposit {{ quote.amount }}uluna {{ quote.shares }} --from "$FROM" --chain-id {{ blockchain.current?.chainId }} --node {{ blockchain.current?.endpoints.rpc?.[0]?.address }} --generate-only</code>
+          <p v-if="edition.sharedChainId">The lanes share a chain ID. Review the lane and transaction before signing outside the explorer.</p>
         </div>
-        <div class="panel-f">Redeeming xLUNA queues an exit. LUNA becomes claimable after unbonding. Validator slashing can reduce its value.</div>
+        </template>
+        <template v-else>
+        <div class="state">
+          <div>
+            <h2 :class="pool.paused ? 'warning' : 'good'">{{ pool.paused ? 'Exits are on hold' : 'Redemption preview' }}</h2>
+            <p v-if="pool.paused">The pool is paused. A redemption can be queued, and starts unbonding once the pause is lifted.</p>
+            <p v-else>There is no instant withdrawal. An exit joins the next batch, unbonds, and is then claimed.</p>
+          </div>
+          <div class="context"><strong>{{ chainTitle(blockchain.current!) }}{{ edition.rehearsal ? ' · Rehearsal' : '' }}</strong><p>Read-only{{ edition.rehearsal ? ' · Test assets' : '' }}</p></div>
+        </div>
+        <div class="flow">
+          <div>
+            <label for="xluna">xLUNA to redeem</label>
+            <div class="quantity">
+              <input id="xluna" v-model="leaving" type="text" inputmode="decimal" maxlength="31" autocomplete="off"
+                :aria-invalid="!!exit?.error" aria-describedby="payout" />
+              <b>xLUNA</b>
+            </div>
+            <p v-if="pool.supply">1 xLUNA ≈ {{ display(pool.backing * 1000000n / pool.supply) }} LUNA</p>
+          </div>
+          <div class="through">
+            <span>{{ times ? 'Ready ' + ago(times.due) : 'Unbonding' }}</span>
+            <div class="deposit-path" :class="{ blocked: pool.paused }" aria-hidden="true"><i></i></div>
+            <span>Queue, then unbond</span>
+          </div>
+          <div id="payout" aria-live="polite">
+            <span>Estimated LUNA</span>
+            <div class="receipt">{{ exit?.amount ? display(exit.amount) : '—' }} <b>LUNA</b></div>
+            <p v-if="exit?.error" class="warning">{{ exit.error }}</p>
+            <p v-else>Rewards can raise it until the exit starts to unbond.</p>
+          </div>
+        </div>
+        <ol v-if="times && !pool.paused" class="exit-steps">
+          <li><strong>Now</strong><span>Your xLUNA is queued. It keeps earning, and you can still cancel.</span></li>
+          <li><strong>{{ dayTime(times.closes) }}</strong><span>The batch closes and starts unbonding. No more cancelling.</span></li>
+          <li><strong>{{ dayTime(times.due) }}</strong><span>After {{ Object.values(span(staking.params?.unbonding_time)).join(' ') }}, the LUNA is ready. Claim it whenever you like.</span></li>
+        </ol>
+        </template>
+        <div class="panel-f">{{ mode === 'deposit'
+          ? 'Redeeming xLUNA queues an exit. LUNA becomes claimable after unbonding. Validator slashing can reduce its value.'
+          : 'Dates are estimates. Some of a large exit can move to the next batch. Validator slashing can reduce its value.' }}</div>
       </section>
+      <XlunaPosition v-if="endpoint" :chain="chain" :endpoint="endpoint" :address="holder" :reload="reload">
+        <form class="look" @submit.prevent="look">
+          <label for="holder">Track an address: what it holds, where each exit stands and when the LUNA arrives</label>
+          <div>
+            <input id="holder" v-model="typed" class="input" type="text" placeholder="terra1…" maxlength="90"
+              autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="!!wrong" aria-describedby="wrong" />
+            <button class="btn btn-primary">Show</button>
+          </div>
+          <p id="wrong" class="warning" aria-live="polite">{{ wrong }}</p>
+        </form>
+      </XlunaPosition>
       <section class="panel">
         <div class="panel-h"><h2>Pool balances</h2><span class="meta">Epoch {{ pool.epoch }} · Next boundary {{ next }} UTC</span></div>
         <dl>
@@ -154,6 +260,18 @@ dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px }
 dd { margin-top:6px; font:500 var(--fs-16) var(--mono); overflow-wrap:anywhere }
 .prepare code {display:block; margin-block:10px; overflow-wrap:anywhere; color:hsl(var(--live-text))}
 .empty a { display:inline-block; margin-top:12px }
+.act { color:hsl(var(--live-text)) }
+.exit-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; padding:20px 24px }
+.exit-steps li { display:flex; flex-direction:column; gap:4px; padding-top:10px; border-top:3px solid hsl(var(--warn)) }
+.exit-steps li:last-child { border-color:hsl(var(--live)) }
+.exit-steps strong { font:600 var(--fs-14) var(--mono) }
+.exit-steps span { color:hsl(var(--text-2)); font-size:var(--fs-13) }
+.look { padding:16px 20px; border-bottom:1px solid var(--hairline) }
+.look label { color:hsl(var(--text-2)); font-size:var(--fs-13) }
+.look > div { display:flex; gap:8px; margin-top:8px }
+.look input { flex:1; min-width:0; font-family:var(--mono) }
+.look .btn { height:2.25rem; min-height:2.25rem }
+#wrong:empty { display:none }
 .validator { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); align-items:center; gap:12px; overflow-wrap:anywhere }
 .plot { display:grid; grid-template-columns:auto 1fr auto; gap:6px 12px; align-items:center; font:var(--fs-12) var(--mono) }
 .plot div { background:hsl(var(--line)); height:7px }
@@ -168,6 +286,8 @@ dd { margin-top:6px; font:500 var(--fs-16) var(--mono); overflow-wrap:anywhere }
   .deposit-path { flex:1 }
   .quantity,.receipt { min-height:40px }
   dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .exit-steps { padding:16px; grid-template-columns:minmax(0,1fr) }
+  .look { padding:14px 16px }
   dd {font-size:var(--fs-14)}
 }
 </style>

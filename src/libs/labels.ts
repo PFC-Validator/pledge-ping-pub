@@ -17,6 +17,9 @@ const MODULES: Record<string, string> = {
   alliance: 'Alliance',
   authority: 'Authority',
   burn: 'Burn',
+  liquidstaking: 'xLUNA pool',
+  liquidstaking_rewards: 'xLUNA pool rewards',
+  liquidstaking_claims: 'xLUNA claims',
 };
 
 // A module account's name as a page shows it. One that is not among those above is read with its underscores as

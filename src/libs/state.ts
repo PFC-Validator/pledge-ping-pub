@@ -611,6 +611,14 @@ Object.assign(MESSAGES, {
   '/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission': { 1: ['validator_address', 'text'] },
   '/cosmos.staking.v1beta1.MsgDelegate': { 1: ['delegator_address', 'text'], 2: ['validator_address', 'text'], 3: ['amount', COIN] },
   '/cosmos.staking.v1beta1.MsgUndelegate': { 1: ['delegator_address', 'text'], 2: ['validator_address', 'text'], 3: ['amount', COIN] },
+  // Native liquid staking, which came with v2.23.
+  '/phoenix.liquidstaking.v1.MsgDeposit': {
+    1: ['signer', 'text'], 2: ['recipient', 'text'], 3: ['amount', COIN], 4: ['min_shares', 'text'],
+    5: ['deadline_height', 'count'], 6: ['operation_id', 'text'],
+  },
+  '/phoenix.liquidstaking.v1.MsgRedeem': { 1: ['signer', 'text'], 2: ['recipient', 'text'], 3: ['shares', 'text'] },
+  '/phoenix.liquidstaking.v1.MsgCancelRedeem': { 1: ['recipient', 'text'], 2: ['shares', 'text'] },
+  '/phoenix.liquidstaking.v1.MsgClaim': { 1: ['signer', 'text'], 2: ['batch_id', 'count'], 3: ['recipients', many('text')] },
   '/cosmwasm.wasm.v1.MsgInstantiateContract': {
     1: ['sender', 'text'], 2: ['admin', 'text'], 3: ['code_id', 'count'], 4: ['label', 'text'], 5: ['msg', 'json'], 6: ['funds', coins],
   },

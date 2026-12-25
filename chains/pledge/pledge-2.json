@@ -21,8 +21,9 @@
   "logo": "/pledgeway.svg",
   "treasury": {"label": "PD treasury", "address": "terra1k8ug6dkzntczfzn76wsh24tdjmx944yj6mk063wum7n20cwd7lxq4lppjg"},
   "assets": [
-    { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/pledgeway.svg" }
+    { "base": "uluna", "symbol": "LUNA", "exponent": "6", "coingecko_id": "terra-luna-2", "logo": "/pledgeway.svg" },
+    { "base": "uxluna", "symbol": "xLUNA", "exponent": "6", "coingecko_id": "", "logo": "" }
   ],
-  "features": ["dashboard", "governance", "dao-dao", "staking", "liquid-staking", "alliances", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "treasury"],
+  "features": ["dashboard", "governance", "dao-dao", "staking", "liquid-staking", "release", "alliances", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account", "treasury"],
   "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"]
 }

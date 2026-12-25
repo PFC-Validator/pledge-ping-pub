@@ -6,6 +6,7 @@ import { int } from '@/libs/format';
 import { PageRequest, type Channel, type Connection, type Pagination } from '@/types';
 import PageHead from '@/components/PageHead.vue';
 import RelayMetrics from '@/components/RelayMetrics.vue';
+import TransferLimits from '@/components/TransferLimits.vue';
 import Empty from '@/components/Empty.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
 import { edition } from '@/libs/edition';
@@ -191,6 +192,8 @@ const connectionOf = (channel: Channel) => channel.connection_hops?.[0] || '';
         </div>
       </section>
     </div>
+
+    <TransferLimits v-if="!detail && route.query.view !== 'relays'" :chain="chain" />
 
     <RouterView />
   </div>

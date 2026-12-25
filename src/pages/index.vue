@@ -61,6 +61,7 @@ const timeGap = computed(() => {
 });
 
 const links = [
+  ['What’s new in v2.23', 'Terra’s next release in plain words, and what is live on Pledge v2', '/pledge-2/release'],
   ['Join a network', 'Node setup, genesis, peers and snapshots', 'https://join.pledge.pfc.zone/'],
   ['Pledge Wallet', 'Sign and export a Pledge-3 test transaction offline', 'https://wallet.pledge.pfc.zone/'],
   ['Pledge Streamer', 'Run a block reader, generate signals and archive history', 'https://streamer.pledge.pfc.zone/'],
@@ -262,11 +263,15 @@ async function check() {
       <div class="panel-h"><h2>Beyond the explorer</h2></div>
         <ul class="list panel-b panel-b--flush">
           <li v-for="link in links" :key="link[2]" class="li">
-            <a class="li-main" :href="link[2]" target="_blank" rel="noopener noreferrer">
+            <RouterLink v-if="link[2].startsWith('/')" class="li-main" :to="link[2]">
+              <span class="li-title">{{ link[0] }}</span>
+              <span class="li-sub">{{ link[1] }}</span>
+            </RouterLink>
+            <a v-else class="li-main" :href="link[2]" target="_blank" rel="noopener noreferrer">
               <span class="li-title">{{ link[0] }}</span>
               <span class="li-sub">{{ link[1] }}</span>
             </a>
-            <Icon icon="mdi:open-in-new" class="text-base dim" />
+            <Icon :icon="link[2].startsWith('/') ? 'mdi:arrow-right' : 'mdi:open-in-new'" class="text-base dim" />
           </li>
         </ul>
     </section>

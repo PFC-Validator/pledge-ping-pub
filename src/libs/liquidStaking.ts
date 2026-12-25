@@ -117,6 +117,7 @@ export function poolState({ pool, params, epoch, targets }: Snapshot) {
     minimum,
     lock,
     inconsistent,
+    paused,
     blocker,
     rows,
     eligible: eligible.length,
