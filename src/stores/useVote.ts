@@ -106,7 +106,7 @@ export const useVote = defineStore('vote', {
     },
     // A signature cannot select one fork when independent lanes share a chain ID.
     signingDisabled(): boolean {
-      return edition.sharedChainId;
+      return edition.sharedChainId || !!edition.readOnly;
     },
     // Nothing is being done that cannot be left: a signature asked for, a vote being sent, or one being waited for.
     busy(): boolean {

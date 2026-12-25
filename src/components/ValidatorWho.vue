@@ -22,7 +22,7 @@ const blockchain = useBlockchain();
 
 const validator = computed(() => props.validator || byConsensus(staking.validators, props.consensus));
 const logo = computed(() => avatarOf(validator.value?.description?.identity));
-const name = computed(() => validator.value?.description?.moniker || 'Unknown validator');
+const name = computed(() => validator.value?.description?.moniker || validator.value?.operator_address || 'Unknown validator');
 const line = computed(() => {
   if (props.sub !== undefined) return props.sub;
   const description = validator.value?.description;

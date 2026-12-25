@@ -57,11 +57,33 @@ export function avatarOf(identity?: string): string {
 
   const avatar = avatars.get(key);
   if (avatar) return avatar.url;
-  void loadAvatar(key);
+  loadAvatar(key);
   return '';
 }
 
-async function loadAvatar(identity: string) {
+// Keep a full validator table below the proxy's 10 requests per second.
+// Let the first visible rows load immediately, then pace the remaining logos.
+const queue: string[] = [];
+let timer: ReturnType<typeof setInterval> | undefined;
+let allowance = 8;
+let active = 0;
+function pump() {
+  while (queue.length && allowance && active < 8) {
+    allowance--;
+    active++;
+    void lookup(queue.shift()!);
+  }
+  if (timer !== undefined) return;
+  timer = setInterval(() => {
+    allowance = Math.min(8, allowance + 1);
+    if (!queue.length && allowance === 8) {
+      clearInterval(timer);
+      timer = undefined;
+    } else pump();
+  }, 125);
+}
+
+function loadAvatar(identity: string) {
   if (
     !/^[A-F0-9]{16,40}$/.test(identity) ||
     avatars.has(identity) ||
@@ -70,6 +92,11 @@ async function loadAvatar(identity: string) {
     return;
 
   pending.add(identity);
+  queue.push(identity);
+  pump();
+}
+
+async function lookup(identity: string) {
   try {
     const url = await fetchData(`/validator-avatar/${identity}`, async (data) =>
       avatarUrl(data?.them?.[0]?.pictures?.primary?.url)
@@ -80,6 +107,8 @@ async function loadAvatar(identity: string) {
     // Keep the placeholder and allow another lookup on the next visit.
   } finally {
     pending.delete(identity);
+    active--;
+    if (queue.length) pump();
   }
 }
 
@@ -95,7 +124,7 @@ export function discardAvatar(identity: string | undefined, event: Event) {
   saveAvatar(key, '');
   if (avatar.fromStorage) {
     avatars.delete(key);
-    void loadAvatar(key);
+    loadAvatar(key);
   } else {
     avatars.set(key, { url: '', fromStorage: false });
   }

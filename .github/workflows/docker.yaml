@@ -17,9 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       # One image for each edition of the explorer (see editions/). The Pledge edition keeps the tags it always
-      # had; the Phoenix edition's carry "-phoenix", and its moving tag is "phoenix".
+      # had; each other edition uses its name as the suffix and moving tag.
       matrix:
-        edition: [pledge, phoenix]
+        edition: [pledge, phoenix, verona]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,10 +61,10 @@ jobs:
           EDITION: ${{ matrix.edition }}
         run: |
           {
-            if [ "$EDITION" = phoenix ]; then
-              echo "suffix=-phoenix"
-              echo "moving=phoenix"
-              echo "cache=phoenix"
+            if [ "$EDITION" != pledge ]; then
+              echo "suffix=-$EDITION"
+              echo "moving=$EDITION"
+              echo "cache=$EDITION"
             else
               echo "suffix="
               echo "moving=latest"
@@ -88,6 +88,6 @@ jobs:
           build-args: |
             VITE_EDITION=${{ matrix.edition }}
             VITE_BUILD_VERSION=${{ steps.version.outputs.value }}
-          # Each edition keeps a build cache of its own, as the two are built at the same time.
+          # Each edition keeps a build cache of its own, as they are built at the same time.
           cache-from: type=gha,scope=${{ steps.edition.outputs.cache }}
           cache-to: type=gha,mode=max,scope=${{ steps.edition.outputs.cache }}

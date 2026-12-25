@@ -227,7 +227,7 @@ function goTo() {
         <div>
           <dt>Proposer</dt>
           <dd>
-            <RouterLink v-if="proposer" :to="`/${chain}/staking/${proposer.operator_address}`">{{ proposer.description?.moniker }}</RouterLink>
+            <ValidatorWho v-if="proposer" :validator="proposer" sub="" />
             <span v-else class="mono">{{ header.proposer_address }}</span>
           </dd>
         </div>

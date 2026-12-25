@@ -299,6 +299,7 @@ const releasingEntries = computed(() => unbondingRows.value.length);
         <span v-if="label" class="chip chip--live">{{ label }}</span>
       </template>
       <template #actions>
+        <RouterLink v-if="edition.edition === 'verona'" class="btn" :to="{ path: '/verona/insights', query: { view: 'accounts', address } }">Grants and permissions</RouterLink>
         <a v-if="contract" class="btn" href="#contract-usage">Contract usage</a>
         <a v-if="showHistory" class="btn" href="#transactions">Transactions</a>
         <button type="button" class="btn" :aria-pressed="saved" @click="keep">

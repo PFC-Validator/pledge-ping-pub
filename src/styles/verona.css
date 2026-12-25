@@ -1,0 +1,54 @@
+html[data-edition='verona'] {
+  --ocean: 225 45% 18%;
+  --sea: 204 68% 83%;
+  --sea-hover: 42 73% 82%;
+  --water: 225 42% 11%;
+  --panel: 224 37% 16%;
+  --well: 223 39% 14%;
+  --raise: 222 32% 24%;
+  --line: 222 25% 32%;
+  --line-strong: 220 21% 48%;
+  --text: 43 50% 95%;
+  --text-2: 208 30% 83%;
+  --text-3: 211 25% 75%;
+  --accent-fill: 205 60% 82%;
+  --accent-hover: 201 60% 88%;
+  --accent-line: 204 70% 81%;
+  --accent-edge: var(--accent-line);
+  --on-accent: 226 51% 16%;
+  --link: var(--accent-line);
+}
+html[data-edition='verona'][data-theme='light'] {
+  --water: 42 31% 95%;
+  --panel: 45 60% 99%;
+  --well: 41 27% 93%;
+  --raise: 208 37% 93%;
+  --line: 36 17% 81%;
+  --line-strong: 215 14% 62%;
+  --text: 226 45% 20%;
+  --text-2: 222 24% 32%;
+  --text-3: 219 16% 39%;
+  --accent-line: 218 56% 35%;
+  --accent-fill: 213 58% 86%;
+}
+html[data-edition='verona'] .brand .name {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--sans);
+}
+html[data-edition='verona'] .brandmark {
+  filter: brightness(0) invert(1);
+}
+html[data-edition='verona'] .panel {
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-edition='verona'] .panel-h h2,
+html[data-edition='verona'] .pagehead h1 {
+  font-family: var(--serif);
+  letter-spacing: -0.02em;
+  text-transform: none;
+}
+html[data-edition='verona'] .panel-h h2 {
+  font-size: 19px;
+}

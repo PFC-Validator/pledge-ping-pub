@@ -1,0 +1,21 @@
+{
+  "chain_name": "verona",
+  "chain_id": "xion-mainnet-1",
+  "registry_name": "Verona",
+  "network_type": "mainnet",
+  "api": [{ "provider": "Burnt", "address": "https://api.xion-mainnet-1.burnt.com" }],
+  "rpc": [{ "provider": "Burnt", "address": "https://rpc.xion-mainnet-1.burnt.com" }],
+  "grpc": [],
+  "sdk_version": "0.55.2-rc1-xion.1",
+  "coin_type": "118",
+  "addr_prefix": "xion",
+  "consensus_prefix": "xionvalcons",
+  "theme_color": "#4CB1DF",
+  "logo": "/verona.svg",
+  "assets": [
+    { "base": "uxion", "symbol": "VERONA", "exponent": "6", "coingecko_id": "xion-2", "logo": "/verona.svg" }
+  ],
+  "features": ["dashboard", "insights", "governance", "staking", "community-pool", "blocks", "tx", "uptime", "ibc", "assets", "supply", "parameters", "consensus", "cosmwasm", "account"],
+  "keplr_features": ["ibc-go", "ibc-transfer", "no-legacy-stdTx"],
+  "keplr_price_step": { "low": 0.001, "average": 0.001, "high": 0.01 }
+}

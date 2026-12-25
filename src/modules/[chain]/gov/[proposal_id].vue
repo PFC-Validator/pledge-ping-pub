@@ -615,7 +615,8 @@ const voters = computed(() => deposits.value?.deposits?.length);
             <span v-if="wallet.currentAddress" class="meta mono">{{ short(wallet.currentAddress) }}</span>
           </div>
           <div v-if="vote.signingDisabled" class="panel-b">
-            <p>Voting is disabled because these lanes share a chain ID. A signature could count on multiple lanes.</p>
+            <p v-if="edition.readOnly">Voting is disabled in this read-only explorer.</p>
+            <p v-else>Voting is disabled because these lanes share a chain ID. A signature could count on multiple lanes.</p>
             <p v-if="myVote">This address voted {{ optionOf(myVote) }}.</p>
           </div>
           <div v-else-if="!wallet.currentAddress" class="panel-b">

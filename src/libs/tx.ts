@@ -64,6 +64,17 @@ export function rowOfFound(found: Found, time?: string): TxRow {
 type Message = Record<string, unknown> | { typeUrl?: unknown; '@type'?: unknown; msg?: unknown };
 
 export function actionOf(message: Message): string {
+  // Verona frequently wraps registration and fee sponsorship in separate Authz executions.
+  // The nested type survives even when the local decoder cannot read its fields.
+  if ((message['@type'] || message.typeUrl) === '/cosmos.authz.v1beta1.MsgExec' &&
+      'msgs' in message && Array.isArray(message.msgs)) {
+    return message.msgs.map(inner => {
+      const type = inner?.['@type'] || inner?.typeUrl;
+      if (type === '/abstractaccount.v1.MsgRegisterAccount') return 'Register abstract account';
+      if (type === '/cosmos.feegrant.v1beta1.MsgGrantAllowance') return 'Grant fee allowance';
+      return typeof type === 'string' ? type.split('.').pop()?.replace(/^Msg/, '') : 'Unknown';
+    }).join(', ');
+  }
   const msg = message.msg;
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return '';
   const names = Object.keys(msg);
@@ -94,6 +105,7 @@ export function fieldsOf(
   const out: { label: string; value: string }[] = [];
   for (const [key, value] of Object.entries(message)) {
     if (key === '@type') continue;
+    if (key === 'msgs' && message['@type'] === '/cosmos.authz.v1beta1.MsgExec' && actionOf(message)) continue;
     if (key === 'wasm_byte_code' && typeof value === 'string') {
       out.push({ label: 'Wasm', value: 'Binary upload' });
       continue;
