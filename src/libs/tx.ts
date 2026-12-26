@@ -1,5 +1,6 @@
 import { verifiedTxBytes } from './misc';
 import { read } from './proto';
+import { coinOf, liquidName } from './liquidMessages';
 import { TRANSACTION } from './state';
 import { useFormatter } from '@/stores';
 import { clock, int } from '@/libs/format';
@@ -88,7 +89,7 @@ export function summaryOf(messages: Message[]): string {
   for (const message of messages) {
     const type = String(message['@type'] || message.typeUrl || 'unknown');
     const action = actionOf(message);
-    const name = `${type.substring(type.lastIndexOf('.') + 1).replace('Msg', '')}${action ? ` · ${action}` : ''}`;
+    const name = `${liquidName(type) || type.substring(type.lastIndexOf('.') + 1).replace('Msg', '')}${action ? ` · ${action}` : ''}`;
     count[name] = (count[name] || 0) + 1;
   }
   return Object.entries(count)
@@ -110,7 +111,12 @@ export function fieldsOf(
       out.push({ label: 'Wasm', value: 'Binary upload' });
       continue;
     }
-    if (Array.isArray(value) && value.length && typeof value[0] === 'object' && 'denom' in (value[0] as object)) {
+    // A deposit without a deadline carries a zero there.
+    if (key === 'deadline_height' && value === '0') continue;
+    const coin = coinOf(message['@type'], key, value);
+    if (coin) {
+      out.push({ label: key.replace('_', ' '), value: coins([coin]) });
+    } else if (Array.isArray(value) && value.length && typeof value[0] === 'object' && 'denom' in (value[0] as object)) {
       out.push({ label: key, value: coins(value as { denom: string; amount: string }[]) });
     } else if (key === 'plan' && value && typeof value === 'object') {
       const plan = value as { name?: string; height?: string; time?: string };

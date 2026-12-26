@@ -139,6 +139,23 @@ shown by name. REST-only providers can still supply transaction lists, but
 detail pages remain unavailable without matching bytes. Block inclusion,
 execution results and timestamps still rely on the selected provider.
 
+### What v2.23 adds
+
+These views read the selected API and never sign.
+
+- **What's new** (`/<chain>/release`) says what v2.23 changes for users beside the
+  chain's own state. It shows where the chain file lists the `release` feature.
+- **Liquid staking** previews a deposit or a redemption and tracks an address:
+  its xLUNA, each exit's stage, its LUNA and its date. Link to one with
+  `/<chain>/liquid-staking?address=terra1…`. Account pages show the same panel.
+  Both need the `liquid-staking` feature.
+- **IBC** shows what can still cross each channel under the chain's transfer
+  limits. A chain without the rate-limiting module shows nothing.
+
+To turn these on for a chain once it runs v2.23, add `liquid-staking` and
+`release` to its `features`, and `uxluna` to its `assets`. Run
+`node --test scripts/test-liquid-position.mjs` for the checks.
+
 ### Phoenix Alliance liquidity
 
 Open `/terra/alliances?view=liquidity` in the Phoenix edition. The view reads

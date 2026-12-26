@@ -29,6 +29,7 @@ const TAB_ORDER = [
   'insights',
   'staking',
   'liquid-staking',
+  'release',
   'alliances',
   'treasury',
   'governance',

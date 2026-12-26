@@ -108,7 +108,8 @@ export function keplrChainInfo(chain: ChainConfig): Record<string, unknown> {
       bech32PrefixConsPub: `${consensus}pub`,
     },
     currencies,
-    feeCurrencies: currencies.map((currency) => ({ ...currency, gasPriceStep: chain.keplrPriceStep })),
+    // The chain takes its fees in the staking token alone, whatever else its file names.
+    feeCurrencies: currencies.slice(0, 1).map((currency) => ({ ...currency, gasPriceStep: chain.keplrPriceStep })),
     stakeCurrency: currencies[0],
     features: chain.keplrFeatures || [],
   };

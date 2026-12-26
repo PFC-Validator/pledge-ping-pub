@@ -56,6 +56,7 @@ export function issuedName(denom: string): string {
 // A public logo, by the symbol a chain's own asset carries.
 export const LOGOS: Record<string, string> = {
   LUNA: 'https://raw.githubusercontent.com/terra-money/assets/master/icon/svg/Luna.svg',
+  xLUNA: '/xluna.png',
 };
 
 // How a chain's own file counts its token: the largest of the units it names. A file that names none is taken to

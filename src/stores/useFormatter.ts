@@ -282,7 +282,8 @@ export const useFormatter = defineStore('formatter', {
           });
           if (unit && unit.exponent > 0) {
             amount = amount / Math.pow(10, unit.exponent || 6);
-            denom = unit.denom.toUpperCase();
+            // The unit is the symbol in small letters; the symbol says which are capitals, as in xLUNA.
+            denom = conf.symbol?.toLowerCase() === unit.denom.toLowerCase() ? conf.symbol : unit.denom.toUpperCase();
           }
         }
         if (amount < 0.000001) {

@@ -17,6 +17,7 @@ import PageHead from '@/components/PageHead.vue';
 import ValidatorWho from '@/components/ValidatorWho.vue';
 import Empty from '@/components/Empty.vue';
 import HoldingsTable from '@/components/HoldingsTable.vue';
+import XlunaPosition from '@/components/XlunaPosition.vue';
 import TokenFace from '@/components/TokenFace.vue';
 import { archiveAddress, archiveFor } from '@/libs/archive';
 import ContractUsage from '@/components/ContractUsage.vue';
@@ -31,6 +32,8 @@ const props = defineProps(['address', 'chain']);
 const blockchain = useBlockchain();
 const staking = useStakingStore();
 const wallet = useWalletStore();
+// The lane's API, where the lane has native liquid staking.
+const xlunaApi = computed(() => (blockchain.current?.features?.includes('liquid-staking') ? blockchain.endpoint?.address || '' : ''));
 const copy = useCopy();
 const catalog = useTokens();
 const market = useMarket();
@@ -561,6 +564,8 @@ const releasingEntries = computed(() => unbondingRows.value.length);
         </section>
         </div>
       </div>
+
+      <XlunaPosition v-if="xlunaApi" class="mt-3" :chain="chain" :endpoint="xlunaApi" :address="address" quiet />
 
       <div class="cols">
         <section class="panel">

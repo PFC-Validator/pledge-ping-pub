@@ -81,6 +81,11 @@ export function clock(time?: string | number | Date): string {
   return time ? `${dayjs(time).utc().format('YYYY-MM-DD HH:mm:ss')} UTC` : '';
 }
 
+// A day and an hour, in UTC, for something weeks away: "Jan 17, 14:00 UTC".
+export function dayTime(time?: string | number | Date): string {
+  return time ? `${dayjs(time).utc().format('MMM D, HH:mm')} UTC` : '';
+}
+
 // A quantity in tokens or coins, with its separators and without trailing zeros; a zero reads "0".
 export function amount(value?: number | string, fmt = '0,0.[00]'): string {
   const number = Number(value);
